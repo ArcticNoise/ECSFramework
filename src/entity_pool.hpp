@@ -19,6 +19,8 @@ public:
     ~EntityPool() = default;
 
     [[nodiscard]] Entity create();
+    [[nodiscard]] Entity reserve();
+    Status commit(Entity entity);
     Status destroy(Entity entity);
     [[nodiscard]] bool alive(Entity entity) const;
     [[nodiscard]] EntityIndex living_count() const;

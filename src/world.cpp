@@ -2,6 +2,7 @@
 #include "command_buffer.hpp"
 #include "component_registry.hpp"
 #include "entity_pool.hpp"
+#include "scheduler.hpp"
 
 #include <ecs/world.hpp>
 
@@ -10,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <string_view>
 #include <vector>
 
 namespace ecs {
@@ -130,6 +132,38 @@ public:
         std::unique_ptr<std::byte, AlignedDeleter> data;
         std::uint32_t size = 0;
         bool present = false;
+    };
+
+    struct SystemInstanceDeleter {
+        void (*destruct)(void*) = nullptr;
+        std::size_t alignment = 1;
+
+        void operator()(std::byte* ptr) const noexcept {
+            if (ptr == nullptr) {
+                return;
+            }
+            if (destruct != nullptr) {
+                destruct(ptr);
+            }
+            ::operator delete(ptr, std::align_val_t{alignment});
+        }
+    };
+
+    struct SystemRecord {
+        const void* key = nullptr;
+        const char* name = "";
+        Phase phase = Phase::Update;
+        SystemId id = 0;
+        void (*update)(void*, SystemContext&) = nullptr;
+        std::unique_ptr<std::byte, SystemInstanceDeleter> instance;
+        std::vector<const void*> write_keys;
+        std::vector<const void*> read_keys;
+        std::vector<const void*> exclude_keys;
+        std::vector<const void*> depends_on_keys;
+        std::vector<ComponentTypeId> writes;
+        std::vector<ComponentTypeId> reads;
+        std::vector<ComponentTypeId> excludes;
+        detail::CommandBuffer commands;
     };
 
     void refresh_store_infos() {
@@ -294,6 +328,8 @@ public:
     std::vector<Location> locations_;
     mutable std::vector<QueryCacheEntry> query_cache_;
     std::vector<SingletonSlot> singletons_;
+    std::vector<SystemRecord> systems_;
+    detail::Scheduler scheduler_;
     detail::CommandBuffer commands_;
     FrameIndex frame_ = 0;
     float dt_ = 0.f;
@@ -326,6 +362,47 @@ Status World::build() {
     }
     impl_->refresh_store_infos();
     impl_->refresh_singletons();
+
+    std::vector<std::size_t> order(impl_->systems_.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        order[i] = i;
+    }
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        return std::string_view(impl_->systems_[a].name) <
+               std::string_view(impl_->systems_[b].name);
+    });
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        impl_->systems_[order[i]].id = static_cast<SystemId>(i);
+    }
+
+    auto resolve_keys = [&](const std::vector<const void*>& keys,
+                            std::vector<ComponentTypeId>& out) {
+        out.clear();
+        out.reserve(keys.size());
+        for (const void* key : keys) {
+            const auto info = impl_->components_.type_info(key);
+            if (!info.has_value()) {
+                continue;
+            }
+            if (has_flag(info.value().flags, ComponentFlags::Singleton)) {
+                continue;
+            }
+            out.push_back(info.value().id);
+        }
+    };
+    for (Impl::SystemRecord& rec : impl_->systems_) {
+        resolve_keys(rec.write_keys, rec.writes);
+        resolve_keys(rec.read_keys, rec.reads);
+        resolve_keys(rec.exclude_keys, rec.excludes);
+    }
+
+    std::vector<detail::ScheduleEntry> entries;
+    entries.reserve(impl_->systems_.size());
+    for (std::size_t i = 0; i < impl_->systems_.size(); ++i) {
+        const Impl::SystemRecord& rec = impl_->systems_[i];
+        entries.push_back(detail::ScheduleEntry{rec.id, rec.phase, i});
+    }
+    impl_->scheduler_.bake(std::move(entries));
     impl_->built_ = true;
     return Status::Ok;
 }
@@ -338,8 +415,16 @@ Status World::update(float dt) {
             return s;
         }
     }
-    begin_frame();
-    end_frame();
+    for (const auto& entry : impl_->scheduler_.order()) {
+        Impl::SystemRecord& rec = impl_->systems_[entry.index];
+        rec.commands.clear();
+        SystemContext ctx(this, dt, &rec.commands);
+        if (rec.update != nullptr && rec.instance) {
+            rec.update(rec.instance.get(), ctx);
+        }
+        static_cast<void>(rec.commands.playback(*this));
+        rec.commands.clear();
+    }
     impl_->strip_one_frame(*this);
     ++impl_->frame_;
     return Status::Ok;
@@ -360,6 +445,142 @@ void World::end_frame() {
 
 Result<ComponentTypeId> World::component_id_impl(const void* type_key) const {
     return impl_->components_.id_of(type_key);
+}
+
+Status World::register_system_impl(const SystemRegDesc& desc) {
+    if (desc.type_key == nullptr || desc.name == nullptr || desc.name[0] == '\0') {
+        return Status::InvalidSystem;
+    }
+    if (desc.construct == nullptr || desc.destruct == nullptr || desc.update == nullptr) {
+        return Status::InvalidSystem;
+    }
+    if (impl_->systems_.size() >= detail::kMaxSystems) {
+        return Status::CapacityExceeded;
+    }
+
+    const std::string_view name_view{desc.name};
+    for (const Impl::SystemRecord& rec : impl_->systems_) {
+        if (rec.key == desc.type_key) {
+            return Status::DuplicateRegistration;
+        }
+        if (std::string_view(rec.name) == name_view) {
+            return Status::DuplicateRegistration;
+        }
+    }
+
+    Impl::SystemRecord rec;
+    rec.key = desc.type_key;
+    rec.name = desc.name;
+    rec.phase = desc.phase;
+    rec.update = desc.update;
+    if (desc.writes != nullptr && desc.write_count > 0) {
+        rec.write_keys.assign(desc.writes, desc.writes + desc.write_count);
+    }
+    if (desc.reads != nullptr && desc.read_count > 0) {
+        rec.read_keys.assign(desc.reads, desc.reads + desc.read_count);
+    }
+    if (desc.excludes != nullptr && desc.exclude_count > 0) {
+        rec.exclude_keys.assign(desc.excludes, desc.excludes + desc.exclude_count);
+    }
+    if (desc.depends_on != nullptr && desc.depends_on_count > 0) {
+        rec.depends_on_keys.assign(desc.depends_on, desc.depends_on + desc.depends_on_count);
+    }
+
+    const std::size_t size = desc.size == 0 ? 1 : static_cast<std::size_t>(desc.size);
+    std::size_t align = desc.align == 0 ? 1 : static_cast<std::size_t>(desc.align);
+    void* p = ::operator new(size, std::align_val_t{align});
+    desc.construct(p);
+    rec.instance = std::unique_ptr<std::byte, Impl::SystemInstanceDeleter>(
+        static_cast<std::byte*>(p),
+        Impl::SystemInstanceDeleter{desc.destruct, align});
+
+    impl_->systems_.push_back(std::move(rec));
+    impl_->built_ = false;
+    impl_->scheduler_.clear();
+    return Status::Ok;
+}
+
+Result<SystemId> World::system_id_impl(const void* type_key) const {
+    if (!impl_->built_) {
+        return Result<SystemId>::err(Status::NotFound);
+    }
+    for (const Impl::SystemRecord& rec : impl_->systems_) {
+        if (rec.key == type_key) {
+            return Result<SystemId>::ok(rec.id);
+        }
+    }
+    return Result<SystemId>::err(Status::NotFound);
+}
+
+Entity World::reserve_entity() {
+    return impl_->pool_.reserve();
+}
+
+Status World::commit_reserved(Entity entity) {
+    if (entity.is_null()) {
+        return Status::CapacityExceeded;
+    }
+    const Status s = impl_->pool_.commit(entity);
+    if (s != Status::Ok) {
+        return s;
+    }
+    const std::uint32_t row = impl_->store_.insert(0, entity);
+    impl_->locations_[entity.index] = Impl::Location{0, row};
+    return Status::Ok;
+}
+
+Status World::context_add(detail::CommandBuffer* buf,
+                          Entity entity,
+                          const void* type_key,
+                          const void* bytes,
+                          std::uint32_t size) {
+    if (buf == nullptr) {
+        return Status::Internal;
+    }
+    if (entity.is_null()) {
+        return Status::InvalidEntity;
+    }
+    ComponentTypeId id = 0;
+    Status status = Status::Ok;
+    if (!impl_->resolve_regular(type_key, id, status)) {
+        return status;
+    }
+    buf->add(entity, id, bytes, size);
+    return Status::Ok;
+}
+
+Status World::context_remove(detail::CommandBuffer* buf, Entity entity, const void* type_key) {
+    if (buf == nullptr) {
+        return Status::Internal;
+    }
+    if (entity.is_null()) {
+        return Status::InvalidEntity;
+    }
+    ComponentTypeId id = 0;
+    Status status = Status::Ok;
+    if (!impl_->resolve_regular(type_key, id, status)) {
+        return status;
+    }
+    buf->remove(entity, id);
+    return Status::Ok;
+}
+
+Entity SystemContext::create() {
+    if (world_ == nullptr || commands_ == nullptr) {
+        return kNullEntity;
+    }
+    return commands_->create(*world_);
+}
+
+Status SystemContext::destroy(Entity entity) {
+    if (world_ == nullptr || commands_ == nullptr) {
+        return Status::Internal;
+    }
+    if (entity.is_null()) {
+        return Status::InvalidEntity;
+    }
+    commands_->destroy(entity);
+    return Status::Ok;
 }
 
 Entity World::create() {

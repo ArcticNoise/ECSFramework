@@ -15,7 +15,7 @@ namespace detail {
 
 class CommandBuffer {
 public:
-    void create();
+    Entity create(World& world);
     void destroy(Entity entity);
     void add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);
     void remove(Entity entity, ComponentTypeId type);

@@ -32,6 +32,38 @@ Entity EntityPool::create() {
     return Entity{index, generations_[index]};
 }
 
+Entity EntityPool::reserve() {
+    if (max_entities_ < 2) {
+        return kNullEntity;
+    }
+
+    EntityIndex index = 0;
+    if (!free_list_.empty()) {
+        index = free_list_.back();
+        free_list_.pop_back();
+    } else if (next_index_ < max_entities_) {
+        index = next_index_;
+        ++next_index_;
+    } else {
+        return kNullEntity;
+    }
+
+    occupied_[index] = 2;
+    return Entity{index, generations_[index]};
+}
+
+Status EntityPool::commit(Entity entity) {
+    if (entity.index == 0 || entity.index >= max_entities_) {
+        return entity.is_null() ? Status::CapacityExceeded : Status::InvalidEntity;
+    }
+    if (occupied_[entity.index] != 2 || generations_[entity.index] != entity.generation) {
+        return Status::InvalidEntity;
+    }
+    occupied_[entity.index] = 1;
+    ++living_count_;
+    return Status::Ok;
+}
+
 Status EntityPool::destroy(Entity entity) {
     if (!alive(entity)) {
         return Status::InvalidEntity;
@@ -48,7 +80,7 @@ bool EntityPool::alive(Entity entity) const {
     if (entity.index == 0 || entity.index >= max_entities_) {
         return false;
     }
-    return occupied_[entity.index] != 0 && generations_[entity.index] == entity.generation;
+    return occupied_[entity.index] == 1 && generations_[entity.index] == entity.generation;
 }
 
 EntityIndex EntityPool::living_count() const {

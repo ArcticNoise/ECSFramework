@@ -38,7 +38,9 @@ TEST(CommandBuffer, PlaybackOrderIsRecordOrder) {
     const Time time{0.16f};
 
     ecs::detail::CommandBuffer buf;
-    buf.create();
+    const auto spawned = buf.create(w);
+    EXPECT_FALSE(w.alive(spawned));
+    EXPECT_EQ(w.living_count(), 2u);
     buf.add(e, pos_id, &pos, static_cast<std::uint32_t>(sizeof(pos)));
     buf.add(e, vel_id, &vel, static_cast<std::uint32_t>(sizeof(vel)));
     buf.set_singleton(time_id, &time, static_cast<std::uint32_t>(sizeof(time)));
@@ -53,6 +55,7 @@ TEST(CommandBuffer, PlaybackOrderIsRecordOrder) {
     }
 
     EXPECT_TRUE(w.alive(e));
+    EXPECT_TRUE(w.alive(spawned));
     EXPECT_FALSE(w.has<Position>(e));
     ASSERT_NE(w.get<Velocity>(e), nullptr);
     EXPECT_EQ(w.get<Velocity>(e)->x, 4.f);

@@ -5,9 +5,11 @@
 #include <ecs/entity.hpp>
 #include <ecs/query.hpp>
 #include <ecs/status.hpp>
+#include <ecs/system.hpp>
 
 #include <cstddef>
 #include <memory>
+#include <new>
 #include <type_traits>
 #include <utility>
 
@@ -37,6 +39,62 @@ public:
                                        static_cast<std::uint32_t>(alignof(T)));
     }
 
+    template <typename T>
+    Status register_system() {
+        static_assert(std::is_default_constructible_v<T>);
+        static_assert(requires(T& sys, SystemContext& ctx) { sys.update(ctx); });
+
+        using WritesT = typename system_detail::writes_of<T>::type;
+        using ReadsT = typename system_detail::reads_of<T>::type;
+        using ExcludesT = typename system_detail::excludes_of<T>::type;
+        using DependsT = typename system_detail::depends_on_of<T>::type;
+
+        const void* write_keys[system_detail::pack_count_v<WritesT> + 1]{};
+        const void* read_keys[system_detail::pack_count_v<ReadsT> + 1]{};
+        const void* exclude_keys[system_detail::pack_count_v<ExcludesT> + 1]{};
+        const void* depend_keys[system_detail::pack_count_v<DependsT> + 1]{};
+        std::size_t nw = 0;
+        std::size_t nr = 0;
+        std::size_t ne = 0;
+        std::size_t nd = 0;
+
+        system_detail::for_each_type<WritesT>::apply([&](auto tag) {
+            using C = typename decltype(tag)::type;
+            write_keys[nw++] = component_type_key<C>();
+        });
+        system_detail::for_each_type<ReadsT>::apply([&](auto tag) {
+            using C = typename decltype(tag)::type;
+            read_keys[nr++] = component_type_key<C>();
+        });
+        system_detail::for_each_type<ExcludesT>::apply([&](auto tag) {
+            using C = typename decltype(tag)::type;
+            exclude_keys[ne++] = component_type_key<C>();
+        });
+        system_detail::for_each_type<DependsT>::apply([&](auto tag) {
+            using S = typename decltype(tag)::type;
+            depend_keys[nd++] = system_type_key<S>();
+        });
+
+        SystemRegDesc desc{};
+        desc.type_key = system_type_key<T>();
+        desc.name = SystemTraits<T>::name();
+        desc.phase = SystemTraits<T>::phase();
+        desc.size = static_cast<std::uint32_t>(sizeof(T));
+        desc.align = static_cast<std::uint32_t>(alignof(T));
+        desc.construct = &system_construct<T>;
+        desc.destruct = &system_destruct<T>;
+        desc.update = &system_call_update<T>;
+        desc.writes = write_keys;
+        desc.write_count = nw;
+        desc.reads = read_keys;
+        desc.read_count = nr;
+        desc.excludes = exclude_keys;
+        desc.exclude_count = ne;
+        desc.depends_on = depend_keys;
+        desc.depends_on_count = nd;
+        return register_system_impl(desc);
+    }
+
     Status build();
     Status update(float dt);
     [[nodiscard]] FrameIndex frame() const;
@@ -44,6 +102,11 @@ public:
     template <typename T>
     [[nodiscard]] Result<ComponentTypeId> component_id() const {
         return component_id_impl(component_type_key<T>());
+    }
+
+    template <typename T>
+    [[nodiscard]] Result<SystemId> system_id() const {
+        return system_id_impl(system_type_key<T>());
     }
 
     [[nodiscard]] Entity create();
@@ -123,7 +186,27 @@ public:
 private:
     template <typename... Cs>
     friend class Query;
+    friend class SystemContext;
     friend class detail::CommandBuffer;
+
+    struct SystemRegDesc {
+        const void* type_key = nullptr;
+        const char* name = "";
+        Phase phase = Phase::Update;
+        std::uint32_t size = 0;
+        std::uint32_t align = 0;
+        void (*construct)(void*) = nullptr;
+        void (*destruct)(void*) = nullptr;
+        void (*update)(void*, SystemContext&) = nullptr;
+        const void* const* writes = nullptr;
+        std::size_t write_count = 0;
+        const void* const* reads = nullptr;
+        std::size_t read_count = 0;
+        const void* const* excludes = nullptr;
+        std::size_t exclude_count = 0;
+        const void* const* depends_on = nullptr;
+        std::size_t depends_on_count = 0;
+    };
 
     struct QueryIds {
         const ComponentTypeId* writes = nullptr;
@@ -149,12 +232,43 @@ private:
         return &key;
     }
 
+    template <typename T>
+    static const void* system_type_key() {
+        static const char key{};
+        return &key;
+    }
+
+    template <typename T>
+    static void system_construct(void* p) {
+        ::new (p) T();
+    }
+
+    template <typename T>
+    static void system_destruct(void* p) {
+        static_cast<T*>(p)->~T();
+    }
+
+    template <typename T>
+    static void system_call_update(void* p, SystemContext& ctx) {
+        static_cast<T*>(p)->update(ctx);
+    }
+
     Status register_component_impl(const void* type_key,
                                    const char* name,
                                    ComponentFlags flags,
                                    std::uint32_t size,
                                    std::uint32_t align);
     Result<ComponentTypeId> component_id_impl(const void* type_key) const;
+    Status register_system_impl(const SystemRegDesc& desc);
+    Result<SystemId> system_id_impl(const void* type_key) const;
+    Entity reserve_entity();
+    Status commit_reserved(Entity entity);
+    Status context_add(detail::CommandBuffer* buf,
+                       Entity entity,
+                       const void* type_key,
+                       const void* bytes,
+                       std::uint32_t size);
+    Status context_remove(detail::CommandBuffer* buf, Entity entity, const void* type_key);
     Status add_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size);
     Status set_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size);
     Status remove_impl(Entity entity, const void* type_key);
@@ -326,6 +440,30 @@ void Query<Cs...>::each(Fn&& fn) const {
             Query::invoke<Cs...>(*c->fn, c->world, e, arch, row);
         },
         &ctx);
+}
+
+inline FrameIndex SystemContext::frame() const {
+    return world_ != nullptr ? world_->frame() : 0;
+}
+
+template <typename T>
+Status SystemContext::add(Entity entity, const T& value) {
+    if (world_ == nullptr) {
+        return Status::Internal;
+    }
+    return world_->context_add(commands_,
+                               entity,
+                               World::component_type_key<T>(),
+                               &value,
+                               static_cast<std::uint32_t>(sizeof(T)));
+}
+
+template <typename T>
+Status SystemContext::remove(Entity entity) {
+    if (world_ == nullptr) {
+        return Status::Internal;
+    }
+    return world_->context_remove(commands_, entity, World::component_type_key<T>());
 }
 
 } // namespace ecs

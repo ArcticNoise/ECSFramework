@@ -4,8 +4,13 @@
 
 namespace ecs::detail {
 
-void CommandBuffer::create() {
-    commands_.push_back(Command{Kind::Create});
+Entity CommandBuffer::create(World& world) {
+    const Entity e = world.reserve_entity();
+    Command cmd;
+    cmd.kind = Kind::Create;
+    cmd.entity = e;
+    commands_.push_back(cmd);
+    return e;
 }
 
 void CommandBuffer::destroy(Entity entity) {
@@ -59,11 +64,9 @@ Status CommandBuffer::playback(World& world) {
         const Command& cmd = commands_[i];
         Status s = Status::Internal;
         switch (cmd.kind) {
-        case Kind::Create: {
-            const Entity e = world.create();
-            s = e.is_null() ? Status::CapacityExceeded : Status::Ok;
+        case Kind::Create:
+            s = world.commit_reserved(cmd.entity);
             break;
-        }
         case Kind::Destroy:
             s = world.destroy(cmd.entity);
             break;
