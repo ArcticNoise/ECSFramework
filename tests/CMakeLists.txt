@@ -14,6 +14,7 @@ add_executable(ecs_tests
     test_entity.cpp
     test_entity_pool.cpp
     test_component_registry.cpp
+    test_archetype.cpp
 )
 
 target_link_libraries(ecs_tests
@@ -21,6 +22,8 @@ target_link_libraries(ecs_tests
         ECSFramework
         GTest::gtest_main
 )
+
+target_include_directories(ecs_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 if(MSVC)
     target_compile_options(ecs_tests PRIVATE /W4 /WX /permissive- /Zc:preprocessor)
