@@ -143,3 +143,64 @@ TEST(Query, ConstDoesNotNeedMut) {
     EXPECT_EQ(n, 1);
     EXPECT_EQ(w.get<Position>(e)->x, 1);
 }
+
+TEST(Query, NestedQueryOtherSignatureIsStable) {
+    auto w = make();
+    auto a = w.create();
+    auto b = w.create();
+    auto c = w.create();
+    ASSERT_EQ(w.add<Position>(a, {1, 0, 0}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<Position>(b, {2, 0, 0}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<Velocity>(c, {0, 3, 0}), ecs::Status::Ok);
+
+    auto q = w.query<Position>();
+    int n = 0;
+    q.each([&](ecs::Entity e, Position& p) {
+        ++n;
+        auto qv = w.query<const Velocity>();
+        EXPECT_EQ(qv.count(), 1u);
+        int vn = 0;
+        qv.each([&](ecs::Entity ve, const Velocity& v) {
+            ++vn;
+            EXPECT_EQ(ve, c);
+            EXPECT_EQ(v.y, 3);
+        });
+        EXPECT_EQ(vn, 1);
+
+        auto qd = w.query<Disabled>();
+        EXPECT_EQ(qd.count(), 0u);
+        int dn = 0;
+        qd.each([&](ecs::Entity, Disabled&) { ++dn; });
+        EXPECT_EQ(dn, 0);
+
+        auto qp = w.query<const Position>();
+        EXPECT_EQ(qp.count(), 2u);
+        EXPECT_EQ(p.x, e == a ? 1.0f : 2.0f);
+    });
+    EXPECT_EQ(n, 2);
+}
+
+TEST(Query, NestedSameQueryAfterNewArchetypeIsStable) {
+    auto w = make();
+    auto a = w.create();
+    auto b = w.create();
+    ASSERT_EQ(w.add<Position>(a, {1, 0, 0}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<Position>(b, {2, 0, 0}), ecs::Status::Ok);
+
+    auto q = w.query<Position>();
+    std::vector<ecs::EntityIndex> outer;
+    q.each([&](ecs::Entity e, Position&) {
+        outer.push_back(e.index);
+        if (e == a) {
+            auto extra = w.create();
+            ASSERT_EQ(w.add<Velocity>(extra, {0, 1, 0}), ecs::Status::Ok);
+            ASSERT_EQ(w.add<Position>(extra, {9, 0, 0}), ecs::Status::Ok);
+            EXPECT_EQ(q.count(), 3u);
+            std::vector<ecs::EntityIndex> inner;
+            q.each([&](ecs::Entity ie, Position&) { inner.push_back(ie.index); });
+            EXPECT_EQ(inner.size(), 3u);
+        }
+    });
+    const std::vector<ecs::EntityIndex> expected{a.index, b.index};
+    EXPECT_EQ(outer, expected);
+}

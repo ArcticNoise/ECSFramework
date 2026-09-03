@@ -138,7 +138,7 @@ public:
         entry.archetype_gen = n;
     }
 
-    const QueryCacheEntry& matched(const World::QueryIds& ids) const {
+    std::vector<detail::ArchetypeId> snapshot_matches(const World::QueryIds& ids) const {
         auto writes = copy_sorted(ids.writes, ids.write_count);
         auto reads = copy_sorted(ids.reads, ids.read_count);
         auto excludes = copy_sorted(ids.excludes, ids.exclude_count);
@@ -147,7 +147,7 @@ public:
                 if (entry.archetype_gen != store_.archetype_count()) {
                     rebuild_query(entry);
                 }
-                return entry;
+                return entry.matches;
             }
         }
         QueryCacheEntry entry;
@@ -156,7 +156,7 @@ public:
         entry.excludes = std::move(excludes);
         rebuild_query(entry);
         query_cache_.push_back(std::move(entry));
-        return query_cache_.back();
+        return query_cache_.back().matches;
     }
 
     WorldConfig config_;
@@ -328,9 +328,9 @@ bool World::query_resolve_type(const void* type_key, ComponentTypeId& id) const 
 }
 
 std::size_t World::query_count_ids(const QueryIds& ids) const {
-    const Impl::QueryCacheEntry& entry = impl_->matched(ids);
+    const std::vector<detail::ArchetypeId> matches = impl_->snapshot_matches(ids);
     std::size_t n = 0;
-    for (detail::ArchetypeId arch : entry.matches) {
+    for (detail::ArchetypeId arch : matches) {
         n += impl_->store_.entity_count(arch);
     }
     return n;
@@ -342,8 +342,8 @@ void World::query_visit_ids(const QueryIds& ids,
     if (cb == nullptr) {
         return;
     }
-    const Impl::QueryCacheEntry& entry = impl_->matched(ids);
-    for (detail::ArchetypeId arch : entry.matches) {
+    const std::vector<detail::ArchetypeId> matches = impl_->snapshot_matches(ids);
+    for (detail::ArchetypeId arch : matches) {
         const std::uint32_t cap = impl_->store_.chunk_capacity(arch);
         const std::uint32_t nchunks = impl_->store_.chunk_count(arch);
         if (cap == 0) {
