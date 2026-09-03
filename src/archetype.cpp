@@ -1,6 +1,7 @@
 #include "archetype.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 namespace ecs::detail {
@@ -181,23 +182,32 @@ std::uint32_t ArchetypeStore::insert(ArchetypeId id, Entity entity) {
            local;
 }
 
-void ArchetypeStore::erase_swap(ArchetypeId id, std::uint32_t row) {
+Entity ArchetypeStore::erase_swap(ArchetypeId id, std::uint32_t row) {
     if (id >= archetypes_.size()) {
-        return;
+        return kNullEntity;
     }
     Archetype& archetype = archetypes_[id];
     if (archetype.chunk_capacity == 0 || archetype.chunks.empty()) {
-        return;
+        return kNullEntity;
     }
     const std::uint32_t chunk_index = row / archetype.chunk_capacity;
     const std::uint32_t local = row % archetype.chunk_capacity;
     if (chunk_index >= archetype.chunks.size()) {
-        return;
+        return kNullEntity;
     }
-    archetype.chunks[chunk_index].erase_swap(local);
+    Chunk& chunk = archetype.chunks[chunk_index];
+    Entity moved = kNullEntity;
+    if (local < chunk.count() && chunk.count() > 0) {
+        const std::uint32_t last = chunk.count() - 1;
+        if (local != last) {
+            moved = chunk.entity_at(last);
+        }
+    }
+    chunk.erase_swap(local);
     while (archetype.chunks.size() > 1 && archetype.chunks.back().count() == 0) {
         archetype.chunks.pop_back();
     }
+    return moved;
 }
 
 void* ArchetypeStore::column(ArchetypeId id, ComponentTypeId type) {
@@ -225,6 +235,82 @@ Entity ArchetypeStore::entity_at(ArchetypeId id, std::uint32_t row) const {
         return kNullEntity;
     }
     return archetype.chunks[chunk_index].entity_at(local);
+}
+
+void* ArchetypeStore::component_ptr(ArchetypeId id, std::uint32_t row, ComponentTypeId type) {
+    return const_cast<void*>(
+        static_cast<const ArchetypeStore*>(this)->component_ptr(id, row, type));
+}
+
+const void* ArchetypeStore::component_ptr(ArchetypeId id,
+                                          std::uint32_t row,
+                                          ComponentTypeId type) const {
+    if (id >= archetypes_.size()) {
+        return nullptr;
+    }
+    const Archetype& archetype = archetypes_[id];
+    if (archetype.chunk_capacity == 0 || archetype.chunks.empty()) {
+        return nullptr;
+    }
+    const std::uint32_t chunk_index = row / archetype.chunk_capacity;
+    const std::uint32_t local = row % archetype.chunk_capacity;
+    if (chunk_index >= archetype.chunks.size()) {
+        return nullptr;
+    }
+    const void* col = archetype.chunks[chunk_index].column(type);
+    if (col == nullptr) {
+        return nullptr;
+    }
+    std::uint32_t size = 0;
+    for (const ComponentInfo& info : archetype.components) {
+        if (info.id == type) {
+            size = info.size;
+            break;
+        }
+    }
+    if (size == 0) {
+        return col;
+    }
+    return static_cast<const std::byte*>(col) + static_cast<std::size_t>(local) * size;
+}
+
+void ArchetypeStore::copy_row(ArchetypeId from,
+                              std::uint32_t from_row,
+                              ArchetypeId to,
+                              std::uint32_t to_row) {
+    if (from >= archetypes_.size() || to >= archetypes_.size()) {
+        return;
+    }
+    const Archetype& src = archetypes_[from];
+    for (const ComponentInfo& info : src.components) {
+        if (info.size == 0) {
+            continue;
+        }
+        void* dst = component_ptr(to, to_row, info.id);
+        if (dst == nullptr) {
+            continue;
+        }
+        const void* src_ptr = component_ptr(from, from_row, info.id);
+        if (src_ptr == nullptr) {
+            continue;
+        }
+        std::memcpy(dst, src_ptr, info.size);
+    }
+}
+
+bool ArchetypeStore::has_type(ArchetypeId id, ComponentTypeId type) const {
+    if (id >= archetypes_.size()) {
+        return false;
+    }
+    const auto& signature = archetypes_[id].signature;
+    return std::binary_search(signature.begin(), signature.end(), type);
+}
+
+void ArchetypeStore::set_component_infos(const ComponentInfo* infos, std::size_t info_count) {
+    infos_.clear();
+    if (infos != nullptr && info_count > 0) {
+        infos_.assign(infos, infos + info_count);
+    }
 }
 
 std::size_t ArchetypeStore::archetype_count() const {

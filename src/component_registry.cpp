@@ -7,7 +7,9 @@ namespace ecs::detail {
 
 Status ComponentRegistry::register_type(const void* type_key,
                                         const char* name,
-                                        ComponentFlags flags) {
+                                        ComponentFlags flags,
+                                        std::uint32_t size,
+                                        std::uint32_t align) {
     if (name == nullptr || std::string_view(name) == "UNREGISTERED") {
         return Status::InvalidComponent;
     }
@@ -25,7 +27,7 @@ Status ComponentRegistry::register_type(const void* type_key,
         }
     }
 
-    entries_.push_back(Entry{type_key, name, flags, 0});
+    entries_.push_back(Entry{type_key, name, flags, 0, size, align});
     built_ = false;
     return Status::Ok;
 }
@@ -42,15 +44,32 @@ Status ComponentRegistry::build() {
 }
 
 Result<ComponentTypeId> ComponentRegistry::id_of(const void* type_key) const {
+    const Result<TypeInfo> info = type_info(type_key);
+    if (!info.has_value()) {
+        return Result<ComponentTypeId>::err(info.status(), info.message());
+    }
+    return Result<ComponentTypeId>::ok(info.value().id);
+}
+
+Result<ComponentRegistry::TypeInfo> ComponentRegistry::type_info(const void* type_key) const {
     if (!built_) {
-        return Result<ComponentTypeId>::err(Status::NotFound);
+        return Result<TypeInfo>::err(Status::NotFound);
     }
     for (const Entry& entry : entries_) {
         if (entry.key == type_key) {
-            return Result<ComponentTypeId>::ok(entry.id);
+            return Result<TypeInfo>::ok(TypeInfo{entry.id, entry.flags, entry.size, entry.align});
         }
     }
-    return Result<ComponentTypeId>::err(Status::NotFound);
+    return Result<TypeInfo>::err(Status::NotFound);
+}
+
+std::size_t ComponentRegistry::type_count() const {
+    return entries_.size();
+}
+
+ComponentRegistry::TypeInfo ComponentRegistry::type_at(std::size_t index) const {
+    const Entry& entry = entries_[index];
+    return TypeInfo{entry.id, entry.flags, entry.size, entry.align};
 }
 
 } // namespace ecs::detail

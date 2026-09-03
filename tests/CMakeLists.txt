@@ -15,6 +15,7 @@ add_executable(ecs_tests
     test_entity_pool.cpp
     test_component_registry.cpp
     test_archetype.cpp
+    test_world_components.cpp
 )
 
 target_link_libraries(ecs_tests

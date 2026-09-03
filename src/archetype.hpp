@@ -29,11 +29,19 @@ public:
     [[nodiscard]] ArchetypeId edge_remove(ArchetypeId from, ComponentTypeId type);
 
     std::uint32_t insert(ArchetypeId id, Entity entity);
-    void erase_swap(ArchetypeId id, std::uint32_t row);
+    Entity erase_swap(ArchetypeId id, std::uint32_t row);
 
     [[nodiscard]] void* column(ArchetypeId id, ComponentTypeId type);
     [[nodiscard]] const void* column(ArchetypeId id, ComponentTypeId type) const;
+    [[nodiscard]] void* component_ptr(ArchetypeId id, std::uint32_t row, ComponentTypeId type);
+    [[nodiscard]] const void* component_ptr(ArchetypeId id,
+                                            std::uint32_t row,
+                                            ComponentTypeId type) const;
+    void copy_row(ArchetypeId from, std::uint32_t from_row, ArchetypeId to, std::uint32_t to_row);
+    [[nodiscard]] bool has_type(ArchetypeId id, ComponentTypeId type) const;
     [[nodiscard]] Entity entity_at(ArchetypeId id, std::uint32_t row) const;
+
+    void set_component_infos(const ComponentInfo* infos, std::size_t info_count);
 
     [[nodiscard]] std::size_t archetype_count() const;
     [[nodiscard]] std::uint32_t entity_count(ArchetypeId id) const;
