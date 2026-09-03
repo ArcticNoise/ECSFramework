@@ -46,6 +46,8 @@ public:
     [[nodiscard]] std::size_t archetype_count() const;
     [[nodiscard]] std::uint32_t entity_count(ArchetypeId id) const;
     [[nodiscard]] std::uint32_t chunk_capacity(ArchetypeId id) const;
+    [[nodiscard]] std::uint32_t chunk_count(ArchetypeId id) const;
+    [[nodiscard]] std::uint32_t chunk_row_count(ArchetypeId id, std::uint32_t chunk_index) const;
 
 private:
     struct Archetype {

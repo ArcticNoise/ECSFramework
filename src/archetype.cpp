@@ -335,4 +335,22 @@ std::uint32_t ArchetypeStore::chunk_capacity(ArchetypeId id) const {
     return archetypes_[id].chunk_capacity;
 }
 
+std::uint32_t ArchetypeStore::chunk_count(ArchetypeId id) const {
+    if (id >= archetypes_.size()) {
+        return 0;
+    }
+    return static_cast<std::uint32_t>(archetypes_[id].chunks.size());
+}
+
+std::uint32_t ArchetypeStore::chunk_row_count(ArchetypeId id, std::uint32_t chunk_index) const {
+    if (id >= archetypes_.size()) {
+        return 0;
+    }
+    const auto& chunks = archetypes_[id].chunks;
+    if (chunk_index >= chunks.size()) {
+        return 0;
+    }
+    return chunks[chunk_index].count();
+}
+
 } // namespace ecs::detail

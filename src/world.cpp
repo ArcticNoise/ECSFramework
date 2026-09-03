@@ -4,6 +4,7 @@
 
 #include <ecs/world.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -80,11 +81,90 @@ public:
         store_.set_component_infos(infos.empty() ? nullptr : infos.data(), infos.size());
     }
 
+    struct QueryCacheEntry {
+        std::vector<ComponentTypeId> writes;
+        std::vector<ComponentTypeId> reads;
+        std::vector<ComponentTypeId> excludes;
+        std::vector<detail::ArchetypeId> matches;
+        std::size_t archetype_gen = 0;
+    };
+
+    static void sort_unique(std::vector<ComponentTypeId>& ids) {
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    }
+
+    static std::vector<ComponentTypeId> copy_sorted(const ComponentTypeId* ids, std::size_t count) {
+        std::vector<ComponentTypeId> out;
+        if (ids != nullptr && count > 0) {
+            out.assign(ids, ids + count);
+        }
+        sort_unique(out);
+        return out;
+    }
+
+    void rebuild_query(QueryCacheEntry& entry) const {
+        entry.matches.clear();
+        const std::size_t n = store_.archetype_count();
+        for (std::size_t id = 0; id < n; ++id) {
+            const auto arch = static_cast<detail::ArchetypeId>(id);
+            bool ok = true;
+            for (ComponentTypeId t : entry.writes) {
+                if (!store_.has_type(arch, t)) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                for (ComponentTypeId t : entry.reads) {
+                    if (!store_.has_type(arch, t)) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if (ok) {
+                for (ComponentTypeId t : entry.excludes) {
+                    if (store_.has_type(arch, t)) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if (ok) {
+                entry.matches.push_back(arch);
+            }
+        }
+        entry.archetype_gen = n;
+    }
+
+    const QueryCacheEntry& matched(const World::QueryIds& ids) const {
+        auto writes = copy_sorted(ids.writes, ids.write_count);
+        auto reads = copy_sorted(ids.reads, ids.read_count);
+        auto excludes = copy_sorted(ids.excludes, ids.exclude_count);
+        for (QueryCacheEntry& entry : query_cache_) {
+            if (entry.writes == writes && entry.reads == reads && entry.excludes == excludes) {
+                if (entry.archetype_gen != store_.archetype_count()) {
+                    rebuild_query(entry);
+                }
+                return entry;
+            }
+        }
+        QueryCacheEntry entry;
+        entry.writes = std::move(writes);
+        entry.reads = std::move(reads);
+        entry.excludes = std::move(excludes);
+        rebuild_query(entry);
+        query_cache_.push_back(std::move(entry));
+        return query_cache_.back();
+    }
+
     WorldConfig config_;
     detail::EntityPool pool_;
     detail::ComponentRegistry components_;
     detail::ArchetypeStore store_;
     std::vector<Location> locations_;
+    mutable std::vector<QueryCacheEntry> query_cache_;
 };
 
 World::World(WorldConfig config)
@@ -233,6 +313,56 @@ const void* World::get_impl(Entity entity, const void* type_key) const {
 
 void* World::get_mut_impl(Entity entity, const void* type_key) {
     return const_cast<void*>(get_impl(entity, type_key));
+}
+
+bool World::query_resolve_type(const void* type_key, ComponentTypeId& id) const {
+    const auto info = impl_->components_.type_info(type_key);
+    if (!info.has_value()) {
+        return false;
+    }
+    if (has_flag(info.value().flags, ComponentFlags::Singleton)) {
+        return false;
+    }
+    id = info.value().id;
+    return true;
+}
+
+std::size_t World::query_count_ids(const QueryIds& ids) const {
+    const Impl::QueryCacheEntry& entry = impl_->matched(ids);
+    std::size_t n = 0;
+    for (detail::ArchetypeId arch : entry.matches) {
+        n += impl_->store_.entity_count(arch);
+    }
+    return n;
+}
+
+void World::query_visit_ids(const QueryIds& ids,
+                            void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
+                            void* user) const {
+    if (cb == nullptr) {
+        return;
+    }
+    const Impl::QueryCacheEntry& entry = impl_->matched(ids);
+    for (detail::ArchetypeId arch : entry.matches) {
+        const std::uint32_t cap = impl_->store_.chunk_capacity(arch);
+        const std::uint32_t nchunks = impl_->store_.chunk_count(arch);
+        if (cap == 0) {
+            continue;
+        }
+        for (std::uint32_t c = 0; c < nchunks; ++c) {
+            const std::uint32_t n = impl_->store_.chunk_row_count(arch, c);
+            for (std::uint32_t local = 0; local < n; ++local) {
+                const std::uint32_t row = c * cap + local;
+                cb(impl_->store_.entity_at(arch, row), arch, row, user);
+            }
+        }
+    }
+}
+
+void* World::query_component_ptr(std::uint32_t archetype,
+                                 std::uint32_t row,
+                                 ComponentTypeId id) const {
+    return const_cast<void*>(impl_->store_.component_ptr(archetype, row, id));
 }
 
 } // namespace ecs

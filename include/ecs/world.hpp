@@ -3,10 +3,13 @@
 #include <ecs/component.hpp>
 #include <ecs/config.hpp>
 #include <ecs/entity.hpp>
+#include <ecs/query.hpp>
 #include <ecs/status.hpp>
 
+#include <cstddef>
 #include <memory>
 #include <type_traits>
+#include <utility>
 
 namespace ecs {
 
@@ -79,7 +82,33 @@ public:
         return static_cast<T*>(get_mut_impl(entity, component_type_key<T>()));
     }
 
+    template <typename... Cs>
+    Query<Cs...> query() {
+        return Query<Cs...>(this);
+    }
+
 private:
+    template <typename... Cs>
+    friend class Query;
+
+    struct QueryIds {
+        const ComponentTypeId* writes = nullptr;
+        std::size_t write_count = 0;
+        const ComponentTypeId* reads = nullptr;
+        std::size_t read_count = 0;
+        const ComponentTypeId* excludes = nullptr;
+        std::size_t exclude_count = 0;
+    };
+
+    [[nodiscard]] bool query_resolve_type(const void* type_key, ComponentTypeId& id) const;
+    [[nodiscard]] std::size_t query_count_ids(const QueryIds& ids) const;
+    void query_visit_ids(const QueryIds& ids,
+                         void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
+                         void* user) const;
+    [[nodiscard]] void* query_component_ptr(std::uint32_t archetype,
+                                            std::uint32_t row,
+                                            ComponentTypeId id) const;
+
     template <typename T>
     static const void* component_type_key() {
         static const char key{};
@@ -102,5 +131,155 @@ private:
     class Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+template <typename... Cs>
+template <typename Term>
+decltype(auto) Query<Cs...>::fetch_ref(World* world, std::uint32_t arch, std::uint32_t row) {
+    using Traits = query_detail::Term<Term>;
+    using C = typename Traits::component;
+    ComponentTypeId id = 0;
+    static_cast<void>(world->query_resolve_type(World::component_type_key<C>(), id));
+    void* ptr = world->query_component_ptr(arch, row, id);
+    if constexpr (Traits::is_const) {
+        return *static_cast<const C*>(ptr);
+    } else {
+        return *static_cast<C*>(ptr);
+    }
+}
+
+template <typename... Cs>
+template <typename Fn, typename... Acc>
+void Query<Cs...>::invoke(Fn&& fn, World*, Entity e, std::uint32_t, std::uint32_t, Acc&&... acc) {
+    fn(e, std::forward<Acc>(acc)...);
+}
+
+template <typename... Cs>
+template <typename Term, typename... Rest, typename Fn, typename... Acc>
+void Query<Cs...>::invoke(Fn&& fn,
+                          World* world,
+                          Entity e,
+                          std::uint32_t arch,
+                          std::uint32_t row,
+                          Acc&&... acc) {
+    if constexpr (query_detail::Term<Term>::is_exclude) {
+        invoke<Rest...>(std::forward<Fn>(fn), world, e, arch, row, std::forward<Acc>(acc)...);
+    } else {
+        invoke<Rest...>(std::forward<Fn>(fn),
+                        world,
+                        e,
+                        arch,
+                        row,
+                        std::forward<Acc>(acc)...,
+                        fetch_ref<Term>(world, arch, row));
+    }
+}
+
+template <typename... Cs>
+std::size_t Query<Cs...>::count() const {
+    if (world_ == nullptr) {
+        return 0;
+    }
+
+    ComponentTypeId writes[sizeof...(Cs) + 1]{};
+    ComponentTypeId reads[sizeof...(Cs) + 1]{};
+    ComponentTypeId excludes[sizeof...(Cs) + 1]{};
+    std::size_t nw = 0;
+    std::size_t nr = 0;
+    std::size_t ne = 0;
+    bool empty = false;
+
+    auto collect = [&](auto tag) {
+        using Term = typename decltype(tag)::type;
+        using Traits = query_detail::Term<Term>;
+        using C = typename Traits::component;
+        ComponentTypeId id = 0;
+        if (!world_->query_resolve_type(World::component_type_key<C>(), id)) {
+            empty = true;
+            return;
+        }
+        if constexpr (Traits::is_exclude) {
+            excludes[ne++] = id;
+        } else if constexpr (Traits::is_const) {
+            reads[nr++] = id;
+        } else {
+            writes[nw++] = id;
+        }
+    };
+    (collect(std::type_identity<Cs>{}), ...);
+
+    if (empty) {
+        return 0;
+    }
+
+    World::QueryIds ids{};
+    ids.writes = writes;
+    ids.write_count = nw;
+    ids.reads = reads;
+    ids.read_count = nr;
+    ids.excludes = excludes;
+    ids.exclude_count = ne;
+    return world_->query_count_ids(ids);
+}
+
+template <typename... Cs>
+template <typename Fn>
+void Query<Cs...>::each(Fn&& fn) const {
+    if (world_ == nullptr) {
+        return;
+    }
+
+    ComponentTypeId writes[sizeof...(Cs) + 1]{};
+    ComponentTypeId reads[sizeof...(Cs) + 1]{};
+    ComponentTypeId excludes[sizeof...(Cs) + 1]{};
+    std::size_t nw = 0;
+    std::size_t nr = 0;
+    std::size_t ne = 0;
+    bool empty = false;
+
+    auto collect = [&](auto tag) {
+        using Term = typename decltype(tag)::type;
+        using Traits = query_detail::Term<Term>;
+        using C = typename Traits::component;
+        ComponentTypeId id = 0;
+        if (!world_->query_resolve_type(World::component_type_key<C>(), id)) {
+            empty = true;
+            return;
+        }
+        if constexpr (Traits::is_exclude) {
+            excludes[ne++] = id;
+        } else if constexpr (Traits::is_const) {
+            reads[nr++] = id;
+        } else {
+            writes[nw++] = id;
+        }
+    };
+    (collect(std::type_identity<Cs>{}), ...);
+
+    if (empty) {
+        return;
+    }
+
+    World::QueryIds ids{};
+    ids.writes = writes;
+    ids.write_count = nw;
+    ids.reads = reads;
+    ids.read_count = nr;
+    ids.excludes = excludes;
+    ids.exclude_count = ne;
+
+    using FnStore = std::remove_reference_t<Fn>;
+    struct Ctx {
+        FnStore* fn;
+        World* world;
+    };
+    Ctx ctx{&fn, world_};
+    world_->query_visit_ids(
+        ids,
+        [](Entity e, std::uint32_t arch, std::uint32_t row, void* user) {
+            auto* c = static_cast<Ctx*>(user);
+            Query::invoke<Cs...>(*c->fn, c->world, e, arch, row);
+        },
+        &ctx);
+}
 
 } // namespace ecs
