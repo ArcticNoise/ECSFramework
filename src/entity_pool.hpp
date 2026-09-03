@@ -1,0 +1,35 @@
+#pragma once
+
+#include <ecs/entity.hpp>
+#include <ecs/status.hpp>
+
+#include <cstdint>
+#include <vector>
+
+namespace ecs::detail {
+
+class EntityPool {
+public:
+    explicit EntityPool(EntityIndex max_entities);
+
+    EntityPool(const EntityPool&) = delete;
+    EntityPool& operator=(const EntityPool&) = delete;
+    EntityPool(EntityPool&&) noexcept = default;
+    EntityPool& operator=(EntityPool&&) noexcept = default;
+    ~EntityPool() = default;
+
+    [[nodiscard]] Entity create();
+    Status destroy(Entity entity);
+    [[nodiscard]] bool alive(Entity entity) const;
+    [[nodiscard]] EntityIndex living_count() const;
+
+private:
+    EntityIndex max_entities_ = 0;
+    EntityIndex next_index_ = 1;
+    EntityIndex living_count_ = 0;
+    std::vector<EntityGeneration> generations_;
+    std::vector<std::uint8_t> occupied_;
+    std::vector<EntityIndex> free_list_;
+};
+
+} // namespace ecs::detail

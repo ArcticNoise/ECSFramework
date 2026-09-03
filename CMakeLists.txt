@@ -23,6 +23,7 @@ else()
 endif()
 
 add_library(ECSFramework ${ECS_LIB_TYPE}
+    src/entity_pool.cpp
     src/world.cpp
 )
 add_library(ECSFramework::ECSFramework ALIAS ECSFramework)

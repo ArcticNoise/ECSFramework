@@ -131,7 +131,7 @@ Limits (hard, tested):
 | Phases | 3 | 3 | 3 (Early, Update, Late) |
 | Threads | 1 | hw or 1 | implementation-defined, results identical |
 
-`max_entities == 1` is valid (only null slot). `max_entities == 0` is rejected at `World` construction.
+`max_entities == 1` is valid (only null slot). `max_entities == 0` constructs successfully; `create()` always returns `kNullEntity` and `config().max_entities` is stored as given (a constructor cannot return `Status` without exceptions).
 
 ## Error policy
 
