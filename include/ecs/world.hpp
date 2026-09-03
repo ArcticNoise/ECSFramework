@@ -82,6 +82,33 @@ public:
         return static_cast<T*>(get_mut_impl(entity, component_type_key<T>()));
     }
 
+    template <typename T>
+    Status set_singleton(const T& value) {
+        return set_singleton_impl(component_type_key<T>(),
+                                  &value,
+                                  static_cast<std::uint32_t>(sizeof(T)));
+    }
+
+    template <typename T>
+    Status remove_singleton() {
+        return remove_singleton_impl(component_type_key<T>());
+    }
+
+    template <typename T>
+    [[nodiscard]] bool has_singleton() const {
+        return has_singleton_impl(component_type_key<T>());
+    }
+
+    template <typename T>
+    [[nodiscard]] const T* singleton() const {
+        return static_cast<const T*>(singleton_impl(component_type_key<T>()));
+    }
+
+    template <typename T>
+    [[nodiscard]] T* singleton_mut() {
+        return static_cast<T*>(singleton_mut_impl(component_type_key<T>()));
+    }
+
     template <typename... Cs>
     Query<Cs...> query() {
         return Query<Cs...>(this);
@@ -127,6 +154,11 @@ private:
     bool has_impl(Entity entity, const void* type_key) const;
     const void* get_impl(Entity entity, const void* type_key) const;
     void* get_mut_impl(Entity entity, const void* type_key);
+    Status set_singleton_impl(const void* type_key, const void* bytes, std::uint32_t size);
+    Status remove_singleton_impl(const void* type_key);
+    bool has_singleton_impl(const void* type_key) const;
+    const void* singleton_impl(const void* type_key) const;
+    void* singleton_mut_impl(const void* type_key);
 
     class Impl;
     std::unique_ptr<Impl> impl_;

@@ -17,6 +17,7 @@ add_executable(ecs_tests
     test_archetype.cpp
     test_world_components.cpp
     test_query.cpp
+    test_singleton.cpp
 )
 
 target_link_libraries(ecs_tests

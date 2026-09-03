@@ -5,7 +5,10 @@
 #include <ecs/world.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <vector>
 
 namespace ecs {
@@ -40,6 +43,23 @@ public:
         return true;
     }
 
+    [[nodiscard]] bool resolve_singleton(const void* type_key,
+                                         ComponentTypeId& id,
+                                         Status& status) const {
+        const auto info = components_.type_info(type_key);
+        if (!info.has_value()) {
+            status = Status::InvalidComponent;
+            return false;
+        }
+        if (!has_flag(info.value().flags, ComponentFlags::Singleton)) {
+            status = Status::NotSingleton;
+            return false;
+        }
+        id = info.value().id;
+        status = Status::Ok;
+        return true;
+    }
+
     void apply_swap(Entity moved, detail::ArchetypeId archetype, std::uint32_t row) {
         if (moved.is_null()) {
             return;
@@ -67,6 +87,22 @@ public:
         loc.row = dst_row;
     }
 
+    struct AlignedDeleter {
+        std::size_t alignment = 16;
+
+        void operator()(std::byte* ptr) const noexcept {
+            if (ptr != nullptr) {
+                ::operator delete(ptr, std::align_val_t{alignment});
+            }
+        }
+    };
+
+    struct SingletonSlot {
+        std::unique_ptr<std::byte, AlignedDeleter> data;
+        std::uint32_t size = 0;
+        bool present = false;
+    };
+
     void refresh_store_infos() {
         std::vector<detail::ComponentInfo> infos;
         const std::size_t n = components_.type_count();
@@ -79,6 +115,28 @@ public:
             infos.push_back(detail::ComponentInfo{t.id, t.size, t.align});
         }
         store_.set_component_infos(infos.empty() ? nullptr : infos.data(), infos.size());
+    }
+
+    void refresh_singletons() {
+        singletons_.clear();
+        const std::size_t n = components_.type_count();
+        singletons_.resize(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto t = components_.type_at(i);
+            SingletonSlot& slot = singletons_[t.id];
+            slot.size = t.size;
+            slot.present = false;
+            if (!has_flag(t.flags, ComponentFlags::Singleton) || t.size == 0) {
+                continue;
+            }
+            std::size_t align = t.align == 0 ? 16 : static_cast<std::size_t>(t.align);
+            if (align < 16) {
+                align = 16;
+            }
+            void* p = ::operator new(t.size, std::align_val_t{align});
+            slot.data = std::unique_ptr<std::byte, AlignedDeleter>(static_cast<std::byte*>(p),
+                                                                   AlignedDeleter{align});
+        }
     }
 
     struct QueryCacheEntry {
@@ -165,6 +223,7 @@ public:
     detail::ArchetypeStore store_;
     std::vector<Location> locations_;
     mutable std::vector<QueryCacheEntry> query_cache_;
+    std::vector<SingletonSlot> singletons_;
 };
 
 World::World(WorldConfig config)
@@ -188,6 +247,7 @@ Status World::build() {
         return s;
     }
     impl_->refresh_store_infos();
+    impl_->refresh_singletons();
     return Status::Ok;
 }
 
@@ -313,6 +373,72 @@ const void* World::get_impl(Entity entity, const void* type_key) const {
 
 void* World::get_mut_impl(Entity entity, const void* type_key) {
     return const_cast<void*>(get_impl(entity, type_key));
+}
+
+Status World::set_singleton_impl(const void* type_key, const void* bytes, std::uint32_t size) {
+    ComponentTypeId id = 0;
+    Status status = Status::Ok;
+    if (!impl_->resolve_singleton(type_key, id, status)) {
+        return status;
+    }
+    if (id >= impl_->singletons_.size()) {
+        return Status::Internal;
+    }
+    Impl::SingletonSlot& slot = impl_->singletons_[id];
+    if (bytes != nullptr && size != 0 && slot.data != nullptr) {
+        std::memcpy(slot.data.get(), bytes, size);
+    }
+    slot.present = true;
+    return Status::Ok;
+}
+
+Status World::remove_singleton_impl(const void* type_key) {
+    ComponentTypeId id = 0;
+    Status status = Status::Ok;
+    if (!impl_->resolve_singleton(type_key, id, status)) {
+        return status;
+    }
+    if (id >= impl_->singletons_.size()) {
+        return Status::Internal;
+    }
+    Impl::SingletonSlot& slot = impl_->singletons_[id];
+    if (!slot.present) {
+        return Status::NotFound;
+    }
+    slot.present = false;
+    return Status::Ok;
+}
+
+bool World::has_singleton_impl(const void* type_key) const {
+    ComponentTypeId id = 0;
+    Status status = Status::Ok;
+    if (!impl_->resolve_singleton(type_key, id, status)) {
+        return false;
+    }
+    if (id >= impl_->singletons_.size()) {
+        return false;
+    }
+    return impl_->singletons_[id].present;
+}
+
+const void* World::singleton_impl(const void* type_key) const {
+    ComponentTypeId id = 0;
+    Status status = Status::Ok;
+    if (!impl_->resolve_singleton(type_key, id, status)) {
+        return nullptr;
+    }
+    if (id >= impl_->singletons_.size()) {
+        return nullptr;
+    }
+    const Impl::SingletonSlot& slot = impl_->singletons_[id];
+    if (!slot.present) {
+        return nullptr;
+    }
+    return slot.data.get();
+}
+
+void* World::singleton_mut_impl(const void* type_key) {
+    return const_cast<void*>(singleton_impl(type_key));
 }
 
 bool World::query_resolve_type(const void* type_key, ComponentTypeId& id) const {
