@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ecs/component.hpp>
 #include <ecs/config.hpp>
 #include <ecs/entity.hpp>
 #include <ecs/status.hpp>

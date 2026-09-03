@@ -13,6 +13,7 @@ add_executable(ecs_tests
     test_smoke.cpp
     test_entity.cpp
     test_entity_pool.cpp
+    test_component_registry.cpp
 )
 
 target_link_libraries(ecs_tests

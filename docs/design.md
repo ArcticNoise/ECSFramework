@@ -110,6 +110,8 @@ enum class ComponentFlags : std::uint8_t {
     Singleton = 1 << 1,
 };
 
+[[nodiscard]] constexpr bool has_flag(ComponentFlags value, ComponentFlags flag);
+
 enum class Access : std::uint8_t { Read, Write, Exclude };
 
 struct WorldConfig {

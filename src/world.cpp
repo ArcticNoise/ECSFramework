@@ -1,3 +1,4 @@
+#include "component_registry.hpp"
 #include "entity_pool.hpp"
 
 #include <ecs/world.hpp>
@@ -12,6 +13,7 @@ public:
 
     WorldConfig config_;
     detail::EntityPool pool_;
+    detail::ComponentRegistry components_;
 };
 
 World::World(WorldConfig config)
@@ -20,6 +22,20 @@ World::World(WorldConfig config)
 World::World(World&&) noexcept = default;
 World& World::operator=(World&&) noexcept = default;
 World::~World() = default;
+
+Status World::register_component_impl(const void* type_key,
+                                      const char* name,
+                                      ComponentFlags flags) {
+    return impl_->components_.register_type(type_key, name, flags);
+}
+
+Status World::build() {
+    return impl_->components_.build();
+}
+
+Result<ComponentTypeId> World::component_id_impl(const void* type_key) const {
+    return impl_->components_.id_of(type_key);
+}
 
 Entity World::create() {
     return impl_->pool_.create();
