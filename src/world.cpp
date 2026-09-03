@@ -246,6 +246,47 @@ public:
         return query_cache_.back().matches;
     }
 
+    void strip_one_frame(World& world) {
+        const std::size_t n = components_.type_count();
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto t = components_.type_at(i);
+            if (!has_flag(t.flags, ComponentFlags::OneFrame)) {
+                continue;
+            }
+            if (has_flag(t.flags, ComponentFlags::Singleton)) {
+                if (t.id < singletons_.size() && singletons_[t.id].present) {
+                    static_cast<void>(world.apply_remove_singleton(t.id));
+                }
+                continue;
+            }
+
+            std::vector<Entity> victims;
+            const std::size_t narch = store_.archetype_count();
+            for (std::size_t a = 0; a < narch; ++a) {
+                const auto arch = static_cast<detail::ArchetypeId>(a);
+                if (!store_.has_type(arch, t.id)) {
+                    continue;
+                }
+                const std::uint32_t cap = store_.chunk_capacity(arch);
+                const std::uint32_t nchunks = store_.chunk_count(arch);
+                if (cap == 0) {
+                    continue;
+                }
+                for (std::uint32_t c = 0; c < nchunks; ++c) {
+                    const std::uint32_t rows = store_.chunk_row_count(arch, c);
+                    for (std::uint32_t local = 0; local < rows; ++local) {
+                        const std::uint32_t row = c * cap + local;
+                        victims.push_back(store_.entity_at(arch, row));
+                    }
+                }
+            }
+            std::sort(victims.begin(), victims.end());
+            for (Entity e : victims) {
+                static_cast<void>(world.apply_remove(e, t.id));
+            }
+        }
+    }
+
     WorldConfig config_;
     detail::EntityPool pool_;
     detail::ComponentRegistry components_;
@@ -299,6 +340,7 @@ Status World::update(float dt) {
     }
     begin_frame();
     end_frame();
+    impl_->strip_one_frame(*this);
     ++impl_->frame_;
     return Status::Ok;
 }

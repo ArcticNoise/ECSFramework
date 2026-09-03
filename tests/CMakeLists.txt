@@ -19,6 +19,7 @@ add_executable(ecs_tests
     test_query.cpp
     test_singleton.cpp
     test_command_buffer.cpp
+    test_oneframe.cpp
 )
 
 target_link_libraries(ecs_tests
