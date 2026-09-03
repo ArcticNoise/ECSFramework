@@ -13,6 +13,10 @@
 
 namespace ecs {
 
+namespace detail {
+class CommandBuffer;
+}
+
 class World {
 public:
     explicit World(WorldConfig config = {});
@@ -34,6 +38,8 @@ public:
     }
 
     Status build();
+    Status update(float dt);
+    [[nodiscard]] FrameIndex frame() const;
 
     template <typename T>
     [[nodiscard]] Result<ComponentTypeId> component_id() const {
@@ -117,6 +123,7 @@ public:
 private:
     template <typename... Cs>
     friend class Query;
+    friend class detail::CommandBuffer;
 
     struct QueryIds {
         const ComponentTypeId* writes = nullptr;
@@ -159,6 +166,13 @@ private:
     bool has_singleton_impl(const void* type_key) const;
     const void* singleton_impl(const void* type_key) const;
     void* singleton_mut_impl(const void* type_key);
+
+    void begin_frame();
+    void end_frame();
+    Status apply_add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);
+    Status apply_remove(Entity entity, ComponentTypeId type);
+    Status apply_set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
+    Status apply_remove_singleton(ComponentTypeId type);
 
     class Impl;
     std::unique_ptr<Impl> impl_;

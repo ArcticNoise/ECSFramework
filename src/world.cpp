@@ -1,4 +1,5 @@
 #include "archetype.hpp"
+#include "command_buffer.hpp"
 #include "component_registry.hpp"
 #include "entity_pool.hpp"
 
@@ -56,6 +57,34 @@ public:
             return false;
         }
         id = info.value().id;
+        status = Status::Ok;
+        return true;
+    }
+
+    [[nodiscard]] bool validate_regular_id(ComponentTypeId id, Status& status) const {
+        if (id >= components_.type_count()) {
+            status = Status::InvalidComponent;
+            return false;
+        }
+        const auto t = components_.type_at(id);
+        if (has_flag(t.flags, ComponentFlags::Singleton)) {
+            status = Status::IsSingleton;
+            return false;
+        }
+        status = Status::Ok;
+        return true;
+    }
+
+    [[nodiscard]] bool validate_singleton_id(ComponentTypeId id, Status& status) const {
+        if (id >= components_.type_count()) {
+            status = Status::InvalidComponent;
+            return false;
+        }
+        const auto t = components_.type_at(id);
+        if (!has_flag(t.flags, ComponentFlags::Singleton)) {
+            status = Status::NotSingleton;
+            return false;
+        }
         status = Status::Ok;
         return true;
     }
@@ -224,6 +253,10 @@ public:
     std::vector<Location> locations_;
     mutable std::vector<QueryCacheEntry> query_cache_;
     std::vector<SingletonSlot> singletons_;
+    detail::CommandBuffer commands_;
+    FrameIndex frame_ = 0;
+    float dt_ = 0.f;
+    bool built_ = false;
 };
 
 World::World(WorldConfig config)
@@ -238,7 +271,11 @@ Status World::register_component_impl(const void* type_key,
                                       ComponentFlags flags,
                                       std::uint32_t size,
                                       std::uint32_t align) {
-    return impl_->components_.register_type(type_key, name, flags, size, align);
+    const Status s = impl_->components_.register_type(type_key, name, flags, size, align);
+    if (s == Status::Ok) {
+        impl_->built_ = false;
+    }
+    return s;
 }
 
 Status World::build() {
@@ -248,7 +285,35 @@ Status World::build() {
     }
     impl_->refresh_store_infos();
     impl_->refresh_singletons();
+    impl_->built_ = true;
     return Status::Ok;
+}
+
+Status World::update(float dt) {
+    impl_->dt_ = dt;
+    if (!impl_->built_) {
+        const Status s = build();
+        if (s != Status::Ok) {
+            return s;
+        }
+    }
+    begin_frame();
+    end_frame();
+    ++impl_->frame_;
+    return Status::Ok;
+}
+
+FrameIndex World::frame() const {
+    return impl_->frame_;
+}
+
+void World::begin_frame() {
+    impl_->commands_.clear();
+}
+
+void World::end_frame() {
+    impl_->commands_.playback(*this);
+    impl_->commands_.clear();
 }
 
 Result<ComponentTypeId> World::component_id_impl(const void* type_key) const {
@@ -294,13 +359,27 @@ Status World::add_impl(Entity entity, const void* type_key, const void* bytes, s
     if (!impl_->resolve_regular(type_key, id, status)) {
         return status;
     }
+    return apply_add(entity, id, bytes, size);
+}
+
+Status World::apply_add(Entity entity,
+                        ComponentTypeId type,
+                        const void* bytes,
+                        std::uint32_t size) {
+    if (!impl_->pool_.alive(entity)) {
+        return Status::InvalidEntity;
+    }
+    Status status = Status::Ok;
+    if (!impl_->validate_regular_id(type, status)) {
+        return status;
+    }
     Impl::Location& loc = impl_->locations_[entity.index];
-    if (impl_->store_.has_type(loc.archetype, id)) {
+    if (impl_->store_.has_type(loc.archetype, type)) {
         return Status::AlreadyExists;
     }
-    const detail::ArchetypeId dst = impl_->store_.edge_add(loc.archetype, id);
+    const detail::ArchetypeId dst = impl_->store_.edge_add(loc.archetype, type);
     impl_->move_to(entity, dst);
-    void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, id);
+    void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
     if (ptr != nullptr && bytes != nullptr && size != 0) {
         std::memcpy(ptr, bytes, size);
     }
@@ -336,11 +415,22 @@ Status World::remove_impl(Entity entity, const void* type_key) {
     if (!impl_->resolve_regular(type_key, id, status)) {
         return status;
     }
+    return apply_remove(entity, id);
+}
+
+Status World::apply_remove(Entity entity, ComponentTypeId type) {
+    if (!impl_->pool_.alive(entity)) {
+        return Status::InvalidEntity;
+    }
+    Status status = Status::Ok;
+    if (!impl_->validate_regular_id(type, status)) {
+        return status;
+    }
     Impl::Location& loc = impl_->locations_[entity.index];
-    if (!impl_->store_.has_type(loc.archetype, id)) {
+    if (!impl_->store_.has_type(loc.archetype, type)) {
         return Status::NotFound;
     }
-    const detail::ArchetypeId dst = impl_->store_.edge_remove(loc.archetype, id);
+    const detail::ArchetypeId dst = impl_->store_.edge_remove(loc.archetype, type);
     impl_->move_to(entity, dst);
     return Status::Ok;
 }
@@ -381,10 +471,18 @@ Status World::set_singleton_impl(const void* type_key, const void* bytes, std::u
     if (!impl_->resolve_singleton(type_key, id, status)) {
         return status;
     }
-    if (id >= impl_->singletons_.size()) {
+    return apply_set_singleton(id, bytes, size);
+}
+
+Status World::apply_set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size) {
+    Status status = Status::Ok;
+    if (!impl_->validate_singleton_id(type, status)) {
+        return status;
+    }
+    if (type >= impl_->singletons_.size()) {
         return Status::Internal;
     }
-    Impl::SingletonSlot& slot = impl_->singletons_[id];
+    Impl::SingletonSlot& slot = impl_->singletons_[type];
     if (bytes != nullptr && size != 0 && slot.data != nullptr) {
         std::memcpy(slot.data.get(), bytes, size);
     }
@@ -398,10 +496,18 @@ Status World::remove_singleton_impl(const void* type_key) {
     if (!impl_->resolve_singleton(type_key, id, status)) {
         return status;
     }
-    if (id >= impl_->singletons_.size()) {
+    return apply_remove_singleton(id);
+}
+
+Status World::apply_remove_singleton(ComponentTypeId type) {
+    Status status = Status::Ok;
+    if (!impl_->validate_singleton_id(type, status)) {
+        return status;
+    }
+    if (type >= impl_->singletons_.size()) {
         return Status::Internal;
     }
-    Impl::SingletonSlot& slot = impl_->singletons_[id];
+    Impl::SingletonSlot& slot = impl_->singletons_[type];
     if (!slot.present) {
         return Status::NotFound;
     }

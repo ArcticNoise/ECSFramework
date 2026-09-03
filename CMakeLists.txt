@@ -25,6 +25,7 @@ endif()
 add_library(ECSFramework ${ECS_LIB_TYPE}
     src/archetype.cpp
     src/chunk.cpp
+    src/command_buffer.cpp
     src/component_registry.cpp
     src/entity_pool.cpp
     src/world.cpp
