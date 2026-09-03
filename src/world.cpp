@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -332,6 +333,7 @@ public:
     detail::Scheduler scheduler_;
     detail::CommandBuffer commands_;
     detail::CommandBuffer* current_commands_ = nullptr;
+    std::string last_error_;
     FrameIndex frame_ = 0;
     float dt_ = 0.f;
     bool built_ = false;
@@ -357,6 +359,7 @@ Status World::register_component_impl(const void* type_key,
 }
 
 Status World::build() {
+    impl_->last_error_.clear();
     const Status s = impl_->components_.build();
     if (s != Status::Ok) {
         return s;
@@ -401,9 +404,36 @@ Status World::build() {
     entries.reserve(impl_->systems_.size());
     for (std::size_t i = 0; i < impl_->systems_.size(); ++i) {
         const Impl::SystemRecord& rec = impl_->systems_[i];
-        entries.push_back(detail::ScheduleEntry{rec.id, rec.phase, i});
+        detail::ScheduleEntry entry;
+        entry.id = rec.id;
+        entry.phase = rec.phase;
+        entry.index = i;
+        entry.name = rec.name;
+        entry.depends_on.reserve(rec.depends_on_keys.size());
+        for (const void* key : rec.depends_on_keys) {
+            bool found = false;
+            for (const Impl::SystemRecord& other : impl_->systems_) {
+                if (other.key == key) {
+                    entry.depends_on.push_back(other.id);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                impl_->built_ = false;
+                impl_->scheduler_.clear();
+                return Status::InvalidSystem;
+            }
+        }
+        entries.push_back(std::move(entry));
     }
-    impl_->scheduler_.bake(std::move(entries));
+
+    const Status baked = impl_->scheduler_.bake(std::move(entries));
+    if (baked != Status::Ok) {
+        impl_->last_error_ = impl_->scheduler_.last_error();
+        impl_->built_ = false;
+        return baked;
+    }
     impl_->built_ = true;
     return Status::Ok;
 }
@@ -435,6 +465,10 @@ Status World::update(float dt) {
     impl_->strip_one_frame(*this);
     ++impl_->frame_;
     return Status::Ok;
+}
+
+const char* World::last_error() const {
+    return impl_->last_error_.c_str();
 }
 
 FrameIndex World::frame() const {

@@ -2,8 +2,10 @@
 
 #include <ecs/config.hpp>
 #include <ecs/entity.hpp>
+#include <ecs/status.hpp>
 
 #include <cstddef>
+#include <string>
 #include <vector>
 
 namespace ecs::detail {
@@ -14,16 +16,20 @@ struct ScheduleEntry {
     SystemId id = 0;
     Phase phase = Phase::Update;
     std::size_t index = 0;
+    const char* name = "";
+    std::vector<SystemId> depends_on;
 };
 
 class Scheduler {
 public:
-    void bake(std::vector<ScheduleEntry> entries);
+    Status bake(std::vector<ScheduleEntry> entries);
     [[nodiscard]] const std::vector<ScheduleEntry>& order() const { return order_; }
+    [[nodiscard]] const char* last_error() const { return last_error_.c_str(); }
     void clear();
 
 private:
     std::vector<ScheduleEntry> order_;
+    std::string last_error_;
 };
 
 } // namespace ecs::detail

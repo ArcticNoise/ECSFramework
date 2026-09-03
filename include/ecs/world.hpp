@@ -97,6 +97,7 @@ public:
 
     Status build();
     Status update(float dt);
+    [[nodiscard]] const char* last_error() const;
     [[nodiscard]] FrameIndex frame() const;
 
     template <typename T>
