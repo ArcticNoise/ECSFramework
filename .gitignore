@@ -1,0 +1,105 @@
+# Agent / worktree scratch
+.superpowers/
+.worktrees/
+
+# Build trees (CMake out-of-source)
+/build/
+/out/
+/dist/
+/install/
+/cmake-build-*/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+CTestCostData.txt
+DartConfiguration.tcl
+compile_commands.json
+CMakeSettings.json
+
+# In-source CMake / VS generation (must not happen; ignore if it does)
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.VC.db
+*.VC.opendb
+*.aps
+*.ncb
+*.opensdf
+*.sdf
+*.cachefile
+ipch/
+.vs/
+
+# MSVC / linker artifacts outside build/
+*.obj
+*.o
+*.pdb
+*.idb
+*.ilk
+*.iobj
+*.ipdb
+*.pgd
+*.pgc
+*.sbr
+*.exp
+*.lib
+*.dll
+*.exe
+*.res
+*.pch
+*.tlog
+*.lastbuildstate
+*.log
+*.recipe
+
+# Config-named dump dirs if someone builds in-tree
+[Dd]ebug/
+[Rr]elease/
+[Rr]elWithDebInfo/
+[Mm]inSizeRel/
+x64/
+x86/
+Win32/
+ARM64/
+
+# Test output
+Testing/
+*.gcda
+*.gcno
+*.gcov
+test_detail.xml
+*.gtest.xml
+
+# ReSharper / Rider / VS
+_ReSharper*/
+*.DotSettings.user
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+.idea/
+
+# clangd / IntelliSense / cache
+.cache/
+*.vc.ipch
+*.VC.db-shm
+*.VC.db-wal
+
+# OS
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+$RECYCLE.BIN/
+
+# Editor junk
+*~
+*.orig
+*.tmp
+*.bak
+*.swp
+*.code-workspace
+.vscode/

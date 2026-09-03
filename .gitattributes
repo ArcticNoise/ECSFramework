@@ -1,0 +1,2 @@
+# Git hooks must stay LF or Git-for-Windows will not execute them.
+tools/githooks/* text eol=lf
