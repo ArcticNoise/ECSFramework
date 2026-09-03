@@ -36,7 +36,9 @@ public:
     Query() = default;
 
     template <typename Fn>
-    void each(Fn&& fn) const;
+    void each(Fn&& fn,
+              const ComponentTypeId* extra_excludes = nullptr,
+              std::size_t extra_exclude_count = 0) const;
 
     [[nodiscard]] std::size_t count() const;
 

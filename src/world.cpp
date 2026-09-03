@@ -331,6 +331,7 @@ public:
     std::vector<SystemRecord> systems_;
     detail::Scheduler scheduler_;
     detail::CommandBuffer commands_;
+    detail::CommandBuffer* current_commands_ = nullptr;
     FrameIndex frame_ = 0;
     float dt_ = 0.f;
     bool built_ = false;
@@ -418,10 +419,16 @@ Status World::update(float dt) {
     for (const auto& entry : impl_->scheduler_.order()) {
         Impl::SystemRecord& rec = impl_->systems_[entry.index];
         rec.commands.clear();
-        SystemContext ctx(this, dt, &rec.commands);
+        impl_->current_commands_ = &rec.commands;
+        SystemContext ctx(this,
+                          dt,
+                          &rec.commands,
+                          rec.excludes.empty() ? nullptr : rec.excludes.data(),
+                          rec.excludes.size());
         if (rec.update != nullptr && rec.instance) {
             rec.update(rec.instance.get(), ctx);
         }
+        impl_->current_commands_ = nullptr;
         static_cast<void>(rec.commands.playback(*this));
         rec.commands.clear();
     }
@@ -584,6 +591,9 @@ Status SystemContext::destroy(Entity entity) {
 }
 
 Entity World::create() {
+    if (impl_->current_commands_ != nullptr) {
+        return impl_->current_commands_->create(*this);
+    }
     const Entity e = impl_->pool_.create();
     if (e.is_null()) {
         return e;
@@ -594,6 +604,13 @@ Entity World::create() {
 }
 
 Status World::destroy(Entity entity) {
+    if (impl_->current_commands_ != nullptr) {
+        if (entity.is_null()) {
+            return Status::InvalidEntity;
+        }
+        impl_->current_commands_->destroy(entity);
+        return Status::Ok;
+    }
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
     }
@@ -614,6 +631,9 @@ EntityIndex World::living_count() const {
 }
 
 Status World::add_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size) {
+    if (impl_->current_commands_ != nullptr) {
+        return context_add(impl_->current_commands_, entity, type_key, bytes, size);
+    }
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
     }
@@ -650,6 +670,27 @@ Status World::apply_add(Entity entity,
 }
 
 Status World::set_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size) {
+    if (impl_->current_commands_ != nullptr) {
+        if (entity.is_null()) {
+            return Status::InvalidEntity;
+        }
+        ComponentTypeId id = 0;
+        Status status = Status::Ok;
+        if (!impl_->resolve_regular(type_key, id, status)) {
+            return status;
+        }
+        if (impl_->pool_.alive(entity)) {
+            const Impl::Location& loc = impl_->locations_[entity.index];
+            if (impl_->store_.has_type(loc.archetype, id)) {
+                void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, id);
+                if (ptr != nullptr && bytes != nullptr && size != 0) {
+                    std::memcpy(ptr, bytes, size);
+                }
+                return Status::Ok;
+            }
+        }
+        return context_add(impl_->current_commands_, entity, type_key, bytes, size);
+    }
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
     }
@@ -670,6 +711,9 @@ Status World::set_impl(Entity entity, const void* type_key, const void* bytes, s
 }
 
 Status World::remove_impl(Entity entity, const void* type_key) {
+    if (impl_->current_commands_ != nullptr) {
+        return context_remove(impl_->current_commands_, entity, type_key);
+    }
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
     }
@@ -734,6 +778,10 @@ Status World::set_singleton_impl(const void* type_key, const void* bytes, std::u
     if (!impl_->resolve_singleton(type_key, id, status)) {
         return status;
     }
+    if (impl_->current_commands_ != nullptr) {
+        impl_->current_commands_->set_singleton(id, bytes, size);
+        return Status::Ok;
+    }
     return apply_set_singleton(id, bytes, size);
 }
 
@@ -758,6 +806,10 @@ Status World::remove_singleton_impl(const void* type_key) {
     Status status = Status::Ok;
     if (!impl_->resolve_singleton(type_key, id, status)) {
         return status;
+    }
+    if (impl_->current_commands_ != nullptr) {
+        impl_->current_commands_->remove_singleton(id);
+        return Status::Ok;
     }
     return apply_remove_singleton(id);
 }
@@ -829,6 +881,27 @@ std::size_t World::query_count_ids(const QueryIds& ids) const {
         n += impl_->store_.entity_count(arch);
     }
     return n;
+}
+
+void World::query_visit_ids(const QueryIds& ids,
+                            const ComponentTypeId* extra_excludes,
+                            std::size_t extra_exclude_count,
+                            void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
+                            void* user) const {
+    if (extra_excludes == nullptr || extra_exclude_count == 0) {
+        query_visit_ids(ids, cb, user);
+        return;
+    }
+    std::vector<ComponentTypeId> merged;
+    merged.reserve(ids.exclude_count + extra_exclude_count);
+    if (ids.excludes != nullptr && ids.exclude_count > 0) {
+        merged.assign(ids.excludes, ids.excludes + ids.exclude_count);
+    }
+    merged.insert(merged.end(), extra_excludes, extra_excludes + extra_exclude_count);
+    QueryIds merged_ids = ids;
+    merged_ids.excludes = merged.data();
+    merged_ids.exclude_count = merged.size();
+    query_visit_ids(merged_ids, cb, user);
 }
 
 void World::query_visit_ids(const QueryIds& ids,

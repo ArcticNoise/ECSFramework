@@ -222,6 +222,11 @@ private:
     void query_visit_ids(const QueryIds& ids,
                          void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
                          void* user) const;
+    void query_visit_ids(const QueryIds& ids,
+                         const ComponentTypeId* extra_excludes,
+                         std::size_t extra_exclude_count,
+                         void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
+                         void* user) const;
     [[nodiscard]] void* query_component_ptr(std::uint32_t archetype,
                                             std::uint32_t row,
                                             ComponentTypeId id) const;
@@ -383,7 +388,9 @@ std::size_t Query<Cs...>::count() const {
 
 template <typename... Cs>
 template <typename Fn>
-void Query<Cs...>::each(Fn&& fn) const {
+void Query<Cs...>::each(Fn&& fn,
+                        const ComponentTypeId* extra_excludes,
+                        std::size_t extra_exclude_count) const {
     if (world_ == nullptr) {
         return;
     }
@@ -435,6 +442,8 @@ void Query<Cs...>::each(Fn&& fn) const {
     Ctx ctx{&fn, world_};
     world_->query_visit_ids(
         ids,
+        extra_excludes,
+        extra_exclude_count,
         [](Entity e, std::uint32_t arch, std::uint32_t row, void* user) {
             auto* c = static_cast<Ctx*>(user);
             Query::invoke<Cs...>(*c->fn, c->world, e, arch, row);

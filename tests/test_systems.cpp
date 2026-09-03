@@ -9,6 +9,10 @@ struct Position {
     float x, y, z;
 };
 ECS_COMPONENT(Position);
+struct Disabled {
+    int v;
+};
+ECS_COMPONENT(Disabled);
 
 static std::vector<int> g_phase_log;
 
@@ -146,6 +150,34 @@ TEST(Systems, SystemIdsSortedByName) {
     EXPECT_EQ(w.system_id<ZebraSys>().value(), 1);
 }
 
+struct FilterSys {
+    static constexpr const char* ecs_name = "FilterSys";
+    using Writes = ecs::Writes<Position>;
+    using Excludes = ecs::Excludes<Disabled>;
+    inline static int visits = 0;
+    inline static ecs::Entity last{};
+
+    void update(ecs::SystemContext& ctx) {
+        visits = 0;
+        last = {};
+        ctx.each([&](ecs::Entity e, Position&) {
+            ++visits;
+            last = e;
+        });
+    }
+};
+
+struct WorldSpawnSys {
+    static constexpr const char* ecs_name = "WorldSpawnSys";
+    inline static ecs::EntityIndex living_during = 0;
+    inline static ecs::Entity spawned{};
+
+    void update(ecs::SystemContext& ctx) {
+        spawned = ctx.world().create();
+        living_during = ctx.world().living_count();
+    }
+};
+
 TEST(Systems, StructuralCreateDeferredUntilAfterSystem) {
     SpawnSys::living_during_update = 0;
     SpawnSys::living_during_each = 0;
@@ -173,4 +205,43 @@ TEST(Systems, StructuralCreateDeferredUntilAfterSystem) {
     EXPECT_EQ(w.get<Position>(SpawnSys::spawned)->x, 1.f);
     EXPECT_EQ(w.get<Position>(SpawnSys::spawned)->y, 2.f);
     EXPECT_EQ(w.get<Position>(SpawnSys::spawned)->z, 3.f);
+}
+
+TEST(Systems, EachHonorsDeclaredExcludes) {
+    FilterSys::visits = 0;
+    FilterSys::last = {};
+
+    ecs::World w;
+    ASSERT_EQ(w.register_component<Position>(), ecs::Status::Ok);
+    ASSERT_EQ(w.register_component<Disabled>(), ecs::Status::Ok);
+    ASSERT_EQ(w.register_system<FilterSys>(), ecs::Status::Ok);
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+
+    const auto kept = w.create();
+    ASSERT_EQ(w.add<Position>(kept, {1.f, 0.f, 0.f}), ecs::Status::Ok);
+    const auto skipped = w.create();
+    ASSERT_EQ(w.add<Position>(skipped, {2.f, 0.f, 0.f}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<Disabled>(skipped, {1}), ecs::Status::Ok);
+
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_EQ(FilterSys::visits, 1);
+    EXPECT_EQ(FilterSys::last, kept);
+}
+
+TEST(Systems, WorldCreateDeferredDuringSystem) {
+    WorldSpawnSys::living_during = 0;
+    WorldSpawnSys::spawned = {};
+
+    ecs::World w;
+    ASSERT_EQ(w.register_system<WorldSpawnSys>(), ecs::Status::Ok);
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+    const auto existing = w.create();
+    EXPECT_EQ(w.living_count(), 1u);
+
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_EQ(WorldSpawnSys::living_during, 1u);
+    EXPECT_EQ(w.living_count(), 2u);
+    EXPECT_TRUE(w.alive(WorldSpawnSys::spawned));
+    EXPECT_FALSE(WorldSpawnSys::spawned.is_null());
+    EXPECT_NE(WorldSpawnSys::spawned, existing);
 }
