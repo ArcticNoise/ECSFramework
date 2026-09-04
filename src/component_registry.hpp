@@ -31,6 +31,7 @@ public:
     [[nodiscard]] Result<TypeInfo> type_info(const void* type_key) const;
     [[nodiscard]] std::size_t type_count() const;
     [[nodiscard]] TypeInfo type_at(std::size_t index) const;
+    [[nodiscard]] const char* name_at(std::size_t index) const;
 
 private:
     struct Entry {

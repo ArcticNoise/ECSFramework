@@ -92,11 +92,105 @@ bool find_cycle(const std::vector<char>& active,
     return true;
 }
 
+bool has_path(SystemId from,
+              SystemId to,
+              const std::vector<std::vector<SystemId>>& adj,
+              const std::vector<char>& active) {
+    if (from == to) {
+        return true;
+    }
+    const std::size_t n = active.size();
+    std::vector<char> seen(n, 0);
+    std::vector<SystemId> stack;
+    stack.push_back(from);
+    seen[from] = 1;
+    while (!stack.empty()) {
+        const SystemId u = stack.back();
+        stack.pop_back();
+        if (u >= adj.size()) {
+            continue;
+        }
+        for (SystemId v : adj[u]) {
+            if (v >= n || !active[v] || seen[v] != 0) {
+                continue;
+            }
+            if (v == to) {
+                return true;
+            }
+            seen[v] = 1;
+            stack.push_back(v);
+        }
+    }
+    return false;
+}
+
+bool contains_id(const std::vector<ComponentTypeId>& ids, ComponentTypeId id) {
+    return std::binary_search(ids.begin(), ids.end(), id);
+}
+
+bool conflicts_on(const std::vector<ComponentTypeId>& aw,
+                  const std::vector<ComponentTypeId>& ar,
+                  const std::vector<ComponentTypeId>& bw,
+                  const std::vector<ComponentTypeId>& br,
+                  ComponentTypeId& out) {
+    bool found = false;
+    ComponentTypeId best = 0;
+    auto consider = [&](ComponentTypeId id) {
+        if (!found || id < best) {
+            best = id;
+            found = true;
+        }
+    };
+    for (ComponentTypeId w : aw) {
+        if (contains_id(bw, w) || contains_id(br, w)) {
+            consider(w);
+        }
+    }
+    for (ComponentTypeId w : bw) {
+        if (contains_id(aw, w) || contains_id(ar, w)) {
+            consider(w);
+        }
+    }
+    if (found) {
+        out = best;
+    }
+    return found;
+}
+
+bool systems_conflict(const std::vector<std::vector<ComponentTypeId>>& writes,
+                      const std::vector<std::vector<ComponentTypeId>>& reads,
+                      SystemId a,
+                      SystemId b) {
+    ComponentTypeId unused = 0;
+    return conflicts_on(writes[a], reads[a], writes[b], reads[b], unused);
+}
+
+bool pairwise_conflict_free(const std::vector<SystemId>& ids,
+                            const std::vector<std::vector<ComponentTypeId>>& writes,
+                            const std::vector<std::vector<ComponentTypeId>>& reads) {
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        for (std::size_t j = i + 1; j < ids.size(); ++j) {
+            if (systems_conflict(writes, reads, ids[i], ids[j])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void sort_unique_ids(std::vector<SystemId>& ids) {
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+}
+
 } // namespace
 
-Status Scheduler::bake(std::vector<ScheduleEntry> entries) {
+Status Scheduler::bake(std::vector<ScheduleEntry> entries,
+                       bool strict_unspecified_conflicts,
+                       const std::vector<const char*>& component_names) {
     last_error_.clear();
     order_.clear();
+    waves_.clear();
 
     const std::size_t n = entries.size();
     if (n == 0) {
@@ -107,6 +201,8 @@ Status Scheduler::bake(std::vector<ScheduleEntry> entries) {
     std::vector<std::size_t> indices(n, 0);
     std::vector<const char*> names(n, "");
     std::vector<std::vector<SystemId>> deps(n);
+    std::vector<std::vector<ComponentTypeId>> writes(n);
+    std::vector<std::vector<ComponentTypeId>> reads(n);
     std::vector<char> seen(n, 0);
 
     for (ScheduleEntry& e : entries) {
@@ -121,6 +217,12 @@ Status Scheduler::bake(std::vector<ScheduleEntry> entries) {
         e.depends_on.erase(std::unique(e.depends_on.begin(), e.depends_on.end()),
                            e.depends_on.end());
         deps[e.id] = std::move(e.depends_on);
+        std::sort(e.writes.begin(), e.writes.end());
+        e.writes.erase(std::unique(e.writes.begin(), e.writes.end()), e.writes.end());
+        std::sort(e.reads.begin(), e.reads.end());
+        e.reads.erase(std::unique(e.reads.begin(), e.reads.end()), e.reads.end());
+        writes[e.id] = std::move(e.writes);
+        reads[e.id] = std::move(e.reads);
     }
 
     for (std::size_t i = 0; i < n; ++i) {
@@ -146,12 +248,64 @@ Status Scheduler::bake(std::vector<ScheduleEntry> entries) {
         }
     }
     for (std::vector<SystemId>& list : adj) {
-        std::sort(list.begin(), list.end());
-        list.erase(std::unique(list.begin(), list.end()), list.end());
+        sort_unique_ids(list);
+    }
+
+    for (std::uint8_t p = 0; p < 3; ++p) {
+        std::vector<char> in_phase(n, 0);
+        for (std::size_t i = 0; i < n; ++i) {
+            if (static_cast<std::uint8_t>(phases[i]) == p) {
+                in_phase[i] = 1;
+            }
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!in_phase[i]) {
+                continue;
+            }
+            for (std::size_t j = i + 1; j < n; ++j) {
+                if (!in_phase[j]) {
+                    continue;
+                }
+                ComponentTypeId component = 0;
+                if (!conflicts_on(writes[i], reads[i], writes[j], reads[j], component)) {
+                    continue;
+                }
+                const auto lo = static_cast<SystemId>(i);
+                const auto hi = static_cast<SystemId>(j);
+                if (has_path(lo, hi, adj, in_phase) || has_path(hi, lo, adj, in_phase)) {
+                    continue;
+                }
+                if (strict_unspecified_conflicts) {
+                    const char* a = names[lo] != nullptr ? names[lo] : "";
+                    const char* b = names[hi] != nullptr ? names[hi] : "";
+                    const char* c = "";
+                    if (component < component_names.size() &&
+                        component_names[component] != nullptr) {
+                        c = component_names[component];
+                    }
+                    last_error_ = std::string(a) + " and " + b + " conflict on " + c;
+                    return Status::AccessConflict;
+                }
+                adj[lo].push_back(hi);
+            }
+        }
+    }
+    for (std::vector<SystemId>& list : adj) {
+        sort_unique_ids(list);
     }
 
     std::vector<ScheduleEntry> order;
     order.reserve(n);
+    std::vector<ScheduleWave> waves;
+
+    auto make_entry = [&](SystemId u) {
+        ScheduleEntry out;
+        out.id = u;
+        out.phase = phases[u];
+        out.index = indices[u];
+        out.name = names[u];
+        return out;
+    };
 
     for (std::uint8_t p = 0; p < 3; ++p) {
         std::vector<char> in_phase(n, 0);
@@ -189,26 +343,52 @@ Status Scheduler::bake(std::vector<ScheduleEntry> entries) {
         std::vector<char> taken(n, 0);
         std::size_t processed = 0;
         while (!ready.empty()) {
-            const SystemId u = ready.front();
-            ready.erase(ready.begin());
-            taken[u] = 1;
-            ++processed;
-            ScheduleEntry out;
-            out.id = u;
-            out.phase = phases[u];
-            out.index = indices[u];
-            out.name = names[u];
-            order.push_back(out);
-            for (SystemId v : adj[u]) {
-                if (!in_phase[v] || taken[v] != 0) {
-                    continue;
+            std::vector<SystemId> wave_ids;
+            if (pairwise_conflict_free(ready, writes, reads)) {
+                wave_ids = std::move(ready);
+                ready.clear();
+            } else {
+                std::vector<SystemId> rest;
+                for (SystemId id : ready) {
+                    bool ok = true;
+                    for (SystemId taken_id : wave_ids) {
+                        if (systems_conflict(writes, reads, id, taken_id)) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (ok) {
+                        wave_ids.push_back(id);
+                    } else {
+                        rest.push_back(id);
+                    }
                 }
-                --indeg[v];
-                if (indeg[v] == 0) {
-                    const auto it = std::lower_bound(ready.begin(), ready.end(), v);
-                    ready.insert(it, v);
+                ready = std::move(rest);
+            }
+
+            ScheduleWave wave;
+            wave.phase = static_cast<Phase>(p);
+            wave.systems.reserve(wave_ids.size());
+            for (SystemId u : wave_ids) {
+                taken[u] = 1;
+                ++processed;
+                ScheduleEntry out = make_entry(u);
+                wave.systems.push_back(out);
+                order.push_back(out);
+                for (SystemId v : adj[u]) {
+                    if (!in_phase[v] || taken[v] != 0) {
+                        continue;
+                    }
+                    --indeg[v];
+                    if (indeg[v] == 0) {
+                        const auto it = std::lower_bound(ready.begin(), ready.end(), v);
+                        if (it == ready.end() || *it != v) {
+                            ready.insert(it, v);
+                        }
+                    }
                 }
             }
+            waves.push_back(std::move(wave));
         }
 
         if (processed != count) {
@@ -226,11 +406,13 @@ Status Scheduler::bake(std::vector<ScheduleEntry> entries) {
     }
 
     order_ = std::move(order);
+    waves_ = std::move(waves);
     return Status::Ok;
 }
 
 void Scheduler::clear() {
     order_.clear();
+    waves_.clear();
     last_error_.clear();
 }
 

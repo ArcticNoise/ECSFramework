@@ -29,6 +29,7 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/component_registry.cpp
     src/entity_pool.cpp
     src/scheduler.cpp
+    src/thread_pool.cpp
     src/world.cpp
 )
 add_library(ECSFramework::ECSFramework ALIAS ECSFramework)

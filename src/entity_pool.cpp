@@ -87,4 +87,22 @@ EntityIndex EntityPool::living_count() const {
     return living_count_;
 }
 
+EntityIndex EntityPool::high_water() const {
+    return next_index_;
+}
+
+bool EntityPool::slot_alive(EntityIndex index) const {
+    if (index == 0 || index >= max_entities_) {
+        return false;
+    }
+    return occupied_[index] == 1;
+}
+
+EntityGeneration EntityPool::generation_at(EntityIndex index) const {
+    if (index >= generations_.size()) {
+        return 0;
+    }
+    return generations_[index];
+}
+
 } // namespace ecs::detail

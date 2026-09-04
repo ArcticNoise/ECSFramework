@@ -115,6 +115,7 @@ public:
     [[nodiscard]] bool alive(Entity entity) const;
     [[nodiscard]] const WorldConfig& config() const;
     [[nodiscard]] EntityIndex living_count() const;
+    [[nodiscard]] std::uint64_t state_hash() const;
 
     template <typename T>
     Status add(Entity entity, const T& value = {}) {
@@ -287,6 +288,7 @@ private:
     const void* singleton_impl(const void* type_key) const;
     void* singleton_mut_impl(const void* type_key);
 
+    static void run_system_job(void* user);
     void begin_frame();
     void end_frame();
     Status apply_add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);

@@ -24,6 +24,9 @@ public:
     Status destroy(Entity entity);
     [[nodiscard]] bool alive(Entity entity) const;
     [[nodiscard]] EntityIndex living_count() const;
+    [[nodiscard]] EntityIndex high_water() const;
+    [[nodiscard]] bool slot_alive(EntityIndex index) const;
+    [[nodiscard]] EntityGeneration generation_at(EntityIndex index) const;
 
 private:
     EntityIndex max_entities_ = 0;

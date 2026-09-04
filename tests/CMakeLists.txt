@@ -22,6 +22,7 @@ add_executable(ecs_tests
     test_oneframe.cpp
     test_systems.cpp
     test_dependencies.cpp
+    test_parallel.cpp
 )
 
 target_link_libraries(ecs_tests

@@ -72,4 +72,11 @@ ComponentRegistry::TypeInfo ComponentRegistry::type_at(std::size_t index) const 
     return TypeInfo{entry.id, entry.flags, entry.size, entry.align};
 }
 
+const char* ComponentRegistry::name_at(std::size_t index) const {
+    if (index >= entries_.size()) {
+        return "";
+    }
+    return entries_[index].name != nullptr ? entries_[index].name : "";
+}
+
 } // namespace ecs::detail

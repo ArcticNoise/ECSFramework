@@ -3,19 +3,53 @@
 #include "component_registry.hpp"
 #include "entity_pool.hpp"
 #include "scheduler.hpp"
+#include "thread_pool.hpp"
 
 #include <ecs/world.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace ecs {
+namespace {
+
+thread_local detail::CommandBuffer* t_commands = nullptr;
+
+constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
+constexpr std::uint64_t kFnvPrime = 1099511628211ull;
+
+void fnv1a_feed(std::uint64_t& hash, const void* data, std::size_t size) {
+    const auto* bytes = static_cast<const std::uint8_t*>(data);
+    for (std::size_t i = 0; i < size; ++i) {
+        hash ^= bytes[i];
+        hash *= kFnvPrime;
+    }
+}
+
+struct SystemJob {
+    World* world = nullptr;
+    void (*update)(void*, SystemContext&) = nullptr;
+    void* instance = nullptr;
+    detail::CommandBuffer* commands = nullptr;
+    const ComponentTypeId* excludes = nullptr;
+    std::size_t exclude_count = 0;
+    float dt = 0.f;
+};
+
+detail::CommandBuffer* active_commands(detail::CommandBuffer* fallback) {
+    return t_commands != nullptr ? t_commands : fallback;
+}
+
+} // namespace
 
 class World::Impl {
 public:
@@ -261,6 +295,7 @@ public:
     }
 
     std::vector<detail::ArchetypeId> snapshot_matches(const World::QueryIds& ids) const {
+        std::lock_guard<std::mutex> lock(query_cache_mutex_);
         auto writes = copy_sorted(ids.writes, ids.write_count);
         auto reads = copy_sorted(ids.reads, ids.read_count);
         auto excludes = copy_sorted(ids.excludes, ids.exclude_count);
@@ -333,10 +368,24 @@ public:
     detail::Scheduler scheduler_;
     detail::CommandBuffer commands_;
     detail::CommandBuffer* current_commands_ = nullptr;
+    std::unique_ptr<detail::ThreadPool> thread_pool_;
+    mutable std::mutex query_cache_mutex_;
+    std::mutex entity_mutex_;
     std::string last_error_;
     FrameIndex frame_ = 0;
     float dt_ = 0.f;
     bool built_ = false;
+
+    [[nodiscard]] std::uint32_t resolved_threads() const {
+        std::uint32_t n = config_.thread_count;
+        if (n == 0) {
+            n = std::thread::hardware_concurrency();
+        }
+        if (n < 1) {
+            n = 1;
+        }
+        return n;
+    }
 };
 
 World::World(WorldConfig config)
@@ -394,6 +443,19 @@ Status World::build() {
             out.push_back(info.value().id);
         }
     };
+    auto resolve_access = [&](const std::vector<const void*>& keys,
+                              std::vector<ComponentTypeId>& out) {
+        out.clear();
+        out.reserve(keys.size());
+        for (const void* key : keys) {
+            const auto info = impl_->components_.type_info(key);
+            if (!info.has_value()) {
+                continue;
+            }
+            out.push_back(info.value().id);
+        }
+        Impl::sort_unique(out);
+    };
     for (Impl::SystemRecord& rec : impl_->systems_) {
         resolve_keys(rec.write_keys, rec.writes);
         resolve_keys(rec.read_keys, rec.reads);
@@ -425,10 +487,18 @@ Status World::build() {
                 return Status::InvalidSystem;
             }
         }
+        resolve_access(rec.write_keys, entry.writes);
+        resolve_access(rec.read_keys, entry.reads);
         entries.push_back(std::move(entry));
     }
 
-    const Status baked = impl_->scheduler_.bake(std::move(entries));
+    std::vector<const char*> component_names(impl_->components_.type_count(), "");
+    for (std::size_t i = 0; i < component_names.size(); ++i) {
+        component_names[i] = impl_->components_.name_at(i);
+    }
+    const Status baked = impl_->scheduler_.bake(std::move(entries),
+                                                impl_->config_.strict_unspecified_conflicts,
+                                                component_names);
     if (baked != Status::Ok) {
         impl_->last_error_ = impl_->scheduler_.last_error();
         impl_->built_ = false;
@@ -436,6 +506,20 @@ Status World::build() {
     }
     impl_->built_ = true;
     return Status::Ok;
+}
+
+void World::run_system_job(void* user) {
+    auto* job = static_cast<SystemJob*>(user);
+    if (job == nullptr || job->world == nullptr || job->commands == nullptr) {
+        return;
+    }
+    job->commands->clear();
+    t_commands = job->commands;
+    SystemContext ctx(job->world, job->dt, job->commands, job->excludes, job->exclude_count);
+    if (job->update != nullptr && job->instance != nullptr) {
+        job->update(job->instance, ctx);
+    }
+    t_commands = nullptr;
 }
 
 Status World::update(float dt) {
@@ -446,22 +530,56 @@ Status World::update(float dt) {
             return s;
         }
     }
-    for (const auto& entry : impl_->scheduler_.order()) {
-        Impl::SystemRecord& rec = impl_->systems_[entry.index];
-        rec.commands.clear();
-        impl_->current_commands_ = &rec.commands;
-        SystemContext ctx(this,
-                          dt,
-                          &rec.commands,
-                          rec.excludes.empty() ? nullptr : rec.excludes.data(),
-                          rec.excludes.size());
-        if (rec.update != nullptr && rec.instance) {
-            rec.update(rec.instance.get(), ctx);
+
+    const std::uint32_t threads = impl_->resolved_threads();
+    for (const auto& wave : impl_->scheduler_.waves()) {
+        std::vector<SystemJob> jobs(wave.systems.size());
+        for (std::size_t i = 0; i < wave.systems.size(); ++i) {
+            Impl::SystemRecord& rec = impl_->systems_[wave.systems[i].index];
+            rec.commands.clear();
+            jobs[i].world = this;
+            jobs[i].update = rec.update;
+            jobs[i].instance = rec.instance ? rec.instance.get() : nullptr;
+            jobs[i].commands = &rec.commands;
+            jobs[i].excludes = rec.excludes.empty() ? nullptr : rec.excludes.data();
+            jobs[i].exclude_count = rec.excludes.size();
+            jobs[i].dt = dt;
         }
+
+        bool declared_access = false;
+        for (const auto& entry : wave.systems) {
+            const Impl::SystemRecord& rec = impl_->systems_[entry.index];
+            if (!rec.write_keys.empty() || !rec.read_keys.empty()) {
+                declared_access = true;
+                break;
+            }
+        }
+        const bool parallel = threads > 1 && wave.systems.size() > 1 && declared_access;
+        if (!parallel) {
+            for (SystemJob& job : jobs) {
+                run_system_job(&job);
+            }
+        } else {
+            if (!impl_->thread_pool_) {
+                impl_->thread_pool_ = std::make_unique<detail::ThreadPool>(threads);
+            }
+            std::vector<detail::ThreadPool::Task> tasks(jobs.size());
+            for (std::size_t i = 0; i < jobs.size(); ++i) {
+                tasks[i].fn = &World::run_system_job;
+                tasks[i].user = &jobs[i];
+            }
+            impl_->thread_pool_->run(tasks.data(), tasks.size());
+        }
+
+        t_commands = nullptr;
         impl_->current_commands_ = nullptr;
-        static_cast<void>(rec.commands.playback(*this));
-        rec.commands.clear();
+        for (const auto& entry : wave.systems) {
+            Impl::SystemRecord& rec = impl_->systems_[entry.index];
+            static_cast<void>(rec.commands.playback(*this));
+            rec.commands.clear();
+        }
     }
+
     impl_->strip_one_frame(*this);
     ++impl_->frame_;
     return Status::Ok;
@@ -554,6 +672,7 @@ Result<SystemId> World::system_id_impl(const void* type_key) const {
 }
 
 Entity World::reserve_entity() {
+    std::lock_guard<std::mutex> lock(impl_->entity_mutex_);
     return impl_->pool_.reserve();
 }
 
@@ -625,8 +744,8 @@ Status SystemContext::destroy(Entity entity) {
 }
 
 Entity World::create() {
-    if (impl_->current_commands_ != nullptr) {
-        return impl_->current_commands_->create(*this);
+    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+        return buf->create(*this);
     }
     const Entity e = impl_->pool_.create();
     if (e.is_null()) {
@@ -638,11 +757,11 @@ Entity World::create() {
 }
 
 Status World::destroy(Entity entity) {
-    if (impl_->current_commands_ != nullptr) {
+    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
         if (entity.is_null()) {
             return Status::InvalidEntity;
         }
-        impl_->current_commands_->destroy(entity);
+        buf->destroy(entity);
         return Status::Ok;
     }
     if (!impl_->pool_.alive(entity)) {
@@ -664,9 +783,49 @@ EntityIndex World::living_count() const {
     return impl_->pool_.living_count();
 }
 
+std::uint64_t World::state_hash() const {
+    std::uint64_t hash = kFnvOffset;
+    const EntityIndex hi = impl_->pool_.high_water();
+    for (EntityIndex i = 1; i < hi; ++i) {
+        if (!impl_->pool_.slot_alive(i) || i >= impl_->locations_.size()) {
+            continue;
+        }
+        const EntityGeneration gen = impl_->pool_.generation_at(i);
+        fnv1a_feed(hash, &i, sizeof(i));
+        fnv1a_feed(hash, &gen, sizeof(gen));
+        const Impl::Location& loc = impl_->locations_[i];
+        const std::vector<ComponentTypeId>& sig = impl_->store_.signature(loc.archetype);
+        for (ComponentTypeId type : sig) {
+            fnv1a_feed(hash, &type, sizeof(type));
+            const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
+            const auto info = impl_->components_.type_at(type);
+            if (ptr != nullptr && info.size != 0) {
+                fnv1a_feed(hash, ptr, info.size);
+            }
+        }
+    }
+
+    const std::size_t n = impl_->components_.type_count();
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto t = impl_->components_.type_at(i);
+        if (!has_flag(t.flags, ComponentFlags::Singleton) || t.id >= impl_->singletons_.size()) {
+            continue;
+        }
+        const Impl::SingletonSlot& slot = impl_->singletons_[t.id];
+        if (!slot.present) {
+            continue;
+        }
+        fnv1a_feed(hash, &t.id, sizeof(t.id));
+        if (slot.data && slot.size != 0) {
+            fnv1a_feed(hash, slot.data.get(), slot.size);
+        }
+    }
+    return hash;
+}
+
 Status World::add_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size) {
-    if (impl_->current_commands_ != nullptr) {
-        return context_add(impl_->current_commands_, entity, type_key, bytes, size);
+    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+        return context_add(buf, entity, type_key, bytes, size);
     }
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
@@ -704,7 +863,7 @@ Status World::apply_add(Entity entity,
 }
 
 Status World::set_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size) {
-    if (impl_->current_commands_ != nullptr) {
+    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
         if (entity.is_null()) {
             return Status::InvalidEntity;
         }
@@ -723,7 +882,7 @@ Status World::set_impl(Entity entity, const void* type_key, const void* bytes, s
                 return Status::Ok;
             }
         }
-        return context_add(impl_->current_commands_, entity, type_key, bytes, size);
+        return context_add(buf, entity, type_key, bytes, size);
     }
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
@@ -745,8 +904,8 @@ Status World::set_impl(Entity entity, const void* type_key, const void* bytes, s
 }
 
 Status World::remove_impl(Entity entity, const void* type_key) {
-    if (impl_->current_commands_ != nullptr) {
-        return context_remove(impl_->current_commands_, entity, type_key);
+    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+        return context_remove(buf, entity, type_key);
     }
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
@@ -812,8 +971,8 @@ Status World::set_singleton_impl(const void* type_key, const void* bytes, std::u
     if (!impl_->resolve_singleton(type_key, id, status)) {
         return status;
     }
-    if (impl_->current_commands_ != nullptr) {
-        impl_->current_commands_->set_singleton(id, bytes, size);
+    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+        buf->set_singleton(id, bytes, size);
         return Status::Ok;
     }
     return apply_set_singleton(id, bytes, size);
@@ -841,8 +1000,8 @@ Status World::remove_singleton_impl(const void* type_key) {
     if (!impl_->resolve_singleton(type_key, id, status)) {
         return status;
     }
-    if (impl_->current_commands_ != nullptr) {
-        impl_->current_commands_->remove_singleton(id);
+    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+        buf->remove_singleton(id);
         return Status::Ok;
     }
     return apply_remove_singleton(id);

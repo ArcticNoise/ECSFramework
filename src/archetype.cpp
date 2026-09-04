@@ -306,6 +306,14 @@ bool ArchetypeStore::has_type(ArchetypeId id, ComponentTypeId type) const {
     return std::binary_search(signature.begin(), signature.end(), type);
 }
 
+const std::vector<ComponentTypeId>& ArchetypeStore::signature(ArchetypeId id) const {
+    static const std::vector<ComponentTypeId> kEmpty;
+    if (id >= archetypes_.size()) {
+        return kEmpty;
+    }
+    return archetypes_[id].signature;
+}
+
 void ArchetypeStore::set_component_infos(const ComponentInfo* infos, std::size_t info_count) {
     infos_.clear();
     if (infos != nullptr && info_count > 0) {

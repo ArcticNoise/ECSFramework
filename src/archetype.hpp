@@ -40,6 +40,7 @@ public:
     void copy_row(ArchetypeId from, std::uint32_t from_row, ArchetypeId to, std::uint32_t to_row);
     [[nodiscard]] bool has_type(ArchetypeId id, ComponentTypeId type) const;
     [[nodiscard]] Entity entity_at(ArchetypeId id, std::uint32_t row) const;
+    [[nodiscard]] const std::vector<ComponentTypeId>& signature(ArchetypeId id) const;
 
     void set_component_infos(const ComponentInfo* infos, std::size_t info_count);
 
