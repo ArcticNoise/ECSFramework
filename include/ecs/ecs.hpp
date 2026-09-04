@@ -3,6 +3,7 @@
 #include <ecs/component.hpp>
 #include <ecs/config.hpp>
 #include <ecs/entity.hpp>
+#include <ecs/macros.hpp>
 #include <ecs/observer.hpp>
 #include <ecs/query.hpp>
 #include <ecs/status.hpp>

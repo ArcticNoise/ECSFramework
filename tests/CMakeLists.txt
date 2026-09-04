@@ -24,6 +24,7 @@ add_executable(ecs_tests
     test_dependencies.cpp
     test_parallel.cpp
     test_observers.cpp
+    test_macros.cpp
 )
 
 target_link_libraries(ecs_tests
