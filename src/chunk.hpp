@@ -36,6 +36,10 @@ public:
     [[nodiscard]] void* column(ComponentTypeId type);
     [[nodiscard]] const void* column(ComponentTypeId type) const;
 
+    void set_dirty(std::uint32_t row, bool value);
+    [[nodiscard]] bool is_dirty(std::uint32_t row) const;
+    void clear_dirty();
+
 private:
     struct AlignedDeleter {
         std::size_t alignment = 16;

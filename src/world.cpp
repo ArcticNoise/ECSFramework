@@ -358,6 +358,102 @@ public:
         }
     }
 
+    struct ObserverFn {
+        ObserverKind kind = ObserverKind::Added;
+        const void* type_key = nullptr;
+        void* fn = nullptr;
+        void (*invoke)(void*, Entity, const void*) = nullptr;
+        void (*destroy)(void*) = nullptr;
+    };
+
+    struct QueuedEvent {
+        ObserverKind kind = ObserverKind::Added;
+        Entity entity{};
+        ComponentTypeId type = 0;
+        std::uint32_t size = 0;
+        std::uint32_t offset = 0;
+    };
+
+    struct ModifiedMark {
+        Entity entity{};
+        ComponentTypeId type = 0;
+    };
+
+    ~Impl() {
+        for (ObserverFn& o : observers_) {
+            if (o.destroy != nullptr && o.fn != nullptr) {
+                o.destroy(o.fn);
+                o.fn = nullptr;
+            }
+        }
+    }
+
+    [[nodiscard]] bool has_kind(ObserverKind kind) const {
+        const auto i = static_cast<std::uint8_t>(kind);
+        return i < 3 && observer_kind_count_[i] > 0;
+    }
+
+    [[nodiscard]] bool doomed(Entity entity) const {
+        for (Entity d : pending_destroy_) {
+            if (d == entity) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool observer_matches(const ObserverFn& o,
+                                        ObserverKind kind,
+                                        ComponentTypeId type) const {
+        if (o.kind != kind) {
+            return false;
+        }
+        const auto info = components_.type_info(o.type_key);
+        if (!info.has_value()) {
+            return false;
+        }
+        return info.value().id == type;
+    }
+
+    void queue_event(ObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes) {
+        if (!has_kind(kind)) {
+            return;
+        }
+        bool any = false;
+        for (const ObserverFn& o : observers_) {
+            if (observer_matches(o, kind, type)) {
+                any = true;
+                break;
+            }
+        }
+        if (!any) {
+            return;
+        }
+        const auto info = components_.type_at(type);
+        QueuedEvent ev;
+        ev.kind = kind;
+        ev.entity = entity;
+        ev.type = type;
+        ev.size = info.size;
+        ev.offset = static_cast<std::uint32_t>(event_data_.size());
+        if (bytes != nullptr && info.size != 0) {
+            const auto* src = static_cast<const std::byte*>(bytes);
+            event_data_.insert(event_data_.end(), src, src + info.size);
+        }
+        events_.push_back(ev);
+    }
+
+    void fire(ObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes) {
+        alignas(std::max_align_t) unsigned char dummy = 0;
+        const void* payload = bytes != nullptr ? bytes : &dummy;
+        for (ObserverFn& o : observers_) {
+            if (o.invoke == nullptr || !observer_matches(o, kind, type)) {
+                continue;
+            }
+            o.invoke(o.fn, entity, payload);
+        }
+    }
+
     WorldConfig config_;
     detail::EntityPool pool_;
     detail::ComponentRegistry components_;
@@ -377,6 +473,16 @@ public:
     FrameIndex frame_ = 0;
     float dt_ = 0.f;
     bool built_ = false;
+    std::vector<ObserverFn> observers_;
+    std::uint32_t observer_kind_count_[3]{};
+    std::vector<QueuedEvent> events_;
+    std::vector<std::byte> event_data_;
+    std::vector<ModifiedMark> modified_;
+    std::vector<Entity> pending_destroy_;
+    detail::CommandBuffer observer_commands_;
+    int defer_observer_drain_ = 0;
+    bool in_update_ = false;
+    bool draining_ = false;
 
     [[nodiscard]] std::uint32_t resolved_threads() const {
         std::uint32_t n = config_.thread_count;
@@ -532,6 +638,12 @@ Status World::update(float dt) {
             return s;
         }
     }
+    impl_->in_update_ = true;
+    Status drain_status = drain_observers();
+    if (drain_status != Status::Ok) {
+        impl_->in_update_ = false;
+        return drain_status;
+    }
     const std::uint32_t threads = impl_->resolved_threads();
     for (const auto& wave : impl_->scheduler_.waves()) {
         std::vector<SystemJob> jobs(wave.systems.size());
@@ -575,14 +687,28 @@ Status World::update(float dt) {
 
         t_commands = nullptr;
         impl_->current_commands_ = nullptr;
+        ++impl_->defer_observer_drain_;
         for (const auto& entry : wave.systems) {
             Impl::SystemRecord& rec = impl_->systems_[entry.index];
             static_cast<void>(rec.commands.playback(*this));
             rec.commands.clear();
         }
+        --impl_->defer_observer_drain_;
+        drain_status = drain_observers();
+        if (drain_status != Status::Ok) {
+            impl_->in_update_ = false;
+            return drain_status;
+        }
     }
 
+    ++impl_->defer_observer_drain_;
     impl_->strip_one_frame(*this);
+    --impl_->defer_observer_drain_;
+    drain_status = drain_observers();
+    impl_->in_update_ = false;
+    if (drain_status != Status::Ok) {
+        return drain_status;
+    }
     ++impl_->frame_;
     return Status::Ok;
 }
@@ -792,13 +918,27 @@ Status World::destroy(Entity entity) {
         return Status::Ok;
     }
     entity = resolve_pending(entity);
-    if (!impl_->pool_.alive(entity)) {
+    if (!impl_->pool_.alive(entity) || impl_->doomed(entity)) {
         return Status::InvalidEntity;
     }
+    if (!impl_->has_kind(ObserverKind::Removed)) {
+        impl_->detach(entity);
+        const Status s = impl_->pool_.destroy(entity);
+        forget_pending_for(entity);
+        return s;
+    }
+    const Impl::Location loc = impl_->locations_[entity.index];
+    const std::vector<ComponentTypeId> sig = impl_->store_.signature(loc.archetype);
+    for (ComponentTypeId type : sig) {
+        const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
+        impl_->queue_event(ObserverKind::Removed, entity, type, ptr);
+    }
     impl_->detach(entity);
-    const Status s = impl_->pool_.destroy(entity);
-    forget_pending_for(entity);
-    return s;
+    impl_->pending_destroy_.push_back(entity);
+    if (!impl_->in_update_ && impl_->defer_observer_drain_ == 0 && !impl_->draining_) {
+        return drain_observers();
+    }
+    return Status::Ok;
 }
 
 bool World::alive(Entity entity) const {
@@ -858,7 +998,7 @@ Status World::add_impl(Entity entity, const void* type_key, const void* bytes, s
         return context_add(buf, entity, type_key, bytes, size);
     }
     entity = resolve_pending(entity);
-    if (!impl_->pool_.alive(entity)) {
+    if (!impl_->pool_.alive(entity) || impl_->doomed(entity)) {
         return Status::InvalidEntity;
     }
     ComponentTypeId id = 0;
@@ -866,7 +1006,13 @@ Status World::add_impl(Entity entity, const void* type_key, const void* bytes, s
     if (!impl_->resolve_regular(type_key, id, status)) {
         return status;
     }
-    return apply_add(entity, id, bytes, size);
+    const Status s = apply_add(entity, id, bytes, size);
+    if (s == Status::Ok && !impl_->in_update_ && impl_->defer_observer_drain_ == 0 &&
+        !impl_->draining_) {
+        const Status d = drain_observers();
+        return d != Status::Ok ? d : s;
+    }
+    return s;
 }
 
 Status World::apply_add(Entity entity,
@@ -874,7 +1020,7 @@ Status World::apply_add(Entity entity,
                         const void* bytes,
                         std::uint32_t size) {
     entity = resolve_pending(entity);
-    if (!impl_->pool_.alive(entity)) {
+    if (!impl_->pool_.alive(entity) || impl_->doomed(entity)) {
         return Status::InvalidEntity;
     }
     Status status = Status::Ok;
@@ -891,6 +1037,7 @@ Status World::apply_add(Entity entity,
     if (ptr != nullptr && bytes != nullptr && size != 0) {
         std::memcpy(ptr, bytes, size);
     }
+    impl_->queue_event(ObserverKind::Added, entity, type, ptr != nullptr ? ptr : bytes);
     return Status::Ok;
 }
 
@@ -904,20 +1051,21 @@ Status World::set_impl(Entity entity, const void* type_key, const void* bytes, s
         if (!impl_->resolve_regular(type_key, id, status)) {
             return status;
         }
-        if (impl_->pool_.alive(entity)) {
+        if (impl_->pool_.alive(entity) && !impl_->doomed(entity)) {
             const Impl::Location& loc = impl_->locations_[entity.index];
             if (impl_->store_.has_type(loc.archetype, id)) {
                 void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, id);
                 if (ptr != nullptr && bytes != nullptr && size != 0) {
                     std::memcpy(ptr, bytes, size);
                 }
+                mark_modified(entity, id);
                 return Status::Ok;
             }
         }
         return context_add(buf, entity, type_key, bytes, size);
     }
     entity = resolve_pending(entity);
-    if (!impl_->pool_.alive(entity)) {
+    if (!impl_->pool_.alive(entity) || impl_->doomed(entity)) {
         return Status::InvalidEntity;
     }
     ComponentTypeId id = 0;
@@ -933,6 +1081,11 @@ Status World::set_impl(Entity entity, const void* type_key, const void* bytes, s
     if (ptr != nullptr && bytes != nullptr && size != 0) {
         std::memcpy(ptr, bytes, size);
     }
+    mark_modified(entity, id);
+    if (!impl_->in_update_ && impl_->defer_observer_drain_ == 0 && !impl_->draining_) {
+        const Status d = drain_observers();
+        return d != Status::Ok ? d : Status::Ok;
+    }
     return Status::Ok;
 }
 
@@ -941,7 +1094,7 @@ Status World::remove_impl(Entity entity, const void* type_key) {
         return context_remove(buf, entity, type_key);
     }
     entity = resolve_pending(entity);
-    if (!impl_->pool_.alive(entity)) {
+    if (!impl_->pool_.alive(entity) || impl_->doomed(entity)) {
         return Status::InvalidEntity;
     }
     ComponentTypeId id = 0;
@@ -949,12 +1102,18 @@ Status World::remove_impl(Entity entity, const void* type_key) {
     if (!impl_->resolve_regular(type_key, id, status)) {
         return status;
     }
-    return apply_remove(entity, id);
+    const Status s = apply_remove(entity, id);
+    if (s == Status::Ok && !impl_->in_update_ && impl_->defer_observer_drain_ == 0 &&
+        !impl_->draining_) {
+        const Status d = drain_observers();
+        return d != Status::Ok ? d : s;
+    }
+    return s;
 }
 
 Status World::apply_remove(Entity entity, ComponentTypeId type) {
     entity = resolve_pending(entity);
-    if (!impl_->pool_.alive(entity)) {
+    if (!impl_->pool_.alive(entity) || impl_->doomed(entity)) {
         return Status::InvalidEntity;
     }
     Status status = Status::Ok;
@@ -965,6 +1124,8 @@ Status World::apply_remove(Entity entity, ComponentTypeId type) {
     if (!impl_->store_.has_type(loc.archetype, type)) {
         return Status::NotFound;
     }
+    const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
+    impl_->queue_event(ObserverKind::Removed, entity, type, ptr);
     const detail::ArchetypeId dst = impl_->store_.edge_remove(loc.archetype, type);
     impl_->move_to(entity, dst);
     return Status::Ok;
@@ -999,7 +1160,16 @@ const void* World::get_impl(Entity entity, const void* type_key) const {
 }
 
 void* World::get_mut_impl(Entity entity, const void* type_key) {
-    return const_cast<void*>(get_impl(entity, type_key));
+    void* ptr = const_cast<void*>(get_impl(entity, type_key));
+    if (ptr == nullptr) {
+        return nullptr;
+    }
+    ComponentTypeId id = 0;
+    Status status = Status::Ok;
+    if (impl_->resolve_regular(type_key, id, status)) {
+        mark_modified(resolve_pending(entity), id);
+    }
+    return ptr;
 }
 
 Status World::set_singleton_impl(const void* type_key, const void* bytes, std::uint32_t size) {
@@ -1012,7 +1182,13 @@ Status World::set_singleton_impl(const void* type_key, const void* bytes, std::u
         buf->set_singleton(id, bytes, size);
         return Status::Ok;
     }
-    return apply_set_singleton(id, bytes, size);
+    const Status s = apply_set_singleton(id, bytes, size);
+    if (s == Status::Ok && !impl_->in_update_ && impl_->defer_observer_drain_ == 0 &&
+        !impl_->draining_) {
+        const Status d = drain_observers();
+        return d != Status::Ok ? d : s;
+    }
+    return s;
 }
 
 Status World::apply_set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size) {
@@ -1024,10 +1200,17 @@ Status World::apply_set_singleton(ComponentTypeId type, const void* bytes, std::
         return Status::Internal;
     }
     Impl::SingletonSlot& slot = impl_->singletons_[type];
+    const bool added = !slot.present;
     if (bytes != nullptr && size != 0 && slot.data != nullptr) {
         std::memcpy(slot.data.get(), bytes, size);
     }
     slot.present = true;
+    const void* ptr = slot.data != nullptr ? slot.data.get() : bytes;
+    if (added) {
+        impl_->queue_event(ObserverKind::Added, kNullEntity, type, ptr);
+    } else {
+        mark_modified(kNullEntity, type);
+    }
     return Status::Ok;
 }
 
@@ -1041,7 +1224,13 @@ Status World::remove_singleton_impl(const void* type_key) {
         buf->remove_singleton(id);
         return Status::Ok;
     }
-    return apply_remove_singleton(id);
+    const Status s = apply_remove_singleton(id);
+    if (s == Status::Ok && !impl_->in_update_ && impl_->defer_observer_drain_ == 0 &&
+        !impl_->draining_) {
+        const Status d = drain_observers();
+        return d != Status::Ok ? d : s;
+    }
+    return s;
 }
 
 Status World::apply_remove_singleton(ComponentTypeId type) {
@@ -1056,6 +1245,8 @@ Status World::apply_remove_singleton(ComponentTypeId type) {
     if (!slot.present) {
         return Status::NotFound;
     }
+    const void* ptr = slot.data != nullptr ? slot.data.get() : nullptr;
+    impl_->queue_event(ObserverKind::Removed, kNullEntity, type, ptr);
     slot.present = false;
     return Status::Ok;
 }
@@ -1089,7 +1280,16 @@ const void* World::singleton_impl(const void* type_key) const {
 }
 
 void* World::singleton_mut_impl(const void* type_key) {
-    return const_cast<void*>(singleton_impl(type_key));
+    void* ptr = const_cast<void*>(singleton_impl(type_key));
+    if (ptr == nullptr) {
+        return nullptr;
+    }
+    ComponentTypeId id = 0;
+    Status status = Status::Ok;
+    if (impl_->resolve_singleton(type_key, id, status)) {
+        mark_modified(kNullEntity, id);
+    }
+    return ptr;
 }
 
 bool World::query_resolve_type(const void* type_key, ComponentTypeId& id) const {
@@ -1161,6 +1361,196 @@ void* World::query_component_ptr(std::uint32_t archetype,
                                  std::uint32_t row,
                                  ComponentTypeId id) const {
     return const_cast<void*>(impl_->store_.component_ptr(archetype, row, id));
+}
+
+Status World::observer_impl(ObserverKind kind,
+                            const void* type_key,
+                            void* fn,
+                            void (*invoke)(void*, Entity, const void*),
+                            void (*destroy)(void*)) {
+    if (fn == nullptr || invoke == nullptr || destroy == nullptr) {
+        if (destroy != nullptr && fn != nullptr) {
+            destroy(fn);
+        }
+        return Status::Internal;
+    }
+    const auto i = static_cast<std::uint8_t>(kind);
+    if (i > 2) {
+        destroy(fn);
+        return Status::Internal;
+    }
+    Impl::ObserverFn rec;
+    rec.kind = kind;
+    rec.type_key = type_key;
+    rec.fn = fn;
+    rec.invoke = invoke;
+    rec.destroy = destroy;
+    impl_->observers_.push_back(rec);
+    ++impl_->observer_kind_count_[i];
+    return Status::Ok;
+}
+
+void World::mark_modified(Entity entity, ComponentTypeId type) {
+    if (!impl_->has_kind(ObserverKind::Modified)) {
+        return;
+    }
+    if (type >= impl_->components_.type_count()) {
+        return;
+    }
+    const auto info = impl_->components_.type_at(type);
+    if (has_flag(info.flags, ComponentFlags::Singleton)) {
+        impl_->modified_.push_back(Impl::ModifiedMark{kNullEntity, type});
+        return;
+    }
+    entity = resolve_pending(entity);
+    if (!impl_->pool_.alive(entity) || impl_->doomed(entity)) {
+        return;
+    }
+    if (entity.index >= impl_->locations_.size()) {
+        return;
+    }
+    const Impl::Location& loc = impl_->locations_[entity.index];
+    impl_->store_.set_dirty(loc.archetype, loc.row, true);
+    impl_->modified_.push_back(Impl::ModifiedMark{entity, type});
+}
+
+void World::mark_modified_at(std::uint32_t archetype, std::uint32_t row, ComponentTypeId type) {
+    const Entity e = impl_->store_.entity_at(archetype, row);
+    mark_modified(e, type);
+}
+
+void World::after_query_each() {
+    if (!impl_->in_update_ && impl_->defer_observer_drain_ == 0 && !impl_->draining_) {
+        static_cast<void>(drain_observers());
+    }
+}
+
+Status World::drain_observers() {
+    if (impl_->draining_ || impl_->defer_observer_drain_ > 0) {
+        return Status::Ok;
+    }
+    impl_->draining_ = true;
+    Status st = Status::Ok;
+    std::uint32_t fired = 0;
+    constexpr std::uint32_t kCeiling = 1'000'000;
+
+    while (st == Status::Ok) {
+        std::vector<Impl::QueuedEvent> structural;
+        structural.swap(impl_->events_);
+        std::vector<std::byte> data;
+        data.swap(impl_->event_data_);
+        const bool have_commands = impl_->observer_commands_.size() > 0;
+        const bool have_destroy = !impl_->pending_destroy_.empty();
+
+        if (!structural.empty() || have_destroy) {
+            impl_->current_commands_ = &impl_->observer_commands_;
+            for (const Impl::QueuedEvent& ev : structural) {
+                if (++fired > kCeiling) {
+                    st = Status::Internal;
+                    break;
+                }
+                const void* bytes = nullptr;
+                if (ev.size != 0 && static_cast<std::size_t>(ev.offset) + ev.size <= data.size()) {
+                    bytes = data.data() + ev.offset;
+                }
+                impl_->fire(ev.kind, ev.entity, ev.type, bytes);
+            }
+            impl_->current_commands_ = nullptr;
+            t_commands = nullptr;
+
+            for (Entity e : impl_->pending_destroy_) {
+                if (impl_->pool_.alive(e)) {
+                    static_cast<void>(impl_->pool_.destroy(e));
+                }
+                forget_pending_for(e);
+            }
+            impl_->pending_destroy_.clear();
+
+            if (st != Status::Ok) {
+                break;
+            }
+            static_cast<void>(impl_->observer_commands_.playback(*this));
+            impl_->observer_commands_.clear();
+            continue;
+        }
+
+        std::vector<Impl::ModifiedMark> modified;
+        modified.swap(impl_->modified_);
+        if (!modified.empty()) {
+            std::sort(modified.begin(),
+                      modified.end(),
+                      [](const Impl::ModifiedMark& a, const Impl::ModifiedMark& b) {
+                          if (a.type != b.type) {
+                              return a.type < b.type;
+                          }
+                          return a.entity < b.entity;
+                      });
+            modified.erase(
+                std::unique(modified.begin(),
+                            modified.end(),
+                            [](const Impl::ModifiedMark& a, const Impl::ModifiedMark& b) {
+                                return a.type == b.type && a.entity == b.entity;
+                            }),
+                modified.end());
+
+            impl_->current_commands_ = &impl_->observer_commands_;
+            for (const Impl::ModifiedMark& m : modified) {
+                if (++fired > kCeiling) {
+                    st = Status::Internal;
+                    break;
+                }
+                if (m.type >= impl_->components_.type_count()) {
+                    continue;
+                }
+                const auto info = impl_->components_.type_at(m.type);
+                const void* ptr = nullptr;
+                Entity e = m.entity;
+                if (has_flag(info.flags, ComponentFlags::Singleton)) {
+                    if (m.type < impl_->singletons_.size() && impl_->singletons_[m.type].present) {
+                        ptr = impl_->singletons_[m.type].data.get();
+                        impl_->fire(ObserverKind::Modified, kNullEntity, m.type, ptr);
+                    }
+                    continue;
+                }
+                e = resolve_pending(e);
+                if (!impl_->pool_.alive(e) || impl_->doomed(e) ||
+                    e.index >= impl_->locations_.size()) {
+                    continue;
+                }
+                const Impl::Location& loc = impl_->locations_[e.index];
+                if (!impl_->store_.has_type(loc.archetype, m.type)) {
+                    continue;
+                }
+                ptr = impl_->store_.component_ptr(loc.archetype, loc.row, m.type);
+                impl_->fire(ObserverKind::Modified, e, m.type, ptr);
+            }
+            impl_->current_commands_ = nullptr;
+            t_commands = nullptr;
+            impl_->store_.clear_all_dirty();
+
+            if (st != Status::Ok) {
+                break;
+            }
+            static_cast<void>(impl_->observer_commands_.playback(*this));
+            impl_->observer_commands_.clear();
+            continue;
+        }
+
+        if (have_commands) {
+            t_commands = nullptr;
+            impl_->current_commands_ = nullptr;
+            static_cast<void>(impl_->observer_commands_.playback(*this));
+            impl_->observer_commands_.clear();
+            continue;
+        }
+        break;
+    }
+
+    impl_->draining_ = false;
+    if (st != Status::Ok) {
+        impl_->last_error_ = "observer drain exceeded 1000000 events";
+    }
+    return st;
 }
 
 } // namespace ecs

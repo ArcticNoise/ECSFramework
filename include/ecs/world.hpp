@@ -3,6 +3,7 @@
 #include <ecs/component.hpp>
 #include <ecs/config.hpp>
 #include <ecs/entity.hpp>
+#include <ecs/observer.hpp>
 #include <ecs/query.hpp>
 #include <ecs/status.hpp>
 #include <ecs/system.hpp>
@@ -185,6 +186,24 @@ public:
         return Query<Cs...>(this);
     }
 
+    template <typename Event, typename Fn>
+    Status observer(Fn&& fn) {
+        using Traits = observer_detail::event_traits<Event>;
+        using C = typename Traits::component;
+        using D = std::decay_t<Fn>;
+        static_assert(std::is_trivially_copyable_v<C>);
+        static_assert(std::is_trivially_destructible_v<C>);
+        const std::size_t align = alignof(D) == 0 ? 1 : alignof(D);
+        const std::size_t bytes = sizeof(D) == 0 ? 1 : sizeof(D);
+        void* storage = ::operator new(bytes, std::align_val_t{align});
+        ::new (storage) D(std::forward<Fn>(fn));
+        return observer_impl(Traits::kind,
+                             component_type_key<C>(),
+                             storage,
+                             &observer_invoke<D, C>,
+                             &observer_destroy<D>);
+    }
+
 private:
     template <typename... Cs>
     friend class Query;
@@ -260,6 +279,28 @@ private:
         static_cast<T*>(p)->update(ctx);
     }
 
+    template <typename D, typename C>
+    static void observer_invoke(void* fn, Entity e, const void* bytes) {
+        (*static_cast<D*>(fn))(e, *static_cast<const C*>(bytes));
+    }
+
+    template <typename D>
+    static void observer_destroy(void* fn) {
+        static_cast<D*>(fn)->~D();
+        const std::size_t align = alignof(D) == 0 ? 1 : alignof(D);
+        ::operator delete(fn, std::align_val_t{align});
+    }
+
+    Status observer_impl(ObserverKind kind,
+                         const void* type_key,
+                         void* fn,
+                         void (*invoke)(void*, Entity, const void*),
+                         void (*destroy)(void*));
+    void mark_modified(Entity entity, ComponentTypeId type);
+    void mark_modified_at(std::uint32_t archetype, std::uint32_t row, ComponentTypeId type);
+    void after_query_each();
+    Status drain_observers();
+
     Status register_component_impl(const void* type_key,
                                    const char* name,
                                    ComponentFlags flags,
@@ -314,6 +355,7 @@ decltype(auto) Query<Cs...>::fetch_ref(World* world, std::uint32_t arch, std::ui
     if constexpr (Traits::is_const) {
         return *static_cast<const C*>(ptr);
     } else {
+        world->mark_modified_at(arch, row, id);
         return *static_cast<C*>(ptr);
     }
 }
@@ -455,6 +497,7 @@ void Query<Cs...>::each(Fn&& fn,
             Query::invoke<Cs...>(*c->fn, c->world, e, arch, row);
         },
         &ctx);
+    world_->after_query_each();
 }
 
 inline FrameIndex SystemContext::frame() const {

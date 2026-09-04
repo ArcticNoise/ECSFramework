@@ -23,6 +23,7 @@ add_executable(ecs_tests
     test_systems.cpp
     test_dependencies.cpp
     test_parallel.cpp
+    test_observers.cpp
 )
 
 target_link_libraries(ecs_tests

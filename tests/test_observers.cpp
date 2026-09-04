@@ -1,0 +1,273 @@
+#include <ecs/ecs.hpp>
+
+#include <gtest/gtest.h>
+
+#include <vector>
+
+struct ObsPos {
+    float x, y, z;
+};
+ECS_COMPONENT(ObsPos);
+struct ObsVel {
+    float x, y, z;
+};
+ECS_COMPONENT(ObsVel);
+struct ObsAlpha {
+    int v;
+};
+ECS_COMPONENT(ObsAlpha);
+struct ObsZulu {
+    int v;
+};
+ECS_COMPONENT(ObsZulu);
+struct ObsA {
+    int v;
+};
+ECS_COMPONENT(ObsA);
+struct ObsB {
+    int v;
+};
+ECS_COMPONENT(ObsB);
+struct ObsHit {
+    int dmg;
+};
+ECS_COMPONENT_ONEFRAME(ObsHit);
+
+static ecs::World make() {
+    ecs::World w;
+    w.register_component<ObsPos>();
+    w.register_component<ObsVel>();
+    w.register_component<ObsAlpha>();
+    w.register_component<ObsZulu>();
+    w.register_component<ObsA>();
+    w.register_component<ObsB>();
+    w.register_component<ObsHit>();
+    w.build();
+    return w;
+}
+
+TEST(Observer, OnAddedFiresAfterAdd) {
+    auto w = make();
+    const auto e = w.create();
+    std::vector<ObsPos> added;
+    ASSERT_EQ(w.observer<ecs::OnAdded<ObsPos>>([&](ecs::Entity ent, const ObsPos& p) {
+        EXPECT_EQ(ent, e);
+        EXPECT_TRUE(w.alive(ent));
+        EXPECT_TRUE(w.has<ObsPos>(ent));
+        added.push_back(p);
+    }),
+              ecs::Status::Ok);
+
+    ASSERT_EQ(w.add<ObsPos>(e, {1.f, 2.f, 3.f}), ecs::Status::Ok);
+    ASSERT_EQ(added.size(), 1u);
+    EXPECT_EQ(added[0].x, 1.f);
+    EXPECT_EQ(added[0].y, 2.f);
+    EXPECT_EQ(added[0].z, 3.f);
+    EXPECT_TRUE(w.has<ObsPos>(e));
+}
+
+TEST(Observer, OnRemovedFiresWithLastValue) {
+    auto w = make();
+    const auto e = w.create();
+    ASSERT_EQ(w.add<ObsPos>(e, {1.f, 2.f, 3.f}), ecs::Status::Ok);
+
+    std::vector<ObsPos> removed;
+    bool alive_during = false;
+    ASSERT_EQ(w.observer<ecs::OnRemoved<ObsPos>>([&](ecs::Entity ent, const ObsPos& p) {
+        EXPECT_EQ(ent, e);
+        alive_during = w.alive(ent);
+        removed.push_back(p);
+    }),
+              ecs::Status::Ok);
+
+    ASSERT_EQ(w.remove<ObsPos>(e), ecs::Status::Ok);
+    EXPECT_TRUE(alive_during);
+    EXPECT_TRUE(w.alive(e));
+    EXPECT_FALSE(w.has<ObsPos>(e));
+    ASSERT_EQ(removed.size(), 1u);
+    EXPECT_EQ(removed[0].x, 1.f);
+    EXPECT_EQ(removed[0].y, 2.f);
+    EXPECT_EQ(removed[0].z, 3.f);
+}
+
+TEST(Observer, DestroyFiresOnRemovedForEachComponentSortedByTypeId) {
+    auto w = make();
+    const auto e = w.create();
+    ASSERT_EQ(w.add<ObsZulu>(e, {2}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<ObsAlpha>(e, {1}), ecs::Status::Ok);
+
+    std::vector<const char*> names;
+    ASSERT_EQ(w.observer<ecs::OnRemoved<ObsAlpha>>([&](ecs::Entity ent, const ObsAlpha& c) {
+        EXPECT_TRUE(w.alive(ent));
+        EXPECT_EQ(ent, e);
+        EXPECT_EQ(c.v, 1);
+        names.push_back("ObsAlpha");
+    }),
+              ecs::Status::Ok);
+    ASSERT_EQ(w.observer<ecs::OnRemoved<ObsZulu>>([&](ecs::Entity ent, const ObsZulu& c) {
+        EXPECT_TRUE(w.alive(ent));
+        EXPECT_EQ(ent, e);
+        EXPECT_EQ(c.v, 2);
+        names.push_back("ObsZulu");
+    }),
+              ecs::Status::Ok);
+
+    ASSERT_EQ(w.destroy(e), ecs::Status::Ok);
+    ASSERT_EQ(names.size(), 2u);
+    EXPECT_STREQ(names[0], "ObsAlpha");
+    EXPECT_STREQ(names[1], "ObsZulu");
+    EXPECT_FALSE(w.alive(e));
+}
+
+TEST(Observer, OnModifiedOnSetAndGetMutNotOnAdd) {
+    auto w = make();
+    const auto e = w.create();
+    std::vector<ObsPos> added;
+    std::vector<ObsPos> modified;
+    ASSERT_EQ(
+        w.observer<ecs::OnAdded<ObsPos>>([&](ecs::Entity, const ObsPos& p) { added.push_back(p); }),
+        ecs::Status::Ok);
+    ASSERT_EQ(w.observer<ecs::OnModified<ObsPos>>([&](ecs::Entity ent, const ObsPos& p) {
+        EXPECT_EQ(ent, e);
+        modified.push_back(p);
+    }),
+              ecs::Status::Ok);
+
+    ASSERT_EQ(w.add<ObsPos>(e, {1.f, 2.f, 3.f}), ecs::Status::Ok);
+    ASSERT_EQ(added.size(), 1u);
+    EXPECT_TRUE(modified.empty());
+
+    ASSERT_EQ(w.set<ObsPos>(e, {9.f, 0.f, 0.f}), ecs::Status::Ok);
+    ASSERT_EQ(modified.size(), 1u);
+    EXPECT_EQ(modified[0].x, 9.f);
+    EXPECT_EQ(modified[0].y, 0.f);
+    EXPECT_EQ(modified[0].z, 0.f);
+
+    modified.clear();
+    *w.get_mut<ObsPos>(e) = {4.f, 5.f, 6.f};
+    ASSERT_EQ(w.update(0.f), ecs::Status::Ok);
+    ASSERT_EQ(modified.size(), 1u);
+    EXPECT_EQ(modified[0].x, 4.f);
+    EXPECT_EQ(modified[0].y, 5.f);
+    EXPECT_EQ(modified[0].z, 6.f);
+}
+
+TEST(Observer, QueryEachMutableMarksModified) {
+    auto w = make();
+    const auto e = w.create();
+    ASSERT_EQ(w.add<ObsPos>(e, {0.f, 0.f, 0.f}), ecs::Status::Ok);
+
+    std::vector<ObsPos> modified;
+    ASSERT_EQ(w.observer<ecs::OnModified<ObsPos>>([&](ecs::Entity ent, const ObsPos& p) {
+        EXPECT_EQ(ent, e);
+        modified.push_back(p);
+    }),
+              ecs::Status::Ok);
+
+    w.query<ObsPos>().each([](ecs::Entity, ObsPos& p) { p.x = 10.f; });
+    ASSERT_EQ(modified.size(), 1u);
+    EXPECT_EQ(modified[0].x, 10.f);
+    EXPECT_EQ(modified[0].y, 0.f);
+    EXPECT_EQ(modified[0].z, 0.f);
+}
+
+TEST(Observer, QueryConstDoesNotMarkModified) {
+    auto w = make();
+    const auto e = w.create();
+    ASSERT_EQ(w.add<ObsPos>(e, {1.f, 2.f, 3.f}), ecs::Status::Ok);
+
+    std::vector<ObsPos> modified;
+    ASSERT_EQ(w.observer<ecs::OnModified<ObsPos>>(
+                  [&](ecs::Entity, const ObsPos& p) { modified.push_back(p); }),
+              ecs::Status::Ok);
+
+    int n = 0;
+    w.query<const ObsPos>().each([&](ecs::Entity, const ObsPos& p) {
+        ++n;
+        EXPECT_EQ(p.x, 1.f);
+    });
+    EXPECT_EQ(n, 1);
+    EXPECT_TRUE(modified.empty());
+}
+
+TEST(Observer, OneFrameStripFiresOnRemoved) {
+    auto w = make();
+    const auto e = w.create();
+    std::vector<int> removed;
+    ASSERT_EQ(w.observer<ecs::OnRemoved<ObsHit>>([&](ecs::Entity ent, const ObsHit& h) {
+        EXPECT_EQ(ent, e);
+        EXPECT_TRUE(w.alive(ent));
+        removed.push_back(h.dmg);
+    }),
+              ecs::Status::Ok);
+
+    ASSERT_EQ(w.add<ObsHit>(e, {7}), ecs::Status::Ok);
+    EXPECT_TRUE(removed.empty());
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_FALSE(w.has<ObsHit>(e));
+    ASSERT_EQ(removed.size(), 1u);
+    EXPECT_EQ(removed[0], 7);
+}
+
+TEST(Observer, LambdaOrderIsRegistrationOrder) {
+    auto w = make();
+    const auto e = w.create();
+    std::vector<int> order;
+    ASSERT_EQ(
+        w.observer<ecs::OnAdded<ObsPos>>([&](ecs::Entity, const ObsPos&) { order.push_back(1); }),
+        ecs::Status::Ok);
+    ASSERT_EQ(
+        w.observer<ecs::OnAdded<ObsPos>>([&](ecs::Entity, const ObsPos&) { order.push_back(2); }),
+        ecs::Status::Ok);
+    ASSERT_EQ(
+        w.observer<ecs::OnAdded<ObsPos>>([&](ecs::Entity, const ObsPos&) { order.push_back(3); }),
+        ecs::Status::Ok);
+
+    ASSERT_EQ(w.add<ObsPos>(e, {0.f, 0.f, 0.f}), ecs::Status::Ok);
+    ASSERT_EQ(order.size(), 3u);
+    EXPECT_EQ(order[0], 1);
+    EXPECT_EQ(order[1], 2);
+    EXPECT_EQ(order[2], 3);
+}
+
+TEST(Observer, ObserverMayEnqueueAdd) {
+    auto w = make();
+    const auto e = w.create();
+    std::vector<int> log;
+    ASSERT_EQ(w.observer<ecs::OnAdded<ObsA>>([&](ecs::Entity ent, const ObsA& a) {
+        EXPECT_EQ(a.v, 1);
+        log.push_back(1);
+        EXPECT_EQ(w.add<ObsB>(ent, {2}), ecs::Status::Ok);
+        EXPECT_FALSE(w.has<ObsB>(ent));
+    }),
+              ecs::Status::Ok);
+    ASSERT_EQ(w.observer<ecs::OnAdded<ObsB>>([&](ecs::Entity ent, const ObsB& b) {
+        EXPECT_EQ(ent, e);
+        EXPECT_EQ(b.v, 2);
+        log.push_back(2);
+    }),
+              ecs::Status::Ok);
+
+    ASSERT_EQ(w.add<ObsA>(e, {1}), ecs::Status::Ok);
+    EXPECT_TRUE(w.has<ObsA>(e));
+    EXPECT_TRUE(w.has<ObsB>(e));
+    ASSERT_EQ(log.size(), 2u);
+    EXPECT_EQ(log[0], 1);
+    EXPECT_EQ(log[1], 2);
+}
+
+TEST(Observer, ZeroObserversNoCostPath) {
+    auto w = make();
+    const auto e = w.create();
+    ASSERT_EQ(w.add<ObsPos>(e, {1.f, 2.f, 3.f}), ecs::Status::Ok);
+    ASSERT_EQ(w.set<ObsPos>(e, {4.f, 5.f, 6.f}), ecs::Status::Ok);
+    ASSERT_NE(w.get_mut<ObsPos>(e), nullptr);
+    *w.get_mut<ObsPos>(e) = {7.f, 8.f, 9.f};
+    w.query<ObsPos>().each([](ecs::Entity, ObsPos& p) { p.x += 1.f; });
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_TRUE(w.has<ObsPos>(e));
+    ASSERT_EQ(w.remove<ObsPos>(e), ecs::Status::Ok);
+    ASSERT_EQ(w.destroy(e), ecs::Status::Ok);
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_FALSE(w.alive(e));
+}

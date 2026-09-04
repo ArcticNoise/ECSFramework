@@ -193,4 +193,25 @@ const void* Chunk::column(ComponentTypeId type) const {
     return nullptr;
 }
 
+void Chunk::set_dirty(std::uint32_t row, bool value) {
+    if (dirty_ == nullptr || row >= count_) {
+        return;
+    }
+    set_bit(dirty_, row, value);
+}
+
+bool Chunk::is_dirty(std::uint32_t row) const {
+    if (dirty_ == nullptr || row >= count_) {
+        return false;
+    }
+    return get_bit(dirty_, row);
+}
+
+void Chunk::clear_dirty() {
+    if (dirty_ == nullptr || capacity_ == 0) {
+        return;
+    }
+    std::memset(dirty_, 0, (static_cast<std::size_t>(capacity_) + 7) / 8);
+}
+
 } // namespace ecs::detail
