@@ -25,6 +25,8 @@ namespace ecs {
 namespace {
 
 thread_local detail::CommandBuffer* t_commands = nullptr;
+thread_local const ComponentTypeId* t_query_excludes = nullptr;
+thread_local std::size_t t_query_exclude_count = 0;
 
 constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
 constexpr std::uint64_t kFnvPrime = 1099511628211ull;
@@ -227,6 +229,7 @@ public:
     }
 
     void refresh_singletons() {
+        std::vector<SingletonSlot> previous = std::move(singletons_);
         singletons_.clear();
         const std::size_t n = components_.type_count();
         singletons_.resize(n);
@@ -245,6 +248,13 @@ public:
             void* p = ::operator new(t.size, std::align_val_t{align});
             slot.data = std::unique_ptr<std::byte, AlignedDeleter>(static_cast<std::byte*>(p),
                                                                    AlignedDeleter{align});
+            if (t.id < previous.size()) {
+                SingletonSlot& old = previous[t.id];
+                if (old.present && old.data && old.size == t.size) {
+                    std::memcpy(p, old.data.get(), t.size);
+                    slot.present = true;
+                }
+            }
         }
     }
 
@@ -684,13 +694,17 @@ void World::run_system_job(void* user) {
     job->commands->clear();
     t_commands = job->commands;
     t_modified = job->modified;
+    t_query_excludes = job->excludes;
+    t_query_exclude_count = job->exclude_count;
     if (t_modified != nullptr) {
         t_modified->clear();
     }
-    SystemContext ctx(job->world, job->dt, job->commands, job->excludes, job->exclude_count);
+    SystemContext ctx(job->world, job->dt, job->commands);
     if (job->update != nullptr && job->instance != nullptr) {
         job->update(job->instance, ctx);
     }
+    t_query_excludes = nullptr;
+    t_query_exclude_count = 0;
     t_modified = nullptr;
     t_commands = nullptr;
 }
@@ -1399,7 +1413,18 @@ bool World::query_resolve_type(const void* type_key, ComponentTypeId& id) const 
 }
 
 std::size_t World::query_count_ids(const QueryIds& ids) const {
-    const std::vector<detail::ArchetypeId> matches = impl_->snapshot_matches(ids);
+    std::vector<ComponentTypeId> extra;
+    QueryIds merged = ids;
+    if (t_query_excludes != nullptr && t_query_exclude_count > 0) {
+        extra.reserve(ids.exclude_count + t_query_exclude_count);
+        if (ids.excludes != nullptr && ids.exclude_count > 0) {
+            extra.assign(ids.excludes, ids.excludes + ids.exclude_count);
+        }
+        extra.insert(extra.end(), t_query_excludes, t_query_excludes + t_query_exclude_count);
+        merged.excludes = extra.data();
+        merged.exclude_count = extra.size();
+    }
+    const std::vector<detail::ArchetypeId> matches = impl_->snapshot_matches(merged);
     std::size_t n = 0;
     for (detail::ArchetypeId arch : matches) {
         n += impl_->store_.entity_count(arch);
@@ -1408,33 +1433,23 @@ std::size_t World::query_count_ids(const QueryIds& ids) const {
 }
 
 void World::query_visit_ids(const QueryIds& ids,
-                            const ComponentTypeId* extra_excludes,
-                            std::size_t extra_exclude_count,
-                            void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
-                            void* user) const {
-    if (extra_excludes == nullptr || extra_exclude_count == 0) {
-        query_visit_ids(ids, cb, user);
-        return;
-    }
-    std::vector<ComponentTypeId> merged;
-    merged.reserve(ids.exclude_count + extra_exclude_count);
-    if (ids.excludes != nullptr && ids.exclude_count > 0) {
-        merged.assign(ids.excludes, ids.excludes + ids.exclude_count);
-    }
-    merged.insert(merged.end(), extra_excludes, extra_excludes + extra_exclude_count);
-    QueryIds merged_ids = ids;
-    merged_ids.excludes = merged.data();
-    merged_ids.exclude_count = merged.size();
-    query_visit_ids(merged_ids, cb, user);
-}
-
-void World::query_visit_ids(const QueryIds& ids,
                             void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
                             void* user) const {
     if (cb == nullptr) {
         return;
     }
-    const std::vector<detail::ArchetypeId> matches = impl_->snapshot_matches(ids);
+    std::vector<ComponentTypeId> extra;
+    QueryIds merged = ids;
+    if (t_query_excludes != nullptr && t_query_exclude_count > 0) {
+        extra.reserve(ids.exclude_count + t_query_exclude_count);
+        if (ids.excludes != nullptr && ids.exclude_count > 0) {
+            extra.assign(ids.excludes, ids.excludes + ids.exclude_count);
+        }
+        extra.insert(extra.end(), t_query_excludes, t_query_excludes + t_query_exclude_count);
+        merged.excludes = extra.data();
+        merged.exclude_count = extra.size();
+    }
+    const std::vector<detail::ArchetypeId> matches = impl_->snapshot_matches(merged);
     for (detail::ArchetypeId arch : matches) {
         const std::uint32_t cap = impl_->store_.chunk_capacity(arch);
         const std::uint32_t nchunks = impl_->store_.chunk_count(arch);

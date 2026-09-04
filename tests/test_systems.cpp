@@ -167,6 +167,25 @@ struct FilterSys {
     }
 };
 
+struct WorldQueryFilterSys {
+    static constexpr const char* ecs_name = "WorldQueryFilterSys";
+    using Writes = ecs::Writes<Position>;
+    using Excludes = ecs::Excludes<Disabled>;
+    inline static int visits = 0;
+    inline static std::size_t count = 0;
+    inline static ecs::Entity last{};
+
+    void update(ecs::SystemContext& ctx) {
+        visits = 0;
+        last = {};
+        count = ctx.world().query<Position>().count();
+        ctx.world().query<Position>().each([&](ecs::Entity e, Position&) {
+            ++visits;
+            last = e;
+        });
+    }
+};
+
 struct WorldSpawnSys {
     static constexpr const char* ecs_name = "WorldSpawnSys";
     inline static ecs::EntityIndex living_during = 0;
@@ -226,6 +245,29 @@ TEST(Systems, EachHonorsDeclaredExcludes) {
     ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
     EXPECT_EQ(FilterSys::visits, 1);
     EXPECT_EQ(FilterSys::last, kept);
+}
+
+TEST(Systems, WorldQueryHonorsDeclaredExcludes) {
+    WorldQueryFilterSys::visits = 0;
+    WorldQueryFilterSys::count = 0;
+    WorldQueryFilterSys::last = {};
+
+    ecs::World w;
+    ASSERT_EQ(w.register_component<Position>(), ecs::Status::Ok);
+    ASSERT_EQ(w.register_component<Disabled>(), ecs::Status::Ok);
+    ASSERT_EQ(w.register_system<WorldQueryFilterSys>(), ecs::Status::Ok);
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+
+    const auto kept = w.create();
+    ASSERT_EQ(w.add<Position>(kept, {1.f, 0.f, 0.f}), ecs::Status::Ok);
+    const auto skipped = w.create();
+    ASSERT_EQ(w.add<Position>(skipped, {2.f, 0.f, 0.f}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<Disabled>(skipped, {1}), ecs::Status::Ok);
+
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_EQ(WorldQueryFilterSys::count, 1u);
+    EXPECT_EQ(WorldQueryFilterSys::visits, 1);
+    EXPECT_EQ(WorldQueryFilterSys::last, kept);
 }
 
 TEST(Systems, WorldCreateDeferredDuringSystem) {

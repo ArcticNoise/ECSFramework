@@ -178,7 +178,7 @@ Given the same sequence of public API calls, the same registered types in the sa
 6. The library never reads wall-clock time, `rand`, `std::hash` on pointers, or unordered containers for simulation state. `std::unordered_*` is forbidden for anything that affects iteration, ids, or baked schedule order.
 7. Parallel command-buffer playback is merged in `SystemId` ascending order, then entity index ascending within a system.
 
-Type identity: a component/system type is identified by a stable string name supplied at registration (`"Position"`), not by `typeid` (MSVC `typeid` is stable enough in one binary but not a contract). Dense `ComponentTypeId` values are assigned by sorting registered names lexicographically at `World::build()` so TU registration order does not affect ids. Registration is a recording phase: until the first successful `build()`, `register_component` / `register_system` may be called freely. After the first successful `build()`, further `register_*` is rejected with `WorldNotBuilt` (ids and the baked schedule stay frozen). A second `build()` with the same registered set may still succeed.
+Type identity: a component/system type is identified by a stable string name supplied at registration (`"Position"`), not by `typeid` (MSVC `typeid` is stable enough in one binary but not a contract). Dense `ComponentTypeId` values are assigned by sorting registered names lexicographically at `World::build()` so TU registration order does not affect ids. Registration is a recording phase: until the first successful `build()`, `register_component` / `register_system` may be called freely. After the first successful `build()`, further `register_*` is rejected with `WorldNotBuilt` (ids and the baked schedule stay frozen). A second `build()` with the same registered set may still succeed and **preserves singleton values**.
 
 This is the reason static-initializer auto-registration across TUs is **not** the source of truth: C++ static init order is not a determinism boundary. Codegen emits one TU with a sorted table. Manual `world.register_*` is sorted by name at `build()`.
 
@@ -393,7 +393,8 @@ class SystemContext {
 public:
     float dt() const;
     FrameIndex frame() const;
-    World& world();          // structural ops deferred; get/has immediate on pre-wave snapshot
+    World& world();          // structural ops deferred; get/has immediate on pre-wave snapshot.
+                             // query()/count()/each() inherit this system's Excludes.
     Entity create();
     Status destroy(Entity);
     Status add<T>(Entity, const T& = {});
@@ -455,10 +456,17 @@ Layer 2 — macros (zero extra tools):
 
 ```cpp
 ECS_COMPONENT(Position);
-ECS_SYSTEM(MovementSystem, Phase::Update, DependsOn<InputSystem>);
+
+struct MovementSystem {
+    ECS_SYSTEM(MovementSystem, ecs::Phase::Update);
+    using Reads     = ecs::Reads<Velocity>;
+    using Writes    = ecs::Writes<Position>;
+    using DependsOn = ecs::DependsOn<InputSystem>;
+    void update(ecs::SystemContext& ctx);
+};
 ```
 
-`ECS_SYSTEM` fills the nested using-declarations if the user prefers a one-liner; the struct still has `update`.
+`ECS_SYSTEM(Type, PhaseExpr)` and `ECS_SYSTEM_NAME(Type)` are **member** macros (name + phase). `Reads` / `Writes` / `Excludes` / `DependsOn` are nested using-declarations, not macro arguments. No static constructors.
 
 Layer 3 — codegen (`tools/codegen`):
 
@@ -501,16 +509,15 @@ Static constructors in headers are forbidden as the only registration path.
 ## Public headers (allowed includes for the engine)
 
 ```
-ecs/ecs.hpp              umbrella
+ecs/ecs.hpp              umbrella (also ecs::kLibraryName)
 ecs/world.hpp
 ecs/entity.hpp
 ecs/query.hpp
 ecs/system.hpp
 ecs/observer.hpp
 ecs/component.hpp
-ecs/phase.hpp
 ecs/status.hpp
-ecs/config.hpp
+ecs/config.hpp           Phase lives here; there is no ecs/phase.hpp
 ecs/macros.hpp
 ```
 

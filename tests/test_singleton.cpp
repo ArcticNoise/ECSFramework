@@ -89,6 +89,16 @@ struct AfterBuildSys {
     void update(ecs::SystemContext& ctx) { (void)ctx; }
 };
 
+TEST(Singleton, SecondBuildKeepsValue) {
+    ecs::World w;
+    ASSERT_EQ(w.register_component<Time>(), ecs::Status::Ok);
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+    ASSERT_EQ(w.set_singleton<Time>({0.5f}), ecs::Status::Ok);
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+    ASSERT_NE(w.singleton<Time>(), nullptr);
+    EXPECT_FLOAT_EQ(w.singleton<Time>()->dt, 0.5f);
+}
+
 TEST(Singleton, RegisterSystemAfterBuildKeepsValue) {
     ecs::World w;
     ASSERT_EQ(w.register_component<Time>(), ecs::Status::Ok);

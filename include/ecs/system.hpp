@@ -105,52 +105,32 @@ struct each_traits : each_traits<decltype(&std::remove_reference_t<F>::operator(
 template <typename R, typename C, typename EntityT, typename... Cs>
 struct each_traits<R (C::*)(EntityT, Cs...) const> {
     template <typename WorldT, typename Fn>
-    static void run(WorldT* world,
-                    const ComponentTypeId* extra_excludes,
-                    std::size_t extra_exclude_count,
-                    Fn&& fn) {
-        world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn),
-                                                                     extra_excludes,
-                                                                     extra_exclude_count);
+    static void run(WorldT* world, Fn&& fn) {
+        world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn));
     }
 };
 
 template <typename R, typename C, typename EntityT, typename... Cs>
 struct each_traits<R (C::*)(EntityT, Cs...)> {
     template <typename WorldT, typename Fn>
-    static void run(WorldT* world,
-                    const ComponentTypeId* extra_excludes,
-                    std::size_t extra_exclude_count,
-                    Fn&& fn) {
-        world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn),
-                                                                     extra_excludes,
-                                                                     extra_exclude_count);
+    static void run(WorldT* world, Fn&& fn) {
+        world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn));
     }
 };
 
 template <typename R, typename C, typename EntityT, typename... Cs>
 struct each_traits<R (C::*)(EntityT, Cs...) const noexcept> {
     template <typename WorldT, typename Fn>
-    static void run(WorldT* world,
-                    const ComponentTypeId* extra_excludes,
-                    std::size_t extra_exclude_count,
-                    Fn&& fn) {
-        world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn),
-                                                                     extra_excludes,
-                                                                     extra_exclude_count);
+    static void run(WorldT* world, Fn&& fn) {
+        world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn));
     }
 };
 
 template <typename R, typename C, typename EntityT, typename... Cs>
 struct each_traits<R (C::*)(EntityT, Cs...) noexcept> {
     template <typename WorldT, typename Fn>
-    static void run(WorldT* world,
-                    const ComponentTypeId* extra_excludes,
-                    std::size_t extra_exclude_count,
-                    Fn&& fn) {
-        world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn),
-                                                                     extra_excludes,
-                                                                     extra_exclude_count);
+    static void run(WorldT* world, Fn&& fn) {
+        world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn));
     }
 };
 
@@ -175,31 +155,20 @@ public:
         if (world_ == nullptr) {
             return;
         }
-        system_detail::each_traits<std::remove_reference_t<Fn>>::run(world_,
-                                                                     excludes_,
-                                                                     exclude_count_,
-                                                                     std::forward<Fn>(fn));
+        system_detail::each_traits<std::remove_reference_t<Fn>>::run(world_, std::forward<Fn>(fn));
     }
 
 private:
     friend class World;
 
-    SystemContext(World* world,
-                  float dt,
-                  detail::CommandBuffer* commands,
-                  const ComponentTypeId* excludes = nullptr,
-                  std::size_t exclude_count = 0) noexcept
+    SystemContext(World* world, float dt, detail::CommandBuffer* commands) noexcept
         : world_(world),
           dt_(dt),
-          commands_(commands),
-          excludes_(excludes),
-          exclude_count_(exclude_count) {}
+          commands_(commands) {}
 
     World* world_ = nullptr;
     float dt_ = 0.f;
     detail::CommandBuffer* commands_ = nullptr;
-    const ComponentTypeId* excludes_ = nullptr;
-    std::size_t exclude_count_ = 0;
 };
 
 } // namespace ecs

@@ -248,11 +248,6 @@ private:
     void query_visit_ids(const QueryIds& ids,
                          void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
                          void* user) const;
-    void query_visit_ids(const QueryIds& ids,
-                         const ComponentTypeId* extra_excludes,
-                         std::size_t extra_exclude_count,
-                         void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
-                         void* user) const;
     [[nodiscard]] void* query_component_ptr(std::uint32_t archetype,
                                             std::uint32_t row,
                                             ComponentTypeId id) const;
@@ -352,7 +347,7 @@ private:
 template <typename... Cs>
 template <typename Term>
 decltype(auto) Query<Cs...>::fetch_ref(World* world, std::uint32_t arch, std::uint32_t row) {
-    using Traits = query_detail::Term<Term>;
+    using Traits = typename Query<Cs...>::template term_traits<Term>;
     using C = typename Traits::component;
     ComponentTypeId id = 0;
     static_cast<void>(world->query_resolve_type(World::component_type_key<C>(), id));
@@ -379,7 +374,7 @@ void Query<Cs...>::invoke(Fn&& fn,
                           std::uint32_t arch,
                           std::uint32_t row,
                           Acc&&... acc) {
-    if constexpr (query_detail::Term<Term>::is_exclude) {
+    if constexpr (Query<Cs...>::template term_traits<Term>::is_exclude) {
         invoke<Rest...>(std::forward<Fn>(fn), world, e, arch, row, std::forward<Acc>(acc)...);
     } else {
         invoke<Rest...>(std::forward<Fn>(fn),
@@ -408,7 +403,7 @@ std::size_t Query<Cs...>::count() const {
 
     auto collect = [&](auto tag) {
         using Term = typename decltype(tag)::type;
-        using Traits = query_detail::Term<Term>;
+        using Traits = typename Query<Cs...>::template term_traits<Term>;
         using C = typename Traits::component;
         ComponentTypeId id = 0;
         if (!world_->query_resolve_type(World::component_type_key<C>(), id)) {
@@ -441,9 +436,7 @@ std::size_t Query<Cs...>::count() const {
 
 template <typename... Cs>
 template <typename Fn>
-void Query<Cs...>::each(Fn&& fn,
-                        const ComponentTypeId* extra_excludes,
-                        std::size_t extra_exclude_count) const {
+void Query<Cs...>::each(Fn&& fn) const {
     if (world_ == nullptr) {
         return;
     }
@@ -458,7 +451,7 @@ void Query<Cs...>::each(Fn&& fn,
 
     auto collect = [&](auto tag) {
         using Term = typename decltype(tag)::type;
-        using Traits = query_detail::Term<Term>;
+        using Traits = typename Query<Cs...>::template term_traits<Term>;
         using C = typename Traits::component;
         ComponentTypeId id = 0;
         if (!world_->query_resolve_type(World::component_type_key<C>(), id)) {
@@ -495,8 +488,6 @@ void Query<Cs...>::each(Fn&& fn,
     Ctx ctx{&fn, world_};
     world_->query_visit_ids(
         ids,
-        extra_excludes,
-        extra_exclude_count,
         [](Entity e, std::uint32_t arch, std::uint32_t row, void* user) {
             auto* c = static_cast<Ctx*>(user);
             Query::invoke<Cs...>(*c->fn, c->world, e, arch, row);
