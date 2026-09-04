@@ -5,7 +5,10 @@
 namespace ecs::detail {
 
 Entity CommandBuffer::create(World& world) {
-    static_cast<void>(world);
+    const EntityIndex max_entities = world.config().max_entities;
+    if (max_entities < 2 || world.living_count() + 1 >= max_entities) {
+        return kNullEntity;
+    }
     if (next_pending_ == 0 || next_pending_ >= kPendingFlag) {
         return kNullEntity;
     }
@@ -127,7 +130,6 @@ void CommandBuffer::clear() {
     data_.clear();
     statuses_.clear();
     realized_.clear();
-    next_pending_ = 1;
 }
 
 std::uint32_t CommandBuffer::append_bytes(const void* bytes, std::uint32_t size) {

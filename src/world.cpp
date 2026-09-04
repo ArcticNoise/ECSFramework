@@ -532,8 +532,6 @@ Status World::update(float dt) {
             return s;
         }
     }
-    impl_->pending_realized_.clear();
-
     const std::uint32_t threads = impl_->resolved_threads();
     for (const auto& wave : impl_->scheduler_.waves()) {
         std::vector<SystemJob> jobs(wave.systems.size());
@@ -697,6 +695,15 @@ void World::note_pending(Entity pending, Entity real) {
     impl_->pending_realized_.push_back({pending, real});
 }
 
+void World::forget_pending_for(Entity real) {
+    auto& table = impl_->pending_realized_;
+    table.erase(
+        std::remove_if(table.begin(),
+                       table.end(),
+                       [&](const std::pair<Entity, Entity>& pair) { return pair.second == real; }),
+        table.end());
+}
+
 Entity World::resolve_pending(Entity entity) const {
     if (!detail::is_pending(entity)) {
         return entity;
@@ -789,7 +796,9 @@ Status World::destroy(Entity entity) {
         return Status::InvalidEntity;
     }
     impl_->detach(entity);
-    return impl_->pool_.destroy(entity);
+    const Status s = impl_->pool_.destroy(entity);
+    forget_pending_for(entity);
+    return s;
 }
 
 bool World::alive(Entity entity) const {

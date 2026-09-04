@@ -271,6 +271,7 @@ private:
     Entity reserve_entity();
     Status commit_reserved(Entity entity);
     void note_pending(Entity pending, Entity real);
+    void forget_pending_for(Entity real);
     [[nodiscard]] Entity resolve_pending(Entity entity) const;
     Status context_add(detail::CommandBuffer* buf,
                        Entity entity,

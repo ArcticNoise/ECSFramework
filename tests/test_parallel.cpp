@@ -182,6 +182,43 @@ TEST(Parallel, WaveCreatesStableEntityIds) {
     EXPECT_EQ(r1.vel_index, 2u);
 }
 
+struct RememberSpawnSys {
+    static constexpr const char* ecs_name = "RememberSpawnSys";
+    using Writes = ecs::Writes<ParPosition>;
+    inline static ecs::Entity spawned{};
+    void update(ecs::SystemContext& ctx) {
+        if (spawned.is_null()) {
+            spawned = ctx.create();
+            static_cast<void>(ctx.add<ParPosition>(spawned, {3.f, 0.f, 0.f}));
+        }
+    }
+};
+
+TEST(Parallel, PendingCreateHandleSurvivesLaterUpdates) {
+    RememberSpawnSys::spawned = {};
+    ecs::World w;
+    ASSERT_EQ(w.register_component<ParPosition>(), ecs::Status::Ok);
+    ASSERT_EQ(w.register_system<RememberSpawnSys>(), ecs::Status::Ok);
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    const ecs::Entity handle = RememberSpawnSys::spawned;
+    EXPECT_FALSE(handle.is_null());
+    EXPECT_TRUE(w.alive(handle));
+    ASSERT_NE(w.get<ParPosition>(handle), nullptr);
+    EXPECT_FLOAT_EQ(w.get<ParPosition>(handle)->x, 3.f);
+    EXPECT_EQ(w.living_count(), 1u);
+
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_TRUE(w.alive(handle));
+    EXPECT_TRUE(w.alive(RememberSpawnSys::spawned));
+    ASSERT_NE(w.get<ParPosition>(handle), nullptr);
+    EXPECT_FLOAT_EQ(w.get<ParPosition>(handle)->x, 3.f);
+    EXPECT_EQ(w.living_count(), 1u);
+
+    ASSERT_EQ(w.destroy(handle), ecs::Status::Ok);
+    EXPECT_FALSE(w.alive(handle));
+    EXPECT_EQ(w.living_count(), 0u);
+}
+
 TEST(StateHash, EmptyWorldStable) {
     ecs::World a;
     ecs::World b;
