@@ -432,9 +432,28 @@ int main(int argc, char** argv) {
     }
 
     std::vector<std::string> includes;
+    std::vector<std::string> include_paths;
     std::vector<std::string> components;
     std::vector<std::string> systems;
     includes.reserve(inputs.size());
+    include_paths.reserve(inputs.size());
+
+    for (const std::filesystem::path& input : inputs) {
+        const std::string spelling = include_name(input);
+        const std::string path = input.string();
+        for (std::size_t i = 0; i < includes.size(); ++i) {
+            if (includes[i] == spelling) {
+                std::fprintf(stderr,
+                             "ecs_codegen: duplicate include name '%s' from '%s' and '%s'\n",
+                             spelling.c_str(),
+                             include_paths[i].c_str(),
+                             path.c_str());
+                return 1;
+            }
+        }
+        includes.push_back(spelling);
+        include_paths.push_back(path);
+    }
 
     for (const std::filesystem::path& input : inputs) {
         std::string text;
@@ -445,7 +464,6 @@ int main(int argc, char** argv) {
         const ScanResult scanned = Scanner{text}.scan();
         components.insert(components.end(), scanned.components.begin(), scanned.components.end());
         systems.insert(systems.end(), scanned.systems.begin(), scanned.systems.end());
-        includes.push_back(include_name(input));
     }
 
     sort_unique(includes);

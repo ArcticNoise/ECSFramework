@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <io.h>
 #include <iterator>
 #include <process.h>
 #include <string>
@@ -16,7 +18,9 @@ std::string slurp(const std::filesystem::path& path) {
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
-int run_codegen(const std::vector<std::string>& inputs, const std::filesystem::path& output) {
+int run_codegen(const std::vector<std::string>& inputs,
+                const std::filesystem::path& output,
+                std::string* stderr_text = nullptr) {
     std::vector<std::string> storage;
     storage.emplace_back(ECS_CODEGEN_PATH);
     for (const std::string& input : inputs) {
@@ -33,7 +37,32 @@ int run_codegen(const std::vector<std::string>& inputs, const std::filesystem::p
     }
     argv.push_back(nullptr);
 
+    int saved_stderr = -1;
+    FILE* err_file = nullptr;
+    std::filesystem::path err_path;
+    if (stderr_text != nullptr) {
+        err_path = output;
+        err_path += ".stderr";
+        EXPECT_EQ(fopen_s(&err_file, err_path.string().c_str(), "wb"), 0) << err_path.string();
+        saved_stderr = _dup(_fileno(stderr));
+        EXPECT_NE(saved_stderr, -1);
+        if (err_file != nullptr && saved_stderr != -1) {
+            _dup2(_fileno(err_file), _fileno(stderr));
+        }
+    }
+
     const intptr_t rc = _spawnv(_P_WAIT, storage.front().c_str(), argv.data());
+
+    if (stderr_text != nullptr) {
+        if (saved_stderr != -1) {
+            _dup2(saved_stderr, _fileno(stderr));
+            _close(saved_stderr);
+        }
+        if (err_file != nullptr) {
+            std::fclose(err_file);
+        }
+        *stderr_text = slurp(err_path);
+    }
     return static_cast<int>(rc);
 }
 
@@ -67,4 +96,36 @@ TEST(Codegen, GoldenMatchesAndSecondRunIsByteIdentical) {
     EXPECT_EQ(first, golden);
     EXPECT_EQ(second, golden);
     EXPECT_EQ(first, second);
+}
+
+TEST(Codegen, DuplicateBasenamesAreRejected) {
+    const std::filesystem::path tmp{ECS_CODEGEN_TMP_DIR};
+    std::error_code ec;
+    const std::filesystem::path dir_a = tmp / "dup_a";
+    const std::filesystem::path dir_b = tmp / "dup_b";
+    std::filesystem::create_directories(dir_a, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    std::filesystem::create_directories(dir_b, ec);
+    ASSERT_FALSE(ec) << ec.message();
+
+    const std::filesystem::path path_a = dir_a / "foo.hpp";
+    const std::filesystem::path path_b = dir_b / "foo.hpp";
+    {
+        std::ofstream out(path_a, std::ios::binary);
+        ASSERT_TRUE(out.good());
+        out << "// a\n";
+    }
+    {
+        std::ofstream out(path_b, std::ios::binary);
+        ASSERT_TRUE(out.good());
+        out << "// b\n";
+    }
+
+    const std::string a = path_a.string();
+    const std::string b = path_b.string();
+    std::string err;
+    const int rc = run_codegen({a, b}, tmp / "dup_register.cpp", &err);
+    EXPECT_NE(rc, 0);
+    EXPECT_NE(err.find(a), std::string::npos) << err;
+    EXPECT_NE(err.find(b), std::string::npos) << err;
 }

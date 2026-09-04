@@ -466,6 +466,7 @@ Layer 3 — codegen (`tools/codegen`):
 - Output: a single `.cpp` with `ecs_register_all(ecs::World&)` that `#include`s scanned headers and registers every component then every system, each group in **lexicographic type-name order**. LF line endings.
 - Invoked from CMake of the **consumer**: `ecs_generate_registration(TARGET t HEADERS ...)`.
 - The tool is deterministic: same inputs → byte-identical output.
+- Duplicate `--input` basenames (same `#include` spelling) are an error: non-zero exit; the message names both paths.
 
 v1 must ship layers 1 and 2. Layer 3 ships in the same plan because the engine requirement is "registration as easy as possible".
 
