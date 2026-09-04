@@ -1193,9 +1193,9 @@ void ecs_register_all(ecs::World& world) {
 - Consumer: `CMAKE_PREFIX_PATH=dist` + `find_package(ECSFramework CONFIG REQUIRED)` + link alias.
 - `samples/consume` **не** добавляет `src/` в include. Попытки `#include <archetype.hpp>` не должны находить файл.
 
-- [ ] **Step 1: Failing** — install rules missing, consume sample fails `find_package`
-- [ ] **Step 2: Implement install**
-- [ ] **Step 3: Configure extra CMake build of `samples/consume` in a test or documented ctest fixture `tests/consume_check.cmake`:**
+- [x] **Step 1: Failing** — install rules missing, consume sample fails `find_package`
+- [x] **Step 2: Implement install**
+- [x] **Step 3: Configure extra CMake build of `samples/consume` in a test or documented ctest fixture `tests/consume_check.cmake`:**
 
 ```cmake
 # executed via add_test COMMAND ${CMAKE_COMMAND} -P
@@ -1203,8 +1203,8 @@ void ecs_register_all(ecs::World& world) {
 
 Проще: `add_test(NAME consume_sample COMMAND ...)` который конфигурит и собирает sample против install prefix. Сделать это работающим ctest.
 
-- [ ] **Step 4: PASS**, и `samples/consume` линкуется static
-- [ ] **Step 5: Commit** `build: CMake package export and consume sample`
+- [x] **Step 4: PASS**, и `samples/consume` линкуется static
+- [x] **Step 5: Commit** `build: CMake package export and consume sample`
 
 ---
 

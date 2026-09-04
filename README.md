@@ -37,7 +37,10 @@ world.update(dt);
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
+cmake --install build --prefix dist --config Debug
 ```
+
+Пакет ставит только `include/ecs` и `ECSFramework::ECSFramework` (static по умолчанию). `src/`, тесты и Google Test в prefix не входят. Потребитель: `CMAKE_PREFIX_PATH=dist`.
 
 Тестовый бинарник: `build\tests\Debug\ecs_tests.exe` (VS Test Explorer, ReSharper C++).
 

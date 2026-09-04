@@ -60,3 +60,56 @@ if(ECS_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+set(ECS_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/ECSFramework")
+
+install(TARGETS ECSFramework
+    EXPORT ECSFrameworkTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+
+if(TARGET ecs_codegen)
+    install(TARGETS ecs_codegen
+        EXPORT ECSFrameworkTargets
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+endif()
+
+install(DIRECTORY include/ecs
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    FILES_MATCHING PATTERN "*.hpp"
+)
+
+install(FILES cmake/EcsRegister.cmake
+    DESTINATION ${ECS_INSTALL_CMAKEDIR}
+)
+
+configure_package_config_file(
+    cmake/ECSFrameworkConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/ECSFrameworkConfig.cmake"
+    INSTALL_DESTINATION ${ECS_INSTALL_CMAKEDIR}
+)
+
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/ECSFrameworkConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/ECSFrameworkConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/ECSFrameworkConfigVersion.cmake"
+    DESTINATION ${ECS_INSTALL_CMAKEDIR}
+)
+
+install(EXPORT ECSFrameworkTargets
+    FILE ECSFrameworkTargets.cmake
+    NAMESPACE ECSFramework::
+    DESTINATION ${ECS_INSTALL_CMAKEDIR}
+)

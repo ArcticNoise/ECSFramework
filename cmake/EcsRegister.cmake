@@ -10,7 +10,12 @@ function(ecs_generate_registration)
     if(NOT ARG_HEADERS)
         message(FATAL_ERROR "ecs_generate_registration: HEADERS is required")
     endif()
-    if(NOT TARGET ecs_codegen)
+    set(_ecs_codegen_target "")
+    if(TARGET ecs_codegen)
+        set(_ecs_codegen_target ecs_codegen)
+    elseif(TARGET ECSFramework::ecs_codegen)
+        set(_ecs_codegen_target ECSFramework::ecs_codegen)
+    else()
         message(FATAL_ERROR
             "ecs_generate_registration: ecs_codegen not found (enable ECS_BUILD_CODEGEN)")
     endif()
@@ -40,8 +45,8 @@ function(ecs_generate_registration)
 
     add_custom_command(
         OUTPUT "${ARG_OUTPUT}"
-        COMMAND ecs_codegen ${cmd_args}
-        DEPENDS ecs_codegen ${abs_headers}
+        COMMAND ${_ecs_codegen_target} ${cmd_args}
+        DEPENDS ${_ecs_codegen_target} ${abs_headers}
         COMMENT "Generating ECS registration ${ARG_OUTPUT}"
         VERBATIM
     )

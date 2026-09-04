@@ -53,6 +53,7 @@ Also supported: `add_subdirectory` / FetchContent of this repo (engine still mus
 What this gives:
 
 - Public surface is **only** `include/ecs/**/*.hpp`. `src/` is never installed.
+- Installed CMake package exports `ECSFramework::ECSFramework` and `EcsRegister.cmake` (`ecs_generate_registration`). Tests, `src/`, and Google Test are not installed.
 - Engine cannot "patch" the framework through internals: private headers are not on the consume include path.
 - Static lib is the default; `ECS_API` macros exist so the same headers work if shared is enabled.
 - Debug/Release are separate artifacts; mixing is a consumer error, not a framework feature.

@@ -1,6 +1,7 @@
 include(FetchContent)
 
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
     googletest
@@ -25,6 +26,7 @@ add_executable(ecs_tests
     test_parallel.cpp
     test_observers.cpp
     test_macros.cpp
+    test_public_headers.cpp
 )
 
 target_link_libraries(ecs_tests
@@ -41,6 +43,21 @@ endif()
 
 include(GoogleTest)
 gtest_discover_tests(ecs_tests DISCOVERY_MODE PRE_TEST)
+
+add_test(
+    NAME consume_sample
+    COMMAND "${CMAKE_COMMAND}"
+        "-DECS_BUILD_DIR=${CMAKE_BINARY_DIR}"
+        "-DECS_PREFIX=${CMAKE_BINARY_DIR}/consume_prefix"
+        "-DECS_CONSUME_SRC=${CMAKE_SOURCE_DIR}/samples/consume"
+        "-DECS_CONSUME_BIN=${CMAKE_BINARY_DIR}/consume_build"
+        "-DECS_CONFIG=$<CONFIG>"
+        "-DECS_GENERATOR=${CMAKE_GENERATOR}"
+        "-DECS_GENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+        "-DECS_GENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+        -P "${CMAKE_SOURCE_DIR}/tests/consume_check.cmake"
+)
+set_tests_properties(consume_sample PROPERTIES TIMEOUT 300)
 
 if(TARGET ecs_codegen)
     set(ECS_CODEGEN_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/codegen/register_all.cpp")
