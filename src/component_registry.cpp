@@ -1,0 +1,93 @@
+#include "component_registry.hpp"
+
+#include <algorithm>
+#include <string_view>
+
+namespace ecs::detail {
+
+Status ComponentRegistry::register_type(const void* type_key,
+                                        const char* name,
+                                        ComponentFlags flags,
+                                        std::uint32_t size,
+                                        std::uint32_t align) {
+    if (name == nullptr || std::string_view(name) == "UNREGISTERED") {
+        return Status::InvalidComponent;
+    }
+    if (entries_.size() >= kMaxComponentTypes) {
+        return Status::CapacityExceeded;
+    }
+
+    const std::string_view name_view{name};
+    for (const Entry& entry : entries_) {
+        if (entry.key == type_key) {
+            return Status::DuplicateRegistration;
+        }
+        if (std::string_view(entry.name) == name_view) {
+            return Status::DuplicateRegistration;
+        }
+    }
+
+    entries_.push_back(Entry{type_key, name, flags, 0, size, align});
+    built_ = false;
+    return Status::Ok;
+}
+
+Status ComponentRegistry::build() {
+    std::sort(entries_.begin(), entries_.end(), [](const Entry& a, const Entry& b) {
+        return std::string_view(a.name) < std::string_view(b.name);
+    });
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        entries_[i].id = static_cast<ComponentTypeId>(i);
+    }
+    built_ = true;
+    return Status::Ok;
+}
+
+Result<ComponentTypeId> ComponentRegistry::id_of(const void* type_key) const {
+    const Result<TypeInfo> info = type_info(type_key);
+    if (!info.has_value()) {
+        return Result<ComponentTypeId>::err(info.status(), info.message());
+    }
+    return Result<ComponentTypeId>::ok(info.value().id);
+}
+
+Result<ComponentRegistry::TypeInfo> ComponentRegistry::type_info(const void* type_key) const {
+    if (!built_) {
+        return Result<TypeInfo>::err(Status::NotFound);
+    }
+    for (const Entry& entry : entries_) {
+        if (entry.key == type_key) {
+            return Result<TypeInfo>::ok(TypeInfo{entry.id, entry.flags, entry.size, entry.align});
+        }
+    }
+    return Result<TypeInfo>::err(Status::NotFound);
+}
+
+std::size_t ComponentRegistry::type_count() const {
+    return entries_.size();
+}
+
+ComponentRegistry::TypeInfo ComponentRegistry::type_at(std::size_t index) const {
+    const Entry& entry = entries_[index];
+    return TypeInfo{entry.id, entry.flags, entry.size, entry.align};
+}
+
+const char* ComponentRegistry::name_at(std::size_t index) const {
+    if (index >= entries_.size()) {
+        return "";
+    }
+    return entries_[index].name != nullptr ? entries_[index].name : "";
+}
+
+void ComponentRegistry::testing_pad_to(std::size_t count) {
+    if (count > kMaxComponentTypes) {
+        count = kMaxComponentTypes;
+    }
+    if (entries_.size() >= count) {
+        return;
+    }
+    entries_.resize(count);
+    built_ = false;
+}
+
+} // namespace ecs::detail

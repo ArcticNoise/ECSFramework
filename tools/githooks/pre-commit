@@ -1,0 +1,179 @@
+#!/bin/sh
+# Reject the commit if staged C++ is not clang-format clean, or if unit tests fail.
+# Agents and humans: do not bypass with git commit --no-verify.
+
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+to_unix() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "$1"
+  else
+    printf '%s\n' "$1" | sed -e 's|\\|/|g' -e 's|^[Cc]:|/c|'
+  fi
+}
+
+vs_install() {
+  vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+  if [ ! -x "$vswhere" ]; then
+    return 1
+  fi
+  install=$("$vswhere" -latest -products '*' -property installationPath 2>/dev/null || true)
+  if [ -z "$install" ]; then
+    return 1
+  fi
+  to_unix "$install"
+}
+
+is_cpp() {
+  case "$1" in
+    *.h|*.hh|*.hpp|*.hxx|*.inl|*.inc|*.ipp|*.cpp|*.cc|*.cxx|*.c++) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+find_clang_format() {
+  if command -v clang-format >/dev/null 2>&1; then
+    command -v clang-format
+    return 0
+  fi
+
+  for candidate in \
+    "/c/Program Files/LLVM/bin/clang-format.exe" \
+    "/c/Program Files (x86)/LLVM/bin/clang-format.exe"
+  do
+    if [ -x "$candidate" ] || [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+
+  install=$(vs_install || true)
+  if [ -n "${install:-}" ]; then
+    candidate="$install/VC/Tools/Llvm/x64/bin/clang-format.exe"
+    if [ -x "$candidate" ] || [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
+find_cmake_bin_dir() {
+  if command -v cmake >/dev/null 2>&1; then
+    dirname "$(command -v cmake)"
+    return 0
+  fi
+
+  install=$(vs_install || true)
+  if [ -n "${install:-}" ]; then
+    candidate="$install/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin"
+    if [ -x "$candidate/cmake.exe" ] || [ -x "$candidate/cmake" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  fi
+
+  echo "pre-commit: cmake не найден в PATH и через vswhere. Коммит запрещён: тесты нельзя прогнать." >&2
+  exit 1
+}
+
+# --- clang-format on staged C++ (always, even before CMake exists) ---
+
+staged=$(mktemp)
+trap 'rm -f "$staged"' EXIT
+git diff --cached --name-only --diff-filter=ACMR > "$staged"
+
+cpp_count=0
+while IFS= read -r file; do
+  [ -z "$file" ] && continue
+  if is_cpp "$file"; then
+    cpp_count=$((cpp_count + 1))
+  fi
+done < "$staged"
+
+if [ "$cpp_count" -gt 0 ]; then
+  if [ ! -f .clang-format ]; then
+    echo "pre-commit: нет .clang-format в корне репозитория. Коммит запрещён." >&2
+    exit 1
+  fi
+
+  if ! CLANG_FORMAT=$(find_clang_format); then
+    echo "pre-commit: clang-format не найден (PATH, LLVM, VS Llvm/x64). Коммит запрещён." >&2
+    exit 1
+  fi
+
+  echo "pre-commit: clang-format ($CLANG_FORMAT), файлов: $cpp_count"
+  format_bad=0
+  while IFS= read -r file; do
+    [ -z "$file" ] && continue
+    if ! is_cpp "$file"; then
+      continue
+    fi
+    if ! git show ":$file" | "$CLANG_FORMAT" --style=file --dry-run --Werror --assume-filename="$file"; then
+      echo "pre-commit: не отформатирован: $file" >&2
+      echo "pre-commit: прогони: clang-format -i --style=file $file" >&2
+      format_bad=1
+    fi
+  done < "$staged"
+
+  if [ "$format_bad" -ne 0 ]; then
+    echo "pre-commit: clang-format не прошёл — коммит запрещён." >&2
+    exit 1
+  fi
+  echo "pre-commit: clang-format чистый."
+else
+  echo "pre-commit: C++ в индексе нет — проверка clang-format пропущена."
+fi
+
+# --- unit tests (only once the library build exists) ---
+
+if [ ! -f CMakeLists.txt ]; then
+  echo "pre-commit: CMakeLists.txt ещё нет — прогон тестов пропущен."
+  exit 0
+fi
+
+bin_dir=$(find_cmake_bin_dir)
+if [ -x "$bin_dir/cmake.exe" ]; then
+  CMAKE="$bin_dir/cmake.exe"
+  CTEST="$bin_dir/ctest.exe"
+else
+  CMAKE="$bin_dir/cmake"
+  CTEST="$bin_dir/ctest"
+fi
+
+if [ ! -x "$CTEST" ] && [ ! -f "$CTEST" ]; then
+  echo "pre-commit: ctest рядом с cmake не найден. Коммит запрещён." >&2
+  exit 1
+fi
+
+build_dir=${ECS_BUILD_DIR:-build}
+
+if [ ! -f "$build_dir/CMakeCache.txt" ]; then
+  echo "pre-commit: конфигурирую $build_dir"
+  "$CMAKE" -S . -B "$build_dir" -G "Visual Studio 17 2022" -A x64 -DECS_BUILD_TESTS=ON
+fi
+
+echo "pre-commit: собираю ecs_tests (Debug)"
+if ! "$CMAKE" --build "$build_dir" --config Debug --target ecs_tests; then
+  echo "pre-commit: сборка тестов не удалась — коммит запрещён." >&2
+  exit 1
+fi
+
+test_count=$("$CTEST" --test-dir "$build_dir" -C Debug -N 2>/dev/null | sed -n 's/.*Total Tests: *\([0-9][0-9]*\).*/\1/p' | tail -n 1)
+if [ -z "${test_count:-}" ] || [ "$test_count" -eq 0 ]; then
+  echo "pre-commit: CTest не видит ни одного теста — коммит запрещён." >&2
+  exit 1
+fi
+
+echo "pre-commit: запускаю $test_count тест(ов)"
+if ! "$CTEST" --test-dir "$build_dir" -C Debug --output-on-failure; then
+  echo "pre-commit: юнит-тесты упали — коммит запрещён." >&2
+  exit 1
+fi
+
+echo "pre-commit: тесты зелёные."
+exit 0
