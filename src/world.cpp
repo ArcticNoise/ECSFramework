@@ -181,6 +181,69 @@ public:
         bool present = false;
     };
 
+    struct EventBlob {
+        std::unique_ptr<std::byte, AlignedDeleter> storage{nullptr, AlignedDeleter{64}};
+        std::size_t size = 0;
+        std::size_t cap = 0;
+        std::size_t alignment = 64;
+
+        [[nodiscard]] std::byte* data() { return storage.get(); }
+        [[nodiscard]] const std::byte* data() const { return storage.get(); }
+        [[nodiscard]] std::size_t byte_size() const { return size; }
+
+        void clear() { size = 0; }
+
+        void swap(EventBlob& other) noexcept {
+            storage.swap(other.storage);
+            std::swap(size, other.size);
+            std::swap(cap, other.cap);
+            std::swap(alignment, other.alignment);
+        }
+
+        std::size_t append(const void* bytes, std::size_t nbytes, std::size_t align) {
+            if (align < 1) {
+                align = 1;
+            }
+            if (align > alignment) {
+                reallocate(std::max(cap, size + nbytes + align), align);
+            }
+            std::size_t offset = size;
+            const std::size_t rem = offset % align;
+            if (rem != 0) {
+                offset += align - rem;
+            }
+            const std::size_t need = offset + nbytes;
+            if (need > cap) {
+                std::size_t ncap = cap == 0 ? 256 : cap;
+                while (ncap < need) {
+                    ncap *= 2;
+                }
+                reallocate(ncap, alignment);
+            }
+            if (bytes != nullptr && nbytes != 0 && storage) {
+                std::memcpy(storage.get() + offset, bytes, nbytes);
+            }
+            size = need;
+            return offset;
+        }
+
+    private:
+        void reallocate(std::size_t ncap, std::size_t nalign) {
+            if (nalign < 16) {
+                nalign = 16;
+            }
+            void* p = ::operator new(ncap, std::align_val_t{nalign});
+            auto next = std::unique_ptr<std::byte, AlignedDeleter>(static_cast<std::byte*>(p),
+                                                                   AlignedDeleter{nalign});
+            if (storage && size > 0) {
+                std::memcpy(next.get(), storage.get(), size);
+            }
+            storage = std::move(next);
+            cap = ncap;
+            alignment = nalign;
+        }
+    };
+
     struct SystemInstanceDeleter {
         void (*destruct)(void*) = nullptr;
         std::size_t alignment = 1;
@@ -451,27 +514,18 @@ public:
         }
         const auto info = components_.type_at(type);
         std::size_t align = info.align == 0 ? 1 : static_cast<std::size_t>(info.align);
-        std::size_t offset = event_data_.size();
-        const std::size_t rem = offset % align;
-        if (rem != 0) {
-            event_data_.insert(event_data_.end(), align - rem, std::byte{0});
-            offset = event_data_.size();
-        }
+        const std::size_t offset = event_data_.append(bytes, info.size, align);
         QueuedEvent ev;
         ev.kind = kind;
         ev.entity = entity;
         ev.type = type;
         ev.size = info.size;
         ev.offset = static_cast<std::uint32_t>(offset);
-        if (bytes != nullptr && info.size != 0) {
-            const auto* src = static_cast<const std::byte*>(bytes);
-            event_data_.insert(event_data_.end(), src, src + info.size);
-        }
         events_.push_back(ev);
     }
 
     void fire(ObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes) {
-        alignas(std::max_align_t) unsigned char dummy = 0;
+        alignas(64) unsigned char dummy[64]{};
         const void* payload = bytes != nullptr ? bytes : &dummy;
         const std::vector<ObserverFn> snapshot = observers_;
         for (const ObserverFn& o : snapshot) {
@@ -512,7 +566,7 @@ public:
     std::vector<ObserverFn> observers_;
     std::uint32_t observer_kind_count_[3]{};
     std::vector<QueuedEvent> events_;
-    std::vector<std::byte> event_data_;
+    EventBlob event_data_;
     std::vector<ModifiedMark> modified_;
     std::vector<Entity> pending_destroy_;
     std::vector<Entity> destroy_batch_;
@@ -556,28 +610,30 @@ Status World::register_component_impl(const void* type_key,
     return s;
 }
 
-Status testing::WorldAccess::register_component_desc(World& world, ComponentDesc desc) {
+Status ecs_testing_register_component_desc(World& world,
+                                           const char* name,
+                                           std::uint32_t size,
+                                           std::uint32_t align,
+                                           ComponentFlags flags) {
     if (world.impl_ == nullptr) {
         return Status::Internal;
     }
-    if (desc.name == nullptr || std::string_view(desc.name) == "UNREGISTERED") {
+    if (name == nullptr || std::string_view(name) == "UNREGISTERED") {
         return Status::InvalidComponent;
     }
-    const std::size_t len = std::strlen(desc.name);
+    const std::size_t len = std::strlen(name);
     auto stored = std::make_unique<char[]>(len + 1);
-    std::memcpy(stored.get(), desc.name, len + 1);
+    std::memcpy(stored.get(), name, len + 1);
     const char* interned = stored.get();
-    const std::uint32_t size = desc.size;
-    const std::uint32_t align = desc.align == 0 ? 1u : static_cast<std::uint32_t>(desc.align);
     world.impl_->interned_names_.push_back(std::move(stored));
-    const Status s = world.register_component_impl(interned, interned, desc.flags, size, align);
+    const Status s = world.register_component_impl(interned, interned, flags, size, align);
     if (s != Status::Ok) {
         world.impl_->interned_names_.pop_back();
     }
     return s;
 }
 
-void testing::WorldAccess::fill_component_registry(World& world, std::size_t count) {
+void ecs_testing_fill_component_registry(World& world, std::size_t count) {
     if (world.impl_ == nullptr || world.impl_->built_) {
         return;
     }
@@ -1558,7 +1614,7 @@ Status World::drain_observers() {
     while (st == Status::Ok) {
         std::vector<Impl::QueuedEvent> structural;
         structural.swap(impl_->events_);
-        std::vector<std::byte> data;
+        Impl::EventBlob data;
         data.swap(impl_->event_data_);
         impl_->destroy_batch_.swap(impl_->pending_destroy_);
         const bool have_commands = impl_->observer_commands_.size() > 0;
@@ -1587,7 +1643,8 @@ Status World::drain_observers() {
                     break;
                 }
                 const void* bytes = nullptr;
-                if (ev.size != 0 && static_cast<std::size_t>(ev.offset) + ev.size <= data.size()) {
+                if (ev.size != 0 &&
+                    static_cast<std::size_t>(ev.offset) + ev.size <= data.byte_size()) {
                     bytes = data.data() + ev.offset;
                 }
                 impl_->fire(ev.kind, ev.entity, ev.type, bytes);

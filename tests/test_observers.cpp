@@ -361,6 +361,43 @@ TEST(Observer, ParallelModifiedDeterministic) {
     }
 }
 
+struct ObsTiny {
+    char c;
+};
+ECS_COMPONENT(ObsTiny);
+
+struct alignas(64) ObsWide {
+    float v[16];
+};
+ECS_COMPONENT(ObsWide);
+
+TEST(Observer, OnAddedPayloadRespectsOveralignment) {
+    ecs::World w;
+    ASSERT_EQ(w.register_component<ObsTiny>(), ecs::Status::Ok);
+    ASSERT_EQ(w.register_component<ObsWide>(), ecs::Status::Ok);
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+
+    const auto e = w.create();
+    std::uintptr_t addr = 1;
+    ObsWide seen{};
+    ASSERT_EQ(w.observer<ecs::OnAdded<ObsTiny>>([](ecs::Entity, const ObsTiny&) {}),
+              ecs::Status::Ok);
+    ASSERT_EQ(w.observer<ecs::OnAdded<ObsWide>>([&](ecs::Entity, const ObsWide& x) {
+        addr = reinterpret_cast<std::uintptr_t>(&x);
+        seen = x;
+    }),
+              ecs::Status::Ok);
+
+    ASSERT_EQ(w.add<ObsTiny>(e, {'a'}), ecs::Status::Ok);
+    ObsWide value{};
+    value.v[0] = 3.f;
+    value.v[15] = 9.f;
+    ASSERT_EQ(w.add<ObsWide>(e, value), ecs::Status::Ok);
+    EXPECT_EQ(addr % 64u, 0u);
+    EXPECT_FLOAT_EQ(seen.v[0], 3.f);
+    EXPECT_FLOAT_EQ(seen.v[15], 9.f);
+}
+
 TEST(Observer, ZeroObserversNoCostPath) {
     auto w = make();
     const auto e = w.create();

@@ -20,10 +20,6 @@ namespace detail {
 class CommandBuffer;
 }
 
-namespace testing {
-class WorldAccess;
-}
-
 class World {
 public:
     explicit World(WorldConfig config = {});
@@ -49,33 +45,33 @@ public:
         static_assert(std::is_default_constructible_v<T>);
         static_assert(requires(T& sys, SystemContext& ctx) { sys.update(ctx); });
 
-        using WritesT = typename system_detail::writes_of<T>::type;
-        using ReadsT = typename system_detail::reads_of<T>::type;
-        using ExcludesT = typename system_detail::excludes_of<T>::type;
-        using DependsT = typename system_detail::depends_on_of<T>::type;
+        using WritesT = typename SystemContext::writes_of<T>::type;
+        using ReadsT = typename SystemContext::reads_of<T>::type;
+        using ExcludesT = typename SystemContext::excludes_of<T>::type;
+        using DependsT = typename SystemContext::depends_on_of<T>::type;
 
-        const void* write_keys[system_detail::pack_count_v<WritesT> + 1]{};
-        const void* read_keys[system_detail::pack_count_v<ReadsT> + 1]{};
-        const void* exclude_keys[system_detail::pack_count_v<ExcludesT> + 1]{};
-        const void* depend_keys[system_detail::pack_count_v<DependsT> + 1]{};
+        const void* write_keys[SystemContext::pack_count_v<WritesT> + 1]{};
+        const void* read_keys[SystemContext::pack_count_v<ReadsT> + 1]{};
+        const void* exclude_keys[SystemContext::pack_count_v<ExcludesT> + 1]{};
+        const void* depend_keys[SystemContext::pack_count_v<DependsT> + 1]{};
         std::size_t nw = 0;
         std::size_t nr = 0;
         std::size_t ne = 0;
         std::size_t nd = 0;
 
-        system_detail::for_each_type<WritesT>::apply([&](auto tag) {
+        SystemContext::for_each_type<WritesT>::apply([&](auto tag) {
             using C = typename decltype(tag)::type;
             write_keys[nw++] = component_type_key<C>();
         });
-        system_detail::for_each_type<ReadsT>::apply([&](auto tag) {
+        SystemContext::for_each_type<ReadsT>::apply([&](auto tag) {
             using C = typename decltype(tag)::type;
             read_keys[nr++] = component_type_key<C>();
         });
-        system_detail::for_each_type<ExcludesT>::apply([&](auto tag) {
+        SystemContext::for_each_type<ExcludesT>::apply([&](auto tag) {
             using C = typename decltype(tag)::type;
             exclude_keys[ne++] = component_type_key<C>();
         });
-        system_detail::for_each_type<DependsT>::apply([&](auto tag) {
+        SystemContext::for_each_type<DependsT>::apply([&](auto tag) {
             using S = typename decltype(tag)::type;
             depend_keys[nd++] = system_type_key<S>();
         });
@@ -192,7 +188,7 @@ public:
 
     template <typename Event, typename Fn>
     Status observer(Fn&& fn) {
-        using Traits = observer_detail::event_traits<Event>;
+        using Traits = observer_event_traits<Event>;
         using C = typename Traits::component;
         using D = std::decay_t<Fn>;
         static_assert(std::is_trivially_copyable_v<C>);
@@ -213,7 +209,39 @@ private:
     friend class Query;
     friend class SystemContext;
     friend class detail::CommandBuffer;
-    friend class testing::WorldAccess;
+    friend Status ecs_testing_register_component_desc(World&,
+                                                      const char*,
+                                                      std::uint32_t,
+                                                      std::uint32_t,
+                                                      ComponentFlags);
+    friend void ecs_testing_fill_component_registry(World&, std::size_t);
+
+    enum class ObserverKind : std::uint8_t {
+        Added = 0,
+        Modified = 1,
+        Removed = 2,
+    };
+
+    template <typename E>
+    struct observer_event_traits;
+
+    template <typename T>
+    struct observer_event_traits<OnAdded<T>> {
+        using component = T;
+        static constexpr ObserverKind kind = ObserverKind::Added;
+    };
+
+    template <typename T>
+    struct observer_event_traits<OnModified<T>> {
+        using component = T;
+        static constexpr ObserverKind kind = ObserverKind::Modified;
+    };
+
+    template <typename T>
+    struct observer_event_traits<OnRemoved<T>> {
+        using component = T;
+        static constexpr ObserverKind kind = ObserverKind::Removed;
+    };
 
     struct SystemRegDesc {
         const void* type_key = nullptr;

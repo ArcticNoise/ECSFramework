@@ -427,7 +427,7 @@ struct OnHealthAdded {
 
 Rules:
 
-- `OnAdded`: after the structural add is applied, before the next wave. Payload is the new component.
+- `OnAdded`: after the structural add is applied, before the next wave. Payload is the new component (stored in a blob aligned to at least `max(16, alignof(T))`, so `alignas(32)` / `alignas(64)` types are safe).
 - `OnRemoved`: after remove is applied; payload is the last value. Entity is still `alive` during `OnRemoved` unless the trigger was `destroy` — then the entity is alive for the callback (generation not yet bumped from the observer's point of view: **decision: entity is still alive in OnRemoved; generation bumps after all OnRemoved for that destroy**). Destroy of an entity fires `OnRemoved` for every component it had, `ComponentTypeId` ascending.
 - `OnModified`: after the producing system/wave, before the next wave. Payload is the new value.
 - Observer callbacks are **serial**, ordered by observer registration id (assigned by sorting observer owner names, or insertion order for lambdas — lambdas get ids in the order `observer()` was called, which is part of the API sequence and therefore deterministic).

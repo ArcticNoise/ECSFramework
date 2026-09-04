@@ -17,20 +17,21 @@ struct ComponentDesc {
     ComponentFlags flags = ComponentFlags::None;
 };
 
+Status ecs_testing_register_component_desc(World& world,
+                                           const char* name,
+                                           std::uint32_t size,
+                                           std::uint32_t align,
+                                           ComponentFlags flags);
+void ecs_testing_fill_component_registry(World& world, std::size_t count);
+
 namespace testing {
 
-class WorldAccess {
-public:
-    static Status register_component_desc(World& world, ComponentDesc desc);
-    static void fill_component_registry(World& world, std::size_t count);
-};
-
 inline Status register_component_desc(World& world, ComponentDesc desc) {
-    return WorldAccess::register_component_desc(world, desc);
+    return ecs_testing_register_component_desc(world, desc.name, desc.size, desc.align, desc.flags);
 }
 
 inline void fill_component_registry(World& world, std::size_t count) {
-    WorldAccess::fill_component_registry(world, count);
+    ecs_testing_fill_component_registry(world, count);
 }
 
 } // namespace testing
