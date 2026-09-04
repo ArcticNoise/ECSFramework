@@ -130,6 +130,58 @@ TEST(Parallel, StrictUnspecifiedConflictFailsBuild) {
     EXPECT_NE(msg.find("ParPosition"), std::string::npos);
 }
 
+struct SpawnPosSys {
+    static constexpr const char* ecs_name = "ASpawnPos";
+    using Writes = ecs::Writes<ParPosition>;
+    void update(ecs::SystemContext& ctx) {
+        const ecs::Entity e = ctx.create();
+        static_cast<void>(ctx.add<ParPosition>(e, {1.f, 0.f, 0.f}));
+    }
+};
+
+struct SpawnVelSys {
+    static constexpr const char* ecs_name = "BSpawnVel";
+    using Writes = ecs::Writes<ParVelocity>;
+    void update(ecs::SystemContext& ctx) {
+        const ecs::Entity e = ctx.create();
+        static_cast<void>(ctx.add<ParVelocity>(e, {0.f, 2.f, 0.f}));
+    }
+};
+
+struct WaveSpawnResult {
+    std::uint64_t hash = 0;
+    ecs::EntityIndex pos_index = 0;
+    ecs::EntityIndex vel_index = 0;
+};
+
+WaveSpawnResult run_wave_spawns(std::uint32_t thread_count) {
+    ecs::WorldConfig cfg{};
+    cfg.thread_count = thread_count;
+    ecs::World w(cfg);
+    static_cast<void>(w.register_component<ParPosition>());
+    static_cast<void>(w.register_component<ParVelocity>());
+    static_cast<void>(w.register_system<SpawnVelSys>());
+    static_cast<void>(w.register_system<SpawnPosSys>());
+    static_cast<void>(w.build());
+    static_cast<void>(w.update(0.016f));
+    WaveSpawnResult out;
+    out.hash = w.state_hash();
+    w.query<ParPosition>().each([&](ecs::Entity e, ParPosition&) { out.pos_index = e.index; });
+    w.query<ParVelocity>().each([&](ecs::Entity e, ParVelocity&) { out.vel_index = e.index; });
+    return out;
+}
+
+TEST(Parallel, WaveCreatesStableEntityIds) {
+    const WaveSpawnResult r1 = run_wave_spawns(1);
+    const WaveSpawnResult r8 = run_wave_spawns(8);
+    EXPECT_EQ(r1.hash, r8.hash);
+    EXPECT_EQ(r1.pos_index, r8.pos_index);
+    EXPECT_EQ(r1.vel_index, r8.vel_index);
+    EXPECT_LT(r1.pos_index, r1.vel_index);
+    EXPECT_EQ(r1.pos_index, 1u);
+    EXPECT_EQ(r1.vel_index, 2u);
+}
+
 TEST(StateHash, EmptyWorldStable) {
     ecs::World a;
     ecs::World b;

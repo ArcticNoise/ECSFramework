@@ -5,12 +5,19 @@
 namespace ecs::detail {
 
 Entity CommandBuffer::create(World& world) {
-    const Entity e = world.reserve_entity();
+    static_cast<void>(world);
+    if (next_pending_ == 0 || next_pending_ >= kPendingFlag) {
+        return kNullEntity;
+    }
+    Entity pending;
+    pending.index = kPendingFlag | next_pending_;
+    pending.generation = origin_;
+    ++next_pending_;
     Command cmd;
     cmd.kind = Kind::Create;
-    cmd.entity = e;
+    cmd.entity = pending;
     commands_.push_back(cmd);
-    return e;
+    return pending;
 }
 
 void CommandBuffer::destroy(Entity entity) {
@@ -57,24 +64,37 @@ void CommandBuffer::remove_singleton(ComponentTypeId type) {
     commands_.push_back(cmd);
 }
 
+void CommandBuffer::set_pending_origin(SystemId origin) {
+    origin_ = origin;
+}
+
 Status CommandBuffer::playback(World& world) {
+    realized_.clear();
     statuses_.assign(commands_.size(), Status::Internal);
     Status first = Status::Ok;
     for (std::size_t i = 0; i < commands_.size(); ++i) {
         const Command& cmd = commands_[i];
         Status s = Status::Internal;
         switch (cmd.kind) {
-        case Kind::Create:
-            s = world.commit_reserved(cmd.entity);
+        case Kind::Create: {
+            const Entity real = world.create();
+            if (real.is_null()) {
+                s = Status::CapacityExceeded;
+            } else {
+                realized_.push_back({cmd.entity, real});
+                world.note_pending(cmd.entity, real);
+                s = Status::Ok;
+            }
             break;
+        }
         case Kind::Destroy:
-            s = world.destroy(cmd.entity);
+            s = world.destroy(remap(cmd.entity));
             break;
         case Kind::Add:
-            s = world.apply_add(cmd.entity, cmd.type, payload(cmd), cmd.size);
+            s = world.apply_add(remap(cmd.entity), cmd.type, payload(cmd), cmd.size);
             break;
         case Kind::Remove:
-            s = world.apply_remove(cmd.entity, cmd.type);
+            s = world.apply_remove(remap(cmd.entity), cmd.type);
             break;
         case Kind::SetSingleton:
             s = world.apply_set_singleton(cmd.type, payload(cmd), cmd.size);
@@ -106,6 +126,8 @@ void CommandBuffer::clear() {
     commands_.clear();
     data_.clear();
     statuses_.clear();
+    realized_.clear();
+    next_pending_ = 1;
 }
 
 std::uint32_t CommandBuffer::append_bytes(const void* bytes, std::uint32_t size) {
@@ -122,6 +144,18 @@ const void* CommandBuffer::payload(const Command& cmd) const {
         return nullptr;
     }
     return data_.data() + cmd.data_offset;
+}
+
+Entity CommandBuffer::remap(Entity entity) const {
+    if (!is_pending(entity)) {
+        return entity;
+    }
+    for (const auto& pair : realized_) {
+        if (pair.first == entity) {
+            return pair.second;
+        }
+    }
+    return entity;
 }
 
 } // namespace ecs::detail

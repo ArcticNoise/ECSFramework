@@ -270,6 +270,8 @@ private:
     Result<SystemId> system_id_impl(const void* type_key) const;
     Entity reserve_entity();
     Status commit_reserved(Entity entity);
+    void note_pending(Entity pending, Entity real);
+    [[nodiscard]] Entity resolve_pending(Entity entity) const;
     Status context_add(detail::CommandBuffer* buf,
                        Entity entity,
                        const void* type_key,

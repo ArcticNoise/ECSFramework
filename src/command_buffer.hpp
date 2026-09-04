@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace ecs {
@@ -12,6 +13,12 @@ namespace ecs {
 class World;
 
 namespace detail {
+
+inline constexpr EntityIndex kPendingFlag = 0x80000000u;
+
+[[nodiscard]] constexpr bool is_pending(Entity entity) {
+    return (entity.index & kPendingFlag) != 0;
+}
 
 class CommandBuffer {
 public:
@@ -21,6 +28,7 @@ public:
     void remove(Entity entity, ComponentTypeId type);
     void set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
     void remove_singleton(ComponentTypeId type);
+    void set_pending_origin(SystemId origin);
 
     Status playback(World& world);
     [[nodiscard]] std::size_t size() const;
@@ -47,10 +55,14 @@ private:
 
     std::uint32_t append_bytes(const void* bytes, std::uint32_t size);
     [[nodiscard]] const void* payload(const Command& cmd) const;
+    [[nodiscard]] Entity remap(Entity entity) const;
 
     std::vector<Command> commands_;
     std::vector<std::byte> data_;
     std::vector<Status> statuses_;
+    std::vector<std::pair<Entity, Entity>> realized_;
+    SystemId origin_ = 0;
+    EntityIndex next_pending_ = 1;
 };
 
 } // namespace detail

@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace ecs {
@@ -371,6 +372,7 @@ public:
     std::unique_ptr<detail::ThreadPool> thread_pool_;
     mutable std::mutex query_cache_mutex_;
     std::mutex entity_mutex_;
+    std::vector<std::pair<Entity, Entity>> pending_realized_;
     std::string last_error_;
     FrameIndex frame_ = 0;
     float dt_ = 0.f;
@@ -530,6 +532,7 @@ Status World::update(float dt) {
             return s;
         }
     }
+    impl_->pending_realized_.clear();
 
     const std::uint32_t threads = impl_->resolved_threads();
     for (const auto& wave : impl_->scheduler_.waves()) {
@@ -537,6 +540,7 @@ Status World::update(float dt) {
         for (std::size_t i = 0; i < wave.systems.size(); ++i) {
             Impl::SystemRecord& rec = impl_->systems_[wave.systems[i].index];
             rec.commands.clear();
+            rec.commands.set_pending_origin(rec.id);
             jobs[i].world = this;
             jobs[i].update = rec.update;
             jobs[i].instance = rec.instance ? rec.instance.get() : nullptr;
@@ -689,6 +693,22 @@ Status World::commit_reserved(Entity entity) {
     return Status::Ok;
 }
 
+void World::note_pending(Entity pending, Entity real) {
+    impl_->pending_realized_.push_back({pending, real});
+}
+
+Entity World::resolve_pending(Entity entity) const {
+    if (!detail::is_pending(entity)) {
+        return entity;
+    }
+    for (const auto& pair : impl_->pending_realized_) {
+        if (pair.first == entity) {
+            return pair.second;
+        }
+    }
+    return entity;
+}
+
 Status World::context_add(detail::CommandBuffer* buf,
                           Entity entity,
                           const void* type_key,
@@ -764,6 +784,7 @@ Status World::destroy(Entity entity) {
         buf->destroy(entity);
         return Status::Ok;
     }
+    entity = resolve_pending(entity);
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
     }
@@ -772,7 +793,7 @@ Status World::destroy(Entity entity) {
 }
 
 bool World::alive(Entity entity) const {
-    return impl_->pool_.alive(entity);
+    return impl_->pool_.alive(resolve_pending(entity));
 }
 
 const WorldConfig& World::config() const {
@@ -827,6 +848,7 @@ Status World::add_impl(Entity entity, const void* type_key, const void* bytes, s
     if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
         return context_add(buf, entity, type_key, bytes, size);
     }
+    entity = resolve_pending(entity);
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
     }
@@ -842,6 +864,7 @@ Status World::apply_add(Entity entity,
                         ComponentTypeId type,
                         const void* bytes,
                         std::uint32_t size) {
+    entity = resolve_pending(entity);
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
     }
@@ -884,6 +907,7 @@ Status World::set_impl(Entity entity, const void* type_key, const void* bytes, s
         }
         return context_add(buf, entity, type_key, bytes, size);
     }
+    entity = resolve_pending(entity);
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
     }
@@ -907,6 +931,7 @@ Status World::remove_impl(Entity entity, const void* type_key) {
     if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
         return context_remove(buf, entity, type_key);
     }
+    entity = resolve_pending(entity);
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
     }
@@ -919,6 +944,7 @@ Status World::remove_impl(Entity entity, const void* type_key) {
 }
 
 Status World::apply_remove(Entity entity, ComponentTypeId type) {
+    entity = resolve_pending(entity);
     if (!impl_->pool_.alive(entity)) {
         return Status::InvalidEntity;
     }
@@ -936,6 +962,7 @@ Status World::apply_remove(Entity entity, ComponentTypeId type) {
 }
 
 bool World::has_impl(Entity entity, const void* type_key) const {
+    entity = resolve_pending(entity);
     if (!impl_->pool_.alive(entity)) {
         return false;
     }
@@ -949,6 +976,7 @@ bool World::has_impl(Entity entity, const void* type_key) const {
 }
 
 const void* World::get_impl(Entity entity, const void* type_key) const {
+    entity = resolve_pending(entity);
     if (!impl_->pool_.alive(entity)) {
         return nullptr;
     }
