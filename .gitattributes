@@ -1,2 +1,5 @@
 # Git hooks must stay LF or Git-for-Windows will not execute them.
 tools/githooks/* text eol=lf
+
+# Golden codegen output is compared byte-for-byte (LF, no CRLF conversion).
+tests/codegen/golden/* text eol=lf

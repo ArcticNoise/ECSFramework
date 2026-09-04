@@ -50,6 +50,12 @@ if(ECS_BUILD_SHARED)
     target_compile_definitions(ECSFramework PUBLIC ECS_SHARED PRIVATE ECS_BUILDING)
 endif()
 
+if(ECS_BUILD_CODEGEN)
+    add_subdirectory(tools/codegen)
+endif()
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EcsRegister.cmake")
+
 if(ECS_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)

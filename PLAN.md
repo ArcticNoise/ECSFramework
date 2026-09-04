@@ -1172,11 +1172,11 @@ void ecs_register_all(ecs::World& world) {
 - Детерминизм: одинаковые входы → байтово одинаковый stdout/file (LF).
 - CMake: `ecs_generate_registration(TARGET t HEADERS ...)` custom command.
 
-- [ ] **Step 1: Golden test** — прогнать tool в CMake fixture, `EXPECT_EQ` с `tests/codegen/golden/register_all.cpp`.
-- [ ] **Step 2: FAIL** (tool missing)
-- [ ] **Step 3: Implement scanner + writer, no 3rd party**
-- [ ] **Step 4: PASS** including byte-identical second run
-- [ ] **Step 5: Commit** `feat: deterministic system/component codegen`
+- [x] **Step 1: Golden test** — прогнать tool в CMake fixture, `EXPECT_EQ` с `tests/codegen/golden/register_all.cpp`.
+- [x] **Step 2: FAIL** (tool missing)
+- [x] **Step 3: Implement scanner + writer, no 3rd party**
+- [x] **Step 4: PASS** including byte-identical second run
+- [x] **Step 5: Commit** `feat: deterministic system/component codegen`
 
 ---
 
