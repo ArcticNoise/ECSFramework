@@ -1282,10 +1282,10 @@ Observers.DestroyOrderMatchesTypeIdThenEntityIndex
 
 Skill писать плотно, без дублирования алгоритма Kahn.
 
-- [ ] **Step 1: Write skill file**
-- [ ] **Step 2: Grep public headers vs design — нет недокументированных символов; нет `unordered` в `src/`**
-- [ ] **Step 3: Full test run Debug**
-- [ ] **Step 4: Commit** `docs: engine-integration skill and API umbrella`
+- [x] **Step 1: Write skill file**
+- [x] **Step 2: Grep public headers vs design — нет недокументированных символов; нет `unordered` в `src/`**
+- [x] **Step 3: Full test run Debug**
+- [x] **Step 4: Commit** `docs: engine-integration skill and API umbrella`
 
 ---
 
