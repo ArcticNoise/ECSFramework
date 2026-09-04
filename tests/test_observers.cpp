@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <vector>
 
 struct ObsPos {
@@ -254,6 +255,110 @@ TEST(Observer, ObserverMayEnqueueAdd) {
     ASSERT_EQ(log.size(), 2u);
     EXPECT_EQ(log[0], 1);
     EXPECT_EQ(log[1], 2);
+}
+
+TEST(Observer, NestedDestroyOnRemovedSeesAlive) {
+    auto w = make();
+    const auto a = w.create();
+    const auto b = w.create();
+    ASSERT_EQ(w.add<ObsB>(b, {5}), ecs::Status::Ok);
+
+    bool victim_alive_during_removed = false;
+    int removed_v = 0;
+    ASSERT_EQ(w.observer<ecs::OnAdded<ObsA>>(
+                  [&](ecs::Entity, const ObsA&) { EXPECT_EQ(w.destroy(b), ecs::Status::Ok); }),
+              ecs::Status::Ok);
+    ASSERT_EQ(w.observer<ecs::OnRemoved<ObsB>>([&](ecs::Entity ent, const ObsB& c) {
+        victim_alive_during_removed = w.alive(ent);
+        EXPECT_EQ(ent, b);
+        removed_v = c.v;
+    }),
+              ecs::Status::Ok);
+
+    ASSERT_EQ(w.add<ObsA>(a, {1}), ecs::Status::Ok);
+    EXPECT_TRUE(victim_alive_during_removed);
+    EXPECT_EQ(removed_v, 5);
+    EXPECT_FALSE(w.alive(b));
+}
+
+TEST(Observer, OneFrameAddDuringStripIsInternal) {
+    auto w = make();
+    const auto e = w.create();
+    ecs::Status add_during_strip = ecs::Status::Ok;
+    ASSERT_EQ(w.observer<ecs::OnRemoved<ObsHit>>([&](ecs::Entity ent, const ObsHit&) {
+        add_during_strip = w.add<ObsHit>(ent, {99});
+    }),
+              ecs::Status::Ok);
+
+    ASSERT_EQ(w.add<ObsHit>(e, {7}), ecs::Status::Ok);
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_EQ(add_during_strip, ecs::Status::Internal);
+    EXPECT_FALSE(w.has<ObsHit>(e));
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_FALSE(w.has<ObsHit>(e));
+}
+
+namespace {
+
+struct ObsPosWriter {
+    static constexpr const char* ecs_name = "ObsPosWriter";
+    using Writes = ecs::Writes<ObsPos>;
+    void update(ecs::SystemContext& ctx) {
+        ctx.each([](ecs::Entity, ObsPos& p) { p.x += 1.f; });
+    }
+};
+
+struct ObsVelWriter {
+    static constexpr const char* ecs_name = "ObsVelWriter";
+    using Writes = ecs::Writes<ObsVel>;
+    void update(ecs::SystemContext& ctx) {
+        ctx.each([](ecs::Entity, ObsVel& v) { v.x += 2.f; });
+    }
+};
+
+struct ModLog {
+    ecs::EntityIndex index = 0;
+    char kind = 0;
+    float x = 0.f;
+};
+
+std::vector<ModLog> run_parallel_modified(std::uint32_t threads) {
+    ecs::WorldConfig cfg{};
+    cfg.thread_count = threads;
+    ecs::World w{cfg};
+    w.register_component<ObsPos>();
+    w.register_component<ObsVel>();
+    w.register_system<ObsPosWriter>();
+    w.register_system<ObsVelWriter>();
+    w.build();
+
+    std::vector<ModLog> log;
+    static_cast<void>(w.observer<ecs::OnModified<ObsPos>>(
+        [&](ecs::Entity e, const ObsPos& p) { log.push_back(ModLog{e.index, 'p', p.x}); }));
+    static_cast<void>(w.observer<ecs::OnModified<ObsVel>>(
+        [&](ecs::Entity e, const ObsVel& v) { log.push_back(ModLog{e.index, 'v', v.x}); }));
+
+    for (int i = 0; i < 32; ++i) {
+        const auto e = w.create();
+        static_cast<void>(w.add<ObsPos>(e, {static_cast<float>(i), 0.f, 0.f}));
+        static_cast<void>(w.add<ObsVel>(e, {static_cast<float>(i), 1.f, 0.f}));
+    }
+    static_cast<void>(w.update(0.016f));
+    return log;
+}
+
+} // namespace
+
+TEST(Observer, ParallelModifiedDeterministic) {
+    const auto a = run_parallel_modified(1);
+    const auto b = run_parallel_modified(8);
+    ASSERT_EQ(a.size(), b.size());
+    ASSERT_FALSE(a.empty());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        EXPECT_EQ(a[i].index, b[i].index) << i;
+        EXPECT_EQ(a[i].kind, b[i].kind) << i;
+        EXPECT_EQ(a[i].x, b[i].x) << i;
+    }
 }
 
 TEST(Observer, ZeroObserversNoCostPath) {

@@ -36,15 +36,23 @@ void fnv1a_feed(std::uint64_t& hash, const void* data, std::size_t size) {
     }
 }
 
+struct ModifiedMark {
+    Entity entity{};
+    ComponentTypeId type = 0;
+};
+
 struct SystemJob {
     World* world = nullptr;
     void (*update)(void*, SystemContext&) = nullptr;
     void* instance = nullptr;
     detail::CommandBuffer* commands = nullptr;
+    std::vector<ModifiedMark>* modified = nullptr;
     const ComponentTypeId* excludes = nullptr;
     std::size_t exclude_count = 0;
     float dt = 0.f;
 };
+
+thread_local std::vector<ModifiedMark>* t_modified = nullptr;
 
 detail::CommandBuffer* active_commands(detail::CommandBuffer* fallback) {
     return t_commands != nullptr ? t_commands : fallback;
@@ -200,6 +208,7 @@ public:
         std::vector<ComponentTypeId> reads;
         std::vector<ComponentTypeId> excludes;
         detail::CommandBuffer commands;
+        std::vector<ModifiedMark> modified;
     };
 
     void refresh_store_infos() {
@@ -374,11 +383,6 @@ public:
         std::uint32_t offset = 0;
     };
 
-    struct ModifiedMark {
-        Entity entity{};
-        ComponentTypeId type = 0;
-    };
-
     ~Impl() {
         for (ObserverFn& o : observers_) {
             if (o.destroy != nullptr && o.fn != nullptr) {
@@ -395,6 +399,11 @@ public:
 
     [[nodiscard]] bool doomed(Entity entity) const {
         for (Entity d : pending_destroy_) {
+            if (d == entity) {
+                return true;
+            }
+        }
+        for (Entity d : destroy_batch_) {
             if (d == entity) {
                 return true;
             }
@@ -430,12 +439,19 @@ public:
             return;
         }
         const auto info = components_.type_at(type);
+        std::size_t align = info.align == 0 ? 1 : static_cast<std::size_t>(info.align);
+        std::size_t offset = event_data_.size();
+        const std::size_t rem = offset % align;
+        if (rem != 0) {
+            event_data_.insert(event_data_.end(), align - rem, std::byte{0});
+            offset = event_data_.size();
+        }
         QueuedEvent ev;
         ev.kind = kind;
         ev.entity = entity;
         ev.type = type;
         ev.size = info.size;
-        ev.offset = static_cast<std::uint32_t>(event_data_.size());
+        ev.offset = static_cast<std::uint32_t>(offset);
         if (bytes != nullptr && info.size != 0) {
             const auto* src = static_cast<const std::byte*>(bytes);
             event_data_.insert(event_data_.end(), src, src + info.size);
@@ -446,12 +462,20 @@ public:
     void fire(ObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes) {
         alignas(std::max_align_t) unsigned char dummy = 0;
         const void* payload = bytes != nullptr ? bytes : &dummy;
-        for (ObserverFn& o : observers_) {
+        const std::vector<ObserverFn> snapshot = observers_;
+        for (const ObserverFn& o : snapshot) {
             if (o.invoke == nullptr || !observer_matches(o, kind, type)) {
                 continue;
             }
             o.invoke(o.fn, entity, payload);
         }
+    }
+
+    [[nodiscard]] bool is_one_frame(ComponentTypeId type) const {
+        if (type >= components_.type_count()) {
+            return false;
+        }
+        return has_flag(components_.type_at(type).flags, ComponentFlags::OneFrame);
     }
 
     WorldConfig config_;
@@ -479,10 +503,12 @@ public:
     std::vector<std::byte> event_data_;
     std::vector<ModifiedMark> modified_;
     std::vector<Entity> pending_destroy_;
+    std::vector<Entity> destroy_batch_;
     detail::CommandBuffer observer_commands_;
     int defer_observer_drain_ = 0;
     bool in_update_ = false;
     bool draining_ = false;
+    bool stripping_ = false;
 
     [[nodiscard]] std::uint32_t resolved_threads() const {
         std::uint32_t n = config_.thread_count;
@@ -623,10 +649,15 @@ void World::run_system_job(void* user) {
     }
     job->commands->clear();
     t_commands = job->commands;
+    t_modified = job->modified;
+    if (t_modified != nullptr) {
+        t_modified->clear();
+    }
     SystemContext ctx(job->world, job->dt, job->commands, job->excludes, job->exclude_count);
     if (job->update != nullptr && job->instance != nullptr) {
         job->update(job->instance, ctx);
     }
+    t_modified = nullptr;
     t_commands = nullptr;
 }
 
@@ -651,10 +682,12 @@ Status World::update(float dt) {
             Impl::SystemRecord& rec = impl_->systems_[wave.systems[i].index];
             rec.commands.clear();
             rec.commands.set_pending_origin(rec.id);
+            rec.modified.clear();
             jobs[i].world = this;
             jobs[i].update = rec.update;
             jobs[i].instance = rec.instance ? rec.instance.get() : nullptr;
             jobs[i].commands = &rec.commands;
+            jobs[i].modified = &rec.modified;
             jobs[i].excludes = rec.excludes.empty() ? nullptr : rec.excludes.data();
             jobs[i].exclude_count = rec.excludes.size();
             jobs[i].dt = dt;
@@ -692,6 +725,15 @@ Status World::update(float dt) {
             Impl::SystemRecord& rec = impl_->systems_[entry.index];
             static_cast<void>(rec.commands.playback(*this));
             rec.commands.clear();
+            for (const ModifiedMark& m : rec.modified) {
+                impl_->modified_.push_back(m);
+                if (m.entity.index != 0 && m.entity.index < impl_->locations_.size() &&
+                    impl_->pool_.alive(m.entity)) {
+                    const Impl::Location& loc = impl_->locations_[m.entity.index];
+                    impl_->store_.set_dirty(loc.archetype, loc.row, true);
+                }
+            }
+            rec.modified.clear();
         }
         --impl_->defer_observer_drain_;
         drain_status = drain_observers();
@@ -701,10 +743,12 @@ Status World::update(float dt) {
         }
     }
 
+    impl_->stripping_ = true;
     ++impl_->defer_observer_drain_;
     impl_->strip_one_frame(*this);
     --impl_->defer_observer_drain_;
     drain_status = drain_observers();
+    impl_->stripping_ = false;
     impl_->in_update_ = false;
     if (drain_status != Status::Ok) {
         return drain_status;
@@ -857,6 +901,9 @@ Status World::context_add(detail::CommandBuffer* buf,
     Status status = Status::Ok;
     if (!impl_->resolve_regular(type_key, id, status)) {
         return status;
+    }
+    if (impl_->stripping_ && impl_->is_one_frame(id)) {
+        return Status::Internal;
     }
     buf->add(entity, id, bytes, size);
     return Status::Ok;
@@ -1027,6 +1074,9 @@ Status World::apply_add(Entity entity,
     if (!impl_->validate_regular_id(type, status)) {
         return status;
     }
+    if (impl_->stripping_ && impl_->is_one_frame(type)) {
+        return Status::Internal;
+    }
     Impl::Location& loc = impl_->locations_[entity.index];
     if (impl_->store_.has_type(loc.archetype, type)) {
         return Status::AlreadyExists;
@@ -1179,6 +1229,10 @@ Status World::set_singleton_impl(const void* type_key, const void* bytes, std::u
         return status;
     }
     if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+        if (impl_->stripping_ && impl_->is_one_frame(id) &&
+            (id >= impl_->singletons_.size() || !impl_->singletons_[id].present)) {
+            return Status::Internal;
+        }
         buf->set_singleton(id, bytes, size);
         return Status::Ok;
     }
@@ -1197,6 +1251,9 @@ Status World::apply_set_singleton(ComponentTypeId type, const void* bytes, std::
         return status;
     }
     if (type >= impl_->singletons_.size()) {
+        return Status::Internal;
+    }
+    if (impl_->stripping_ && impl_->is_one_frame(type) && !impl_->singletons_[type].present) {
         return Status::Internal;
     }
     Impl::SingletonSlot& slot = impl_->singletons_[type];
@@ -1398,8 +1455,15 @@ void World::mark_modified(Entity entity, ComponentTypeId type) {
         return;
     }
     const auto info = impl_->components_.type_at(type);
+    ModifiedMark mark{};
+    mark.type = type;
     if (has_flag(info.flags, ComponentFlags::Singleton)) {
-        impl_->modified_.push_back(Impl::ModifiedMark{kNullEntity, type});
+        mark.entity = kNullEntity;
+        if (t_modified != nullptr) {
+            t_modified->push_back(mark);
+            return;
+        }
+        impl_->modified_.push_back(mark);
         return;
     }
     entity = resolve_pending(entity);
@@ -1409,9 +1473,14 @@ void World::mark_modified(Entity entity, ComponentTypeId type) {
     if (entity.index >= impl_->locations_.size()) {
         return;
     }
+    mark.entity = entity;
+    if (t_modified != nullptr) {
+        t_modified->push_back(mark);
+        return;
+    }
     const Impl::Location& loc = impl_->locations_[entity.index];
     impl_->store_.set_dirty(loc.archetype, loc.row, true);
-    impl_->modified_.push_back(Impl::ModifiedMark{entity, type});
+    impl_->modified_.push_back(mark);
 }
 
 void World::mark_modified_at(std::uint32_t archetype, std::uint32_t row, ComponentTypeId type) {
@@ -1439,8 +1508,9 @@ Status World::drain_observers() {
         structural.swap(impl_->events_);
         std::vector<std::byte> data;
         data.swap(impl_->event_data_);
+        impl_->destroy_batch_.swap(impl_->pending_destroy_);
         const bool have_commands = impl_->observer_commands_.size() > 0;
-        const bool have_destroy = !impl_->pending_destroy_.empty();
+        const bool have_destroy = !impl_->destroy_batch_.empty();
 
         if (!structural.empty() || have_destroy) {
             impl_->current_commands_ = &impl_->observer_commands_;
@@ -1458,13 +1528,13 @@ Status World::drain_observers() {
             impl_->current_commands_ = nullptr;
             t_commands = nullptr;
 
-            for (Entity e : impl_->pending_destroy_) {
+            for (Entity e : impl_->destroy_batch_) {
                 if (impl_->pool_.alive(e)) {
                     static_cast<void>(impl_->pool_.destroy(e));
                 }
                 forget_pending_for(e);
             }
-            impl_->pending_destroy_.clear();
+            impl_->destroy_batch_.clear();
 
             if (st != Status::Ok) {
                 break;
@@ -1474,27 +1544,26 @@ Status World::drain_observers() {
             continue;
         }
 
-        std::vector<Impl::ModifiedMark> modified;
+        std::vector<ModifiedMark> modified;
         modified.swap(impl_->modified_);
         if (!modified.empty()) {
             std::sort(modified.begin(),
                       modified.end(),
-                      [](const Impl::ModifiedMark& a, const Impl::ModifiedMark& b) {
+                      [](const ModifiedMark& a, const ModifiedMark& b) {
                           if (a.type != b.type) {
                               return a.type < b.type;
                           }
                           return a.entity < b.entity;
                       });
-            modified.erase(
-                std::unique(modified.begin(),
-                            modified.end(),
-                            [](const Impl::ModifiedMark& a, const Impl::ModifiedMark& b) {
-                                return a.type == b.type && a.entity == b.entity;
-                            }),
-                modified.end());
+            modified.erase(std::unique(modified.begin(),
+                                       modified.end(),
+                                       [](const ModifiedMark& a, const ModifiedMark& b) {
+                                           return a.type == b.type && a.entity == b.entity;
+                                       }),
+                           modified.end());
 
             impl_->current_commands_ = &impl_->observer_commands_;
-            for (const Impl::ModifiedMark& m : modified) {
+            for (const ModifiedMark& m : modified) {
                 if (++fired > kCeiling) {
                     st = Status::Internal;
                     break;
