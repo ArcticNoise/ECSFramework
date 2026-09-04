@@ -83,3 +83,19 @@ TEST(Singleton, BeforeBuildIsInvalidComponent) {
     EXPECT_EQ(w.singleton<Time>(), nullptr);
     EXPECT_EQ(w.singleton_mut<Time>(), nullptr);
 }
+
+struct AfterBuildSys {
+    static constexpr const char* ecs_name = "AfterBuildSys";
+    void update(ecs::SystemContext& ctx) { (void)ctx; }
+};
+
+TEST(Singleton, RegisterSystemAfterBuildKeepsValue) {
+    ecs::World w;
+    ASSERT_EQ(w.register_component<Time>(), ecs::Status::Ok);
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+    ASSERT_EQ(w.set_singleton<Time>({0.25f}), ecs::Status::Ok);
+    EXPECT_EQ(w.register_system<AfterBuildSys>(), ecs::Status::WorldNotBuilt);
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    ASSERT_NE(w.singleton<Time>(), nullptr);
+    EXPECT_FLOAT_EQ(w.singleton<Time>()->dt, 0.25f);
+}

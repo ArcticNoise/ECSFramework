@@ -19,7 +19,7 @@ enum class Status : std::uint8_t {
     DuplicateRegistration,
     NotSingleton,
     IsSingleton,
-    WorldNotBuilt, // update() before bake, or mutate schedule after bake without rebuild
+    WorldNotBuilt, // update() before bake, or register_* after the first successful build()
     Internal,
 };
 

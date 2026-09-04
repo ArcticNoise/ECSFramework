@@ -154,7 +154,7 @@ enum class Status : std::uint8_t {
     DuplicateRegistration,
     NotSingleton,
     IsSingleton,
-    WorldNotBuilt,   // update() before bake, or mutate schedule after bake without rebuild
+    WorldNotBuilt,   // update() before bake, or register_* after the first successful build()
     Internal,
 };
 
@@ -178,7 +178,7 @@ Given the same sequence of public API calls, the same registered types in the sa
 6. The library never reads wall-clock time, `rand`, `std::hash` on pointers, or unordered containers for simulation state. `std::unordered_*` is forbidden for anything that affects iteration, ids, or baked schedule order.
 7. Parallel command-buffer playback is merged in `SystemId` ascending order, then entity index ascending within a system.
 
-Type identity: a component/system type is identified by a stable string name supplied at registration (`"Position"`), not by `typeid` (MSVC `typeid` is stable enough in one binary but not a contract). Dense `ComponentTypeId` values are assigned by sorting registered names lexicographically at `World::build()` so TU registration order does not affect ids. Until `build()`, the world is in a recording phase.
+Type identity: a component/system type is identified by a stable string name supplied at registration (`"Position"`), not by `typeid` (MSVC `typeid` is stable enough in one binary but not a contract). Dense `ComponentTypeId` values are assigned by sorting registered names lexicographically at `World::build()` so TU registration order does not affect ids. Registration is a recording phase: until the first successful `build()`, `register_component` / `register_system` may be called freely. After the first successful `build()`, further `register_*` is rejected with `WorldNotBuilt` (ids and the baked schedule stay frozen). A second `build()` with the same registered set may still succeed.
 
 This is the reason static-initializer auto-registration across TUs is **not** the source of truth: C++ static init order is not a determinism boundary. Codegen emits one TU with a sorted table. Manual `world.register_*` is sorted by name at `build()`.
 
@@ -213,7 +213,7 @@ ECS_COMPONENT(RenderScene, Singleton);
 ECS_COMPONENT(FrameEvent, OneFrame, Singleton);
 ```
 
-Macro expands to a traits specialization (`name()`, `flags()`) and a registration hook. Components must be registered on the `World` before use (`world.register_component<Position>()` or codegen table). Duplicate names → `DuplicateRegistration`.
+Macro expands to a traits specialization (`name()`, `flags()`) and a registration hook. Components must be registered on the `World` before use (`world.register_component<Position>()` or codegen table). Duplicate names → `DuplicateRegistration`. Registration is a recording phase; after the first successful `build()`, further `register_component` / `register_system` is rejected with `WorldNotBuilt`.
 
 Layout: user types are trivial-copyable **or** provide move that the chunk storage will use. v1 requirement: **trivially copyable and trivially destructible**. Non-trivial components are rejected at register (`static_assert`). This keeps chunk moves as `memmove` and keeps determinism (no allocator hidden in a component).
 
@@ -272,7 +272,7 @@ public:
     Result<SystemId> system_id<T>() const;
 
     Status build();                       // assign ids, bake schedule, freeze name→id
-    Status update(float dt);              // first update calls build() if needed
+    Status update(float dt);              // first update calls build() if needed; does not rebuild after a successful bake
     const char* last_error() const;       // cycle path, conflict message, or ""
 
     Entity create();
@@ -488,7 +488,7 @@ Static constructors in headers are forbidden as the only registration path.
 
 `update(dt)`:
 
-1. If schedule dirty, `build()` automatically (or `WorldNotBuilt` if never registered — **decision: first `update` calls `build` if needed**).
+1. If not yet baked, `build()` automatically (**decision: first `update` calls `build` if needed**). After the first successful `build()`, `update` does not rebuild. Further `register_*` is rejected with `WorldNotBuilt`.
 2. For phase in Early, Update, Late:
    - For wave in phase:
      - Run systems in the wave (parallel if `thread_count > 1` and wave size > 1).

@@ -115,6 +115,21 @@ TEST(ComponentRegistry, RebuildStableIds) {
     EXPECT_EQ(w.component_id<Zebra>().value(), zebra);
 }
 
+TEST(ComponentRegistry, RegisterAfterBuildRejectedKeepsIds) {
+    ecs::World w;
+    ASSERT_EQ(w.register_component<Position>(), ecs::Status::Ok);
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+    const auto e = w.create();
+    ASSERT_EQ(w.add<Position>(e, {1.f, 2.f, 3.f}), ecs::Status::Ok);
+    EXPECT_EQ(w.register_component<Health>(), ecs::Status::WorldNotBuilt);
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    ASSERT_NE(w.get<Position>(e), nullptr);
+    EXPECT_EQ(w.get<Position>(e)->x, 1.f);
+    EXPECT_EQ(w.get<Position>(e)->y, 2.f);
+    EXPECT_EQ(w.get<Position>(e)->z, 3.f);
+    EXPECT_EQ(w.component_id<Health>().status(), ecs::Status::NotFound);
+}
+
 TEST(ComponentRegistry, CombinedOneFrameSingletonFlags) {
     ecs::World w;
     ASSERT_EQ(w.register_component<FrameEvt>(), ecs::Status::Ok);

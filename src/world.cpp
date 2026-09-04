@@ -536,6 +536,9 @@ Status World::register_component_impl(const void* type_key,
                                       ComponentFlags flags,
                                       std::uint32_t size,
                                       std::uint32_t align) {
+    if (impl_->built_) {
+        return Status::WorldNotBuilt;
+    }
     const Status s = impl_->components_.register_type(type_key, name, flags, size, align);
     if (s == Status::Ok) {
         impl_->built_ = false;
@@ -565,7 +568,7 @@ Status testing::WorldAccess::register_component_desc(World& world, ComponentDesc
 }
 
 void testing::WorldAccess::fill_component_registry(World& world, std::size_t count) {
-    if (world.impl_ == nullptr) {
+    if (world.impl_ == nullptr || world.impl_->built_) {
         return;
     }
     world.impl_->components_.testing_pad_to(count);
@@ -810,6 +813,9 @@ Result<ComponentTypeId> World::component_id_impl(const void* type_key) const {
 }
 
 Status World::register_system_impl(const SystemRegDesc& desc) {
+    if (impl_->built_) {
+        return Status::WorldNotBuilt;
+    }
     if (desc.type_key == nullptr || desc.name == nullptr || desc.name[0] == '\0') {
         return Status::InvalidSystem;
     }
