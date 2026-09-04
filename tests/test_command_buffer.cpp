@@ -120,6 +120,24 @@ TEST(WorldUpdate, UpdateWithoutBuildCallsBuild) {
     EXPECT_EQ(w.frame(), 1u);
 }
 
+TEST(CommandBuffer, CreateRejectsWhenPendingWouldExceedCapacity) {
+    ecs::WorldConfig cfg{};
+    cfg.max_entities = 4;
+    ecs::World w{cfg};
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+    ASSERT_FALSE(w.create().is_null());
+    ASSERT_FALSE(w.create().is_null());
+    EXPECT_EQ(w.living_count(), 2u);
+
+    ecs::detail::CommandBuffer buf;
+    const auto first = buf.create(w);
+    const auto second = buf.create(w);
+    EXPECT_FALSE(first.is_null());
+    EXPECT_TRUE(second.is_null());
+    EXPECT_EQ(buf.size(), 1u);
+    EXPECT_EQ(w.living_count(), 2u);
+}
+
 TEST(WorldUpdate, StructuralOpsOutsideUpdateStayImmediate) {
     auto w = make();
     const auto e = w.create();

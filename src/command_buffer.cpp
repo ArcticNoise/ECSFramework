@@ -6,7 +6,12 @@ namespace ecs::detail {
 
 Entity CommandBuffer::create(World& world) {
     const EntityIndex max_entities = world.config().max_entities;
-    if (max_entities < 2 || world.living_count() + 1 >= max_entities) {
+    if (max_entities < 2) {
+        return kNullEntity;
+    }
+    const EntityIndex live_cap = max_entities - 1;
+    const EntityIndex living = world.living_count();
+    if (living >= live_cap || pending_creates_ >= live_cap - living) {
         return kNullEntity;
     }
     if (next_pending_ == 0 || next_pending_ >= kPendingFlag) {
@@ -16,6 +21,7 @@ Entity CommandBuffer::create(World& world) {
     pending.index = kPendingFlag | next_pending_;
     pending.generation = origin_;
     ++next_pending_;
+    ++pending_creates_;
     Command cmd;
     cmd.kind = Kind::Create;
     cmd.entity = pending;
@@ -130,6 +136,7 @@ void CommandBuffer::clear() {
     data_.clear();
     statuses_.clear();
     realized_.clear();
+    pending_creates_ = 0;
 }
 
 std::uint32_t CommandBuffer::append_bytes(const void* bytes, std::uint32_t size) {

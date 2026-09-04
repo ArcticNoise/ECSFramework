@@ -63,6 +63,7 @@ private:
     std::vector<std::pair<Entity, Entity>> realized_;
     SystemId origin_ = 0;
     EntityIndex next_pending_ = 1;
+    EntityIndex pending_creates_ = 0;
 };
 
 } // namespace detail

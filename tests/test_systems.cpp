@@ -245,3 +245,61 @@ TEST(Systems, WorldCreateDeferredDuringSystem) {
     EXPECT_FALSE(WorldSpawnSys::spawned.is_null());
     EXPECT_NE(WorldSpawnSys::spawned, existing);
 }
+
+struct FullSpawnSys {
+    static constexpr const char* ecs_name = "FullSpawnSys";
+    inline static ecs::Entity spawned{};
+
+    void update(ecs::SystemContext& ctx) { spawned = ctx.create(); }
+};
+
+TEST(Systems, CreateReturnsNullWhenWorldFull) {
+    FullSpawnSys::spawned = {};
+
+    ecs::WorldConfig cfg{};
+    cfg.max_entities = 4;
+    ecs::World w{cfg};
+    ASSERT_EQ(w.register_system<FullSpawnSys>(), ecs::Status::Ok);
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+    ASSERT_FALSE(w.create().is_null());
+    ASSERT_FALSE(w.create().is_null());
+    ASSERT_FALSE(w.create().is_null());
+    EXPECT_EQ(w.living_count(), 3u);
+
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_TRUE(FullSpawnSys::spawned.is_null());
+    EXPECT_FALSE(w.alive(FullSpawnSys::spawned));
+    EXPECT_EQ(w.living_count(), 3u);
+}
+
+struct BufferCapSpawnSys {
+    static constexpr const char* ecs_name = "BufferCapSpawnSys";
+    inline static ecs::Entity first{};
+    inline static ecs::Entity second{};
+
+    void update(ecs::SystemContext& ctx) {
+        first = ctx.create();
+        second = ctx.create();
+    }
+};
+
+TEST(Systems, CreateCountsPendingInSameBuffer) {
+    BufferCapSpawnSys::first = {};
+    BufferCapSpawnSys::second = {};
+
+    ecs::WorldConfig cfg{};
+    cfg.max_entities = 4;
+    ecs::World w{cfg};
+    ASSERT_EQ(w.register_system<BufferCapSpawnSys>(), ecs::Status::Ok);
+    ASSERT_EQ(w.build(), ecs::Status::Ok);
+    ASSERT_FALSE(w.create().is_null());
+    ASSERT_FALSE(w.create().is_null());
+    EXPECT_EQ(w.living_count(), 2u);
+
+    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_FALSE(BufferCapSpawnSys::first.is_null());
+    EXPECT_TRUE(w.alive(BufferCapSpawnSys::first));
+    EXPECT_TRUE(BufferCapSpawnSys::second.is_null());
+    EXPECT_FALSE(w.alive(BufferCapSpawnSys::second));
+    EXPECT_EQ(w.living_count(), 3u);
+}
