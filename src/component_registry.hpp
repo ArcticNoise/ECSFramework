@@ -32,6 +32,7 @@ public:
     [[nodiscard]] std::size_t type_count() const;
     [[nodiscard]] TypeInfo type_at(std::size_t index) const;
     [[nodiscard]] const char* name_at(std::size_t index) const;
+    void testing_pad_to(std::size_t count);
 
 private:
     struct Entry {

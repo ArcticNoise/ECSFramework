@@ -1254,9 +1254,9 @@ Observers.DestroyOrderMatchesTypeIdThenEntityIndex
 
 `register_component_desc` описать в `docs/design.md` как internal testing hook, не как engine API.
 
-- [ ] **Step 1: Write all tests (they fail or already pass)**
-- [ ] **Step 2: Run; fix production code until green**
-- [ ] **Step 3: Commit** `test: boundary and determinism battery`
+- [x] **Step 1: Write all tests (they fail or already pass)**
+- [x] **Step 2: Run; fix production code until green**
+- [x] **Step 3: Commit** `test: boundary and determinism battery`
 
 ---
 

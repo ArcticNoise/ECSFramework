@@ -3,6 +3,7 @@
 #include "component_registry.hpp"
 #include "entity_pool.hpp"
 #include "scheduler.hpp"
+#include "testing.hpp"
 #include "thread_pool.hpp"
 
 #include <ecs/world.hpp>
@@ -481,6 +482,7 @@ public:
     WorldConfig config_;
     detail::EntityPool pool_;
     detail::ComponentRegistry components_;
+    std::vector<std::unique_ptr<char[]>> interned_names_;
     detail::ArchetypeStore store_;
     std::vector<Location> locations_;
     mutable std::vector<QueryCacheEntry> query_cache_;
@@ -539,6 +541,35 @@ Status World::register_component_impl(const void* type_key,
         impl_->built_ = false;
     }
     return s;
+}
+
+Status testing::WorldAccess::register_component_desc(World& world, ComponentDesc desc) {
+    if (world.impl_ == nullptr) {
+        return Status::Internal;
+    }
+    if (desc.name == nullptr || std::string_view(desc.name) == "UNREGISTERED") {
+        return Status::InvalidComponent;
+    }
+    const std::size_t len = std::strlen(desc.name);
+    auto stored = std::make_unique<char[]>(len + 1);
+    std::memcpy(stored.get(), desc.name, len + 1);
+    const char* interned = stored.get();
+    const std::uint32_t size = desc.size;
+    const std::uint32_t align = desc.align == 0 ? 1u : static_cast<std::uint32_t>(desc.align);
+    world.impl_->interned_names_.push_back(std::move(stored));
+    const Status s = world.register_component_impl(interned, interned, desc.flags, size, align);
+    if (s != Status::Ok) {
+        world.impl_->interned_names_.pop_back();
+    }
+    return s;
+}
+
+void testing::WorldAccess::fill_component_registry(World& world, std::size_t count) {
+    if (world.impl_ == nullptr) {
+        return;
+    }
+    world.impl_->components_.testing_pad_to(count);
+    world.impl_->built_ = false;
 }
 
 Status World::build() {
@@ -1513,6 +1544,21 @@ Status World::drain_observers() {
         const bool have_destroy = !impl_->destroy_batch_.empty();
 
         if (!structural.empty() || have_destroy) {
+            std::stable_sort(structural.begin(),
+                             structural.end(),
+                             [](const Impl::QueuedEvent& a, const Impl::QueuedEvent& b) {
+                                 if (a.type != b.type) {
+                                     return a.type < b.type;
+                                 }
+                                 if (a.entity < b.entity) {
+                                     return true;
+                                 }
+                                 if (b.entity < a.entity) {
+                                     return false;
+                                 }
+                                 return static_cast<std::uint8_t>(a.kind) <
+                                        static_cast<std::uint8_t>(b.kind);
+                             });
             impl_->current_commands_ = &impl_->observer_commands_;
             for (const Impl::QueuedEvent& ev : structural) {
                 if (++fired > kCeiling) {

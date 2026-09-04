@@ -20,6 +20,10 @@ namespace detail {
 class CommandBuffer;
 }
 
+namespace testing {
+class WorldAccess;
+}
+
 class World {
 public:
     explicit World(WorldConfig config = {});
@@ -209,6 +213,7 @@ private:
     friend class Query;
     friend class SystemContext;
     friend class detail::CommandBuffer;
+    friend class testing::WorldAccess;
 
     struct SystemRegDesc {
         const void* type_key = nullptr;

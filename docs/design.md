@@ -516,7 +516,7 @@ ecs/macros.hpp
 
 No `ecs/detail/**` on the install interface. Engine code including detail headers is unsupported.
 
-Internal testing hook (not installed, not for the engine): `src/` may expose `register_component_desc(ComponentDesc)` so stress tests can mint thousands of types without 1024 macros. `ComponentDesc = { name, size, align, flags }`.
+Internal testing hook (not installed, not for the engine): tests may `#include` `src/testing.hpp` and call `ecs::testing::register_component_desc(World&, ComponentDesc)` so stress tests can mint thousands of types without 1024 macros. `ComponentDesc = { name, size, align, flags }`. This is not World public API and must not appear on the install interface. Capacity tests may pad the registry to 65535 dummy entries (`ecs::testing::fill_component_registry`) without allocating columns, then the 65536th `register_component_desc` returns `CapacityExceeded`.
 
 ## Testing requirements (normative)
 

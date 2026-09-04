@@ -27,6 +27,8 @@ add_executable(ecs_tests
     test_observers.cpp
     test_macros.cpp
     test_public_headers.cpp
+    test_limits.cpp
+    test_determinism.cpp
 )
 
 target_link_libraries(ecs_tests

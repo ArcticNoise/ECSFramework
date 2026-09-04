@@ -79,4 +79,15 @@ const char* ComponentRegistry::name_at(std::size_t index) const {
     return entries_[index].name != nullptr ? entries_[index].name : "";
 }
 
+void ComponentRegistry::testing_pad_to(std::size_t count) {
+    if (count > kMaxComponentTypes) {
+        count = kMaxComponentTypes;
+    }
+    if (entries_.size() >= count) {
+        return;
+    }
+    entries_.resize(count);
+    built_ = false;
+}
+
 } // namespace ecs::detail
