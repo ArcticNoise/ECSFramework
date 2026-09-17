@@ -26,6 +26,22 @@ static ecs::World make() {
     return w;
 }
 
+TEST(Query, ConstructFromWorldPointer) {
+    auto w = make();
+    const auto e = w.create();
+    ASSERT_EQ(w.add<Position>(e, {1.f, 2.f, 3.f}), ecs::Status::Ok);
+    ecs::Query<Position> q{&w};
+    EXPECT_EQ(q.count(), 1u);
+    int n = 0;
+    q.each([&](ecs::Entity, Position& p) {
+        ++n;
+        p.x += 1.f;
+    });
+    EXPECT_EQ(n, 1);
+    ASSERT_NE(w.get<Position>(e), nullptr);
+    EXPECT_FLOAT_EQ(w.get<Position>(e)->x, 2.f);
+}
+
 TEST(Query, EmptyWorld) {
     auto w = make();
     auto q = w.query<Position>();

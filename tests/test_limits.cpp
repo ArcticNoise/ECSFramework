@@ -171,14 +171,11 @@ TEST(Limits, Register1024ComponentTypes) {
 }
 
 TEST(Limits, ComponentTypeIdExhaustion) {
-    ecs::World w;
-    ecs::testing::fill_component_registry(w, ecs::detail::kMaxComponentTypes);
-    ecs::ComponentDesc overflow{};
-    overflow.name = "overflow";
-    overflow.size = 1;
-    overflow.align = 1;
-    overflow.flags = ecs::ComponentFlags::None;
-    EXPECT_EQ(ecs::testing::register_component_desc(w, overflow), ecs::Status::CapacityExceeded);
+    ecs::detail::ComponentRegistry reg;
+    reg.testing_pad_to(ecs::detail::kMaxComponentTypes);
+    char key{};
+    EXPECT_EQ(reg.register_type(&key, "overflow", ecs::ComponentFlags::None, 1, 1),
+              ecs::Status::CapacityExceeded);
 }
 
 TEST(Limits, ManyComponentsOnOneEntity) {

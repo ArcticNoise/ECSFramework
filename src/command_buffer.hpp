@@ -30,7 +30,50 @@ public:
     void remove_singleton(ComponentTypeId type);
     void set_pending_origin(SystemId origin);
 
-    Status playback(World& world);
+    template <typename Sink>
+    Status playback(Sink& sink) {
+        realized_.clear();
+        statuses_.assign(commands_.size(), Status::Internal);
+        Status first = Status::Ok;
+        for (std::size_t i = 0; i < commands_.size(); ++i) {
+            const Command& cmd = commands_[i];
+            Status s = Status::Internal;
+            switch (cmd.kind) {
+            case Kind::Create: {
+                const Entity real = sink.create();
+                if (real.is_null()) {
+                    s = Status::CapacityExceeded;
+                } else {
+                    realized_.push_back({cmd.entity, real});
+                    sink.note_pending(cmd.entity, real);
+                    s = Status::Ok;
+                }
+                break;
+            }
+            case Kind::Destroy:
+                s = sink.destroy(remap(cmd.entity));
+                break;
+            case Kind::Add:
+                s = sink.add(remap(cmd.entity), cmd.type, payload(cmd), cmd.size);
+                break;
+            case Kind::Remove:
+                s = sink.remove(remap(cmd.entity), cmd.type);
+                break;
+            case Kind::SetSingleton:
+                s = sink.set_singleton(cmd.type, payload(cmd), cmd.size);
+                break;
+            case Kind::RemoveSingleton:
+                s = sink.remove_singleton(cmd.type);
+                break;
+            }
+            statuses_[i] = s;
+            if (s != Status::Ok && first == Status::Ok) {
+                first = s;
+            }
+        }
+        return first;
+    }
+
     [[nodiscard]] std::size_t size() const;
     [[nodiscard]] Status status_at(std::size_t index) const;
     void clear();

@@ -12,10 +12,6 @@ namespace ecs {
 
 class World;
 
-namespace detail {
-class CommandBuffer;
-}
-
 template <typename... Ts>
 struct Reads {};
 
@@ -27,6 +23,63 @@ struct Excludes {};
 
 template <typename... Ts>
 struct DependsOn {};
+
+template <typename T, typename = void>
+struct system_writes {
+    using type = Writes<>;
+};
+
+template <typename T>
+struct system_writes<T, std::void_t<typename T::Writes>> {
+    using type = typename T::Writes;
+};
+
+template <typename T, typename = void>
+struct system_reads {
+    using type = Reads<>;
+};
+
+template <typename T>
+struct system_reads<T, std::void_t<typename T::Reads>> {
+    using type = typename T::Reads;
+};
+
+template <typename T, typename = void>
+struct system_excludes {
+    using type = Excludes<>;
+};
+
+template <typename T>
+struct system_excludes<T, std::void_t<typename T::Excludes>> {
+    using type = typename T::Excludes;
+};
+
+template <typename T, typename = void>
+struct system_depends_on {
+    using type = DependsOn<>;
+};
+
+template <typename T>
+struct system_depends_on<T, std::void_t<typename T::DependsOn>> {
+    using type = typename T::DependsOn;
+};
+
+template <typename Pack>
+inline constexpr std::size_t system_pack_count_v = 0;
+
+template <template <typename...> class Pack, typename... Ts>
+inline constexpr std::size_t system_pack_count_v<Pack<Ts...>> = sizeof...(Ts);
+
+template <typename Pack>
+struct system_for_each_type;
+
+template <template <typename...> class Pack, typename... Ts>
+struct system_for_each_type<Pack<Ts...>> {
+    template <typename F>
+    static void apply(F&& f) {
+        (f(std::type_identity<Ts>{}), ...);
+    }
+};
 
 template <typename T>
 struct SystemTraits {
@@ -42,6 +95,10 @@ struct SystemTraits {
 
 class SystemContext {
 public:
+    SystemContext(World& world, float dt) noexcept
+        : world_(&world),
+          dt_(dt) {}
+
     [[nodiscard]] float dt() const { return dt_; }
     [[nodiscard]] FrameIndex frame() const;
     [[nodiscard]] World& world() { return *world_; }
@@ -63,65 +120,6 @@ public:
     }
 
 private:
-    friend class World;
-
-    template <typename T, typename = void>
-    struct writes_of {
-        using type = Writes<>;
-    };
-
-    template <typename T>
-    struct writes_of<T, std::void_t<typename T::Writes>> {
-        using type = typename T::Writes;
-    };
-
-    template <typename T, typename = void>
-    struct reads_of {
-        using type = Reads<>;
-    };
-
-    template <typename T>
-    struct reads_of<T, std::void_t<typename T::Reads>> {
-        using type = typename T::Reads;
-    };
-
-    template <typename T, typename = void>
-    struct excludes_of {
-        using type = Excludes<>;
-    };
-
-    template <typename T>
-    struct excludes_of<T, std::void_t<typename T::Excludes>> {
-        using type = typename T::Excludes;
-    };
-
-    template <typename T, typename = void>
-    struct depends_on_of {
-        using type = DependsOn<>;
-    };
-
-    template <typename T>
-    struct depends_on_of<T, std::void_t<typename T::DependsOn>> {
-        using type = typename T::DependsOn;
-    };
-
-    template <typename Pack>
-    static constexpr std::size_t pack_count_v = 0;
-
-    template <template <typename...> class Pack, typename... Ts>
-    static constexpr std::size_t pack_count_v<Pack<Ts...>> = sizeof...(Ts);
-
-    template <typename Pack>
-    struct for_each_type;
-
-    template <template <typename...> class Pack, typename... Ts>
-    struct for_each_type<Pack<Ts...>> {
-        template <typename F>
-        static void apply(F&& f) {
-            (f(std::type_identity<Ts>{}), ...);
-        }
-    };
-
     template <typename F>
     struct each_traits : each_traits<decltype(&std::remove_reference_t<F>::operator())> {};
 
@@ -157,14 +155,8 @@ private:
         }
     };
 
-    SystemContext(World* world, float dt, detail::CommandBuffer* commands) noexcept
-        : world_(world),
-          dt_(dt),
-          commands_(commands) {}
-
     World* world_ = nullptr;
     float dt_ = 0.f;
-    detail::CommandBuffer* commands_ = nullptr;
 };
 
 } // namespace ecs

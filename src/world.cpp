@@ -3,7 +3,6 @@
 #include "component_registry.hpp"
 #include "entity_pool.hpp"
 #include "scheduler.hpp"
-#include "testing.hpp"
 #include "thread_pool.hpp"
 
 #include <ecs/world.hpp>
@@ -610,12 +609,11 @@ Status World::register_component_impl(const void* type_key,
     return s;
 }
 
-Status ecs_testing_register_component_desc(World& world,
-                                           const char* name,
-                                           std::uint32_t size,
-                                           std::uint32_t align,
-                                           ComponentFlags flags) {
-    if (world.impl_ == nullptr) {
+Status World::register_component_desc(const char* name,
+                                      std::uint32_t size,
+                                      std::uint32_t align,
+                                      ComponentFlags flags) {
+    if (impl_ == nullptr) {
         return Status::Internal;
     }
     if (name == nullptr || std::string_view(name) == "UNREGISTERED") {
@@ -625,20 +623,12 @@ Status ecs_testing_register_component_desc(World& world,
     auto stored = std::make_unique<char[]>(len + 1);
     std::memcpy(stored.get(), name, len + 1);
     const char* interned = stored.get();
-    world.impl_->interned_names_.push_back(std::move(stored));
-    const Status s = world.register_component_impl(interned, interned, flags, size, align);
+    impl_->interned_names_.push_back(std::move(stored));
+    const Status s = register_component_impl(interned, interned, flags, size, align);
     if (s != Status::Ok) {
-        world.impl_->interned_names_.pop_back();
+        impl_->interned_names_.pop_back();
     }
     return s;
-}
-
-void ecs_testing_fill_component_registry(World& world, std::size_t count) {
-    if (world.impl_ == nullptr || world.impl_->built_) {
-        return;
-    }
-    world.impl_->components_.testing_pad_to(count);
-    world.impl_->built_ = false;
 }
 
 Status World::build() {
@@ -755,7 +745,7 @@ void World::run_system_job(void* user) {
     if (t_modified != nullptr) {
         t_modified->clear();
     }
-    SystemContext ctx(job->world, job->dt, job->commands);
+    SystemContext ctx(*job->world, job->dt);
     if (job->update != nullptr && job->instance != nullptr) {
         job->update(job->instance, ctx);
     }
@@ -827,7 +817,7 @@ Status World::update(float dt) {
         ++impl_->defer_observer_drain_;
         for (const auto& entry : wave.systems) {
             Impl::SystemRecord& rec = impl_->systems_[entry.index];
-            static_cast<void>(rec.commands.playback(*this));
+            static_cast<void>(play_commands(rec.commands));
             rec.commands.clear();
             for (const ModifiedMark& m : rec.modified) {
                 impl_->modified_.push_back(m);
@@ -874,7 +864,7 @@ void World::begin_frame() {
 }
 
 void World::end_frame() {
-    impl_->commands_.playback(*this);
+    static_cast<void>(play_commands(impl_->commands_));
     impl_->commands_.clear();
 }
 
@@ -1032,22 +1022,42 @@ Status World::context_remove(detail::CommandBuffer* buf, Entity entity, const vo
     return Status::Ok;
 }
 
-Entity SystemContext::create() {
-    if (world_ == nullptr || commands_ == nullptr) {
-        return kNullEntity;
-    }
-    return commands_->create(*world_);
+Entity World::CommandSink::create() {
+    return world_->create();
 }
 
-Status SystemContext::destroy(Entity entity) {
-    if (world_ == nullptr || commands_ == nullptr) {
-        return Status::Internal;
-    }
-    if (entity.is_null()) {
-        return Status::InvalidEntity;
-    }
-    commands_->destroy(entity);
-    return Status::Ok;
+Status World::CommandSink::destroy(Entity entity) {
+    return world_->destroy(entity);
+}
+
+Status World::CommandSink::add(Entity entity,
+                               ComponentTypeId type,
+                               const void* bytes,
+                               std::uint32_t size) {
+    return world_->apply_add(entity, type, bytes, size);
+}
+
+Status World::CommandSink::remove(Entity entity, ComponentTypeId type) {
+    return world_->apply_remove(entity, type);
+}
+
+Status World::CommandSink::set_singleton(ComponentTypeId type,
+                                         const void* bytes,
+                                         std::uint32_t size) {
+    return world_->apply_set_singleton(type, bytes, size);
+}
+
+Status World::CommandSink::remove_singleton(ComponentTypeId type) {
+    return world_->apply_remove_singleton(type);
+}
+
+void World::CommandSink::note_pending(Entity pending, Entity real) {
+    world_->note_pending(pending, real);
+}
+
+Status World::play_commands(detail::CommandBuffer& buf) {
+    CommandSink sink{*this};
+    return buf.playback(sink);
 }
 
 Entity World::create() {
@@ -1663,7 +1673,7 @@ Status World::drain_observers() {
             if (st != Status::Ok) {
                 break;
             }
-            static_cast<void>(impl_->observer_commands_.playback(*this));
+            static_cast<void>(play_commands(impl_->observer_commands_));
             impl_->observer_commands_.clear();
             continue;
         }
@@ -1724,7 +1734,7 @@ Status World::drain_observers() {
             if (st != Status::Ok) {
                 break;
             }
-            static_cast<void>(impl_->observer_commands_.playback(*this));
+            static_cast<void>(play_commands(impl_->observer_commands_));
             impl_->observer_commands_.clear();
             continue;
         }
@@ -1732,7 +1742,7 @@ Status World::drain_observers() {
         if (have_commands) {
             t_commands = nullptr;
             impl_->current_commands_ = nullptr;
-            static_cast<void>(impl_->observer_commands_.playback(*this));
+            static_cast<void>(play_commands(impl_->observer_commands_));
             impl_->observer_commands_.clear();
             continue;
         }

@@ -48,7 +48,8 @@ TEST(CommandBuffer, PlaybackOrderIsRecordOrder) {
     buf.destroy(f);
     buf.remove_singleton(time_id);
 
-    ASSERT_EQ(buf.playback(w), ecs::Status::Ok);
+    ecs::World::CommandSink sink{w};
+    ASSERT_EQ(buf.playback(sink), ecs::Status::Ok);
     ASSERT_EQ(buf.size(), 7u);
     for (std::size_t i = 0; i < buf.size(); ++i) {
         EXPECT_EQ(buf.status_at(i), ecs::Status::Ok) << i;
@@ -76,7 +77,8 @@ TEST(CommandBuffer, AddThenRemoveSameFrameNetZero) {
     buf.add(e, pos_id, &pos, static_cast<std::uint32_t>(sizeof(pos)));
     buf.remove(e, pos_id);
 
-    ASSERT_EQ(buf.playback(w), ecs::Status::Ok);
+    ecs::World::CommandSink sink{w};
+    ASSERT_EQ(buf.playback(sink), ecs::Status::Ok);
     EXPECT_EQ(buf.status_at(0), ecs::Status::Ok);
     EXPECT_EQ(buf.status_at(1), ecs::Status::Ok);
     EXPECT_TRUE(w.alive(e));
@@ -94,12 +96,30 @@ TEST(CommandBuffer, DestroyInvalidatesLaterAddOnSameHandle) {
     buf.destroy(e);
     buf.add(e, pos_id, &pos, static_cast<std::uint32_t>(sizeof(pos)));
 
-    EXPECT_EQ(buf.playback(w), ecs::Status::InvalidEntity);
+    ecs::World::CommandSink sink{w};
+    EXPECT_EQ(buf.playback(sink), ecs::Status::InvalidEntity);
     EXPECT_EQ(buf.status_at(0), ecs::Status::Ok);
     EXPECT_EQ(buf.status_at(1), ecs::Status::InvalidEntity);
     EXPECT_FALSE(w.alive(e));
     EXPECT_FALSE(w.has<Position>(e));
     EXPECT_EQ(w.living_count(), 0u);
+}
+
+TEST(SystemContext, UsesWorldPublicApi) {
+    auto w = make();
+    ecs::SystemContext ctx{w, 0.5f};
+    EXPECT_FLOAT_EQ(ctx.dt(), 0.5f);
+    EXPECT_EQ(ctx.frame(), 0u);
+    EXPECT_EQ(&ctx.world(), &w);
+    const ecs::Entity e = ctx.create();
+    ASSERT_FALSE(e.is_null());
+    EXPECT_TRUE(w.alive(e));
+    ASSERT_EQ(ctx.add<Position>(e, {1.f, 2.f, 3.f}), ecs::Status::Ok);
+    EXPECT_TRUE(w.has<Position>(e));
+    ASSERT_EQ(ctx.remove<Position>(e), ecs::Status::Ok);
+    EXPECT_FALSE(w.has<Position>(e));
+    ASSERT_EQ(ctx.destroy(e), ecs::Status::Ok);
+    EXPECT_FALSE(w.alive(e));
 }
 
 TEST(WorldUpdate, EmptyIncrementsFrame) {

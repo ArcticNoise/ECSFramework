@@ -95,9 +95,9 @@ struct Entity {
     EntityIndex      index      = 0;  // 0 is null
     EntityGeneration generation = 0;
     [[nodiscard]] constexpr bool is_null() const { return index == 0; }
-    friend constexpr bool operator==(Entity, Entity) noexcept = default;
-    friend constexpr bool operator<(Entity a, Entity b) noexcept {
-        return a.index < b.index || (a.index == b.index && a.generation < b.generation);
+    [[nodiscard]] constexpr bool operator==(const Entity&) const noexcept = default;
+    [[nodiscard]] constexpr bool operator<(const Entity& other) const noexcept {
+        return index < other.index || (index == other.index && generation < other.generation);
     }
 };
 
@@ -266,7 +266,11 @@ public:
     World& operator=(World&&) noexcept;
     ~World();
 
+    class CommandSink; // type-erased immediate mutations for command playback
+
     Status register_component<T>();
+    Status register_component_desc(const char* name, std::uint32_t size, std::uint32_t align,
+                                   ComponentFlags flags); // erased; name is interned and is the type key
     Status register_system<T>();          // T is a system type
     Result<ComponentTypeId> component_id<T>() const; // NotFound until build()
     Result<SystemId> system_id<T>() const;
@@ -292,7 +296,11 @@ public:
     T*       singleton_mut<T>();
 
     template <typename... Cs>
-    Query query();                        // see Query
+    Query query();                        // typed handle; Query is constructible from World*
+    template <typename... Cs>
+    std::size_t query_count() const;      // World owns matching; Query::count forwards here
+    template <typename... Cs, typename Fn>
+    void query_each(Fn&&);                // World owns iteration; Query::each forwards here
 
     template <typename Event, typename Fn>
     Status observer(Fn&&);                // Event = OnAdded<T> / OnModified<T> / OnRemoved<T>
@@ -391,6 +399,7 @@ After each wave: merge command buffers in `SystemId` order, apply structural cha
 ```cpp
 class SystemContext {
 public:
+    SystemContext(World& world, float dt);
     float dt() const;
     FrameIndex frame() const;
     World& world();          // structural ops deferred; get/has immediate on pre-wave snapshot.
@@ -523,7 +532,9 @@ ecs/macros.hpp
 
 No `ecs/detail/**` on the install interface. Engine code including detail headers is unsupported.
 
-Internal testing hook (not installed, not for the engine): tests may `#include` `src/testing.hpp` and call `ecs::testing::register_component_desc(World&, ComponentDesc)` so stress tests can mint thousands of types without 1024 macros. `ComponentDesc = { name, size, align, flags }`. This is not World public API and must not appear on the install interface. Capacity tests may pad the registry to 65535 dummy entries (`ecs::testing::fill_component_registry`) without allocating columns, then the 65536th `register_component_desc` returns `CapacityExceeded`.
+**No `friend` classes.** Types collaborate through explicit APIs only: `Query` and `SystemContext` use `World`'s public methods; command playback goes through `World::CommandSink` (type-erased immediate mutations). Tests do not get a privileged back door into `World::Impl`. Capacity of the component registry is tested on `ComponentRegistry` itself (`testing_pad_to` + `register_type`). Stress tests mint many types with `World::register_component_desc` (also wrapped as `ecs::testing::register_component_desc` in the non-installed `src/testing.hpp`).
+
+`SystemContext` is constructible as `SystemContext(World&, float dt)` and defers structural work the same way `World` does during `update` (active command buffer / thread-local), not by holding a `detail::CommandBuffer*`. Registration traits (`Reads` / `Writes` / `Excludes` / `DependsOn`) live next to `SystemTraits`, not inside `SystemContext`.
 
 ## Testing requirements (normative)
 

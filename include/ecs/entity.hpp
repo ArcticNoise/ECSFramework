@@ -15,9 +15,9 @@ struct Entity {
     EntityIndex index = 0; // 0 is null
     EntityGeneration generation = 0;
     [[nodiscard]] constexpr bool is_null() const { return index == 0; }
-    friend constexpr bool operator==(Entity, Entity) noexcept = default;
-    friend constexpr bool operator<(Entity a, Entity b) noexcept {
-        return a.index < b.index || (a.index == b.index && a.generation < b.generation);
+    [[nodiscard]] constexpr bool operator==(const Entity&) const noexcept = default;
+    [[nodiscard]] constexpr bool operator<(const Entity& other) const noexcept {
+        return index < other.index || (index == other.index && generation < other.generation);
     }
 };
 

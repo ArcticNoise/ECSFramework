@@ -77,49 +77,6 @@ void CommandBuffer::set_pending_origin(SystemId origin) {
     origin_ = origin;
 }
 
-Status CommandBuffer::playback(World& world) {
-    realized_.clear();
-    statuses_.assign(commands_.size(), Status::Internal);
-    Status first = Status::Ok;
-    for (std::size_t i = 0; i < commands_.size(); ++i) {
-        const Command& cmd = commands_[i];
-        Status s = Status::Internal;
-        switch (cmd.kind) {
-        case Kind::Create: {
-            const Entity real = world.create();
-            if (real.is_null()) {
-                s = Status::CapacityExceeded;
-            } else {
-                realized_.push_back({cmd.entity, real});
-                world.note_pending(cmd.entity, real);
-                s = Status::Ok;
-            }
-            break;
-        }
-        case Kind::Destroy:
-            s = world.destroy(remap(cmd.entity));
-            break;
-        case Kind::Add:
-            s = world.apply_add(remap(cmd.entity), cmd.type, payload(cmd), cmd.size);
-            break;
-        case Kind::Remove:
-            s = world.apply_remove(remap(cmd.entity), cmd.type);
-            break;
-        case Kind::SetSingleton:
-            s = world.apply_set_singleton(cmd.type, payload(cmd), cmd.size);
-            break;
-        case Kind::RemoveSingleton:
-            s = world.apply_remove_singleton(cmd.type);
-            break;
-        }
-        statuses_[i] = s;
-        if (s != Status::Ok && first == Status::Ok) {
-            first = s;
-        }
-    }
-    return first;
-}
-
 std::size_t CommandBuffer::size() const {
     return commands_.size();
 }
