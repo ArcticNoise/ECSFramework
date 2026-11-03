@@ -2,9 +2,82 @@
 
 namespace ecs
 {
-    thread_local const ComponentTypeId* t_query_excludes = nullptr;
-    thread_local std::size_t t_query_exclude_count = 0;
-    thread_local std::vector<ModifiedMark>* t_modified = nullptr;
+    std::deque<World::Impl::ThreadSlot>& World::Impl::thread_slots()
+    {
+        thread_local std::deque<ThreadSlot> slots;
+        return slots;
+    }
+
+    World::Impl::ThreadFrame* World::Impl::push_thread_frame()
+    {
+        auto& slots = thread_slots();
+
+        for (ThreadSlot& slot : slots)
+        {
+            if (slot.impl == this)
+            {
+                slot.stack.emplace_back();
+                return &slot.stack.back();
+            }
+        }
+
+        slots.push_back(ThreadSlot{this, {}});
+        slots.back().stack.emplace_back();
+        return &slots.back().stack.back();
+    }
+
+    void World::Impl::pop_thread_frame()
+    {
+        auto& slots = thread_slots();
+
+        for (auto it = slots.begin(); it != slots.end(); ++it)
+        {
+            if (it->impl != this)
+            {
+                continue;
+            }
+
+            if (!it->stack.empty())
+            {
+                it->stack.pop_back();
+            }
+
+            if (it->stack.empty())
+            {
+                slots.erase(it);
+            }
+
+            return;
+        }
+    }
+
+    World::Impl::ThreadFrame* World::Impl::thread_frame() const
+    {
+        auto& slots = thread_slots();
+
+        for (ThreadSlot& slot : slots)
+        {
+            if (slot.impl == this && !slot.stack.empty())
+            {
+                return &slot.stack.back();
+            }
+        }
+
+        return nullptr;
+    }
+
+    World::Commands* World::Impl::active_commands(Commands* fallback) const
+    {
+        if (const ThreadFrame* frame = thread_frame())
+        {
+            if (frame->commands != nullptr)
+            {
+                return frame->commands;
+            }
+        }
+
+        return fallback;
+    }
 
     World::World(WorldConfig config)
         : impl_(std::make_unique<Impl>(config))
@@ -171,14 +244,23 @@ namespace ecs
         }
 
         job->commands->clear();
-        Impl::t_commands = job->commands;
-        t_modified = job->modified;
-        t_query_excludes = job->excludes;
-        t_query_exclude_count = job->exclude_count;
+        Impl::ThreadFrame* frame = job->world->impl_->push_thread_frame();
+        frame->commands = job->commands;
+        frame->modified = job->modified;
+        frame->excludes = job->excludes;
+        frame->exclude_count = job->exclude_count;
+        frame->write_keys = job->write_keys;
+        frame->write_count = job->write_count;
+        frame->read_keys = job->read_keys;
+        frame->read_count = job->read_count;
+        frame->system_name = job->system_name;
+        frame->access_status = job->access_status;
+        frame->access_error = job->access_error;
+        frame->enforce_access = true;
 
-        if (t_modified != nullptr)
+        if (job->modified != nullptr)
         {
-            t_modified->clear();
+            job->modified->clear();
         }
 
         SystemContext ctx(*job->world, job->dt);
@@ -188,10 +270,7 @@ namespace ecs
             job->update(job->instance, ctx);
         }
 
-        t_query_excludes = nullptr;
-        t_query_exclude_count = 0;
-        t_modified = nullptr;
-        Impl::t_commands = nullptr;
+        job->world->impl_->pop_thread_frame();
     }
 
     EStatus World::update(float dt)
@@ -209,6 +288,7 @@ namespace ecs
         }
 
         impl_->in_update_ = true;
+        impl_->last_status_ = EStatus::Ok;
         EStatus drain_status = drain_observers();
 
         if (drain_status != EStatus::Ok)
@@ -229,6 +309,8 @@ namespace ecs
                 rec.commands.clear();
                 rec.commands.set_pending_origin(rec.id);
                 rec.modified.clear();
+                rec.access_status = EStatus::Ok;
+                rec.access_error.clear();
                 jobs[i].world = this;
                 jobs[i].update = rec.update;
                 jobs[i].instance = rec.instance ? rec.instance.get() : nullptr;
@@ -236,6 +318,13 @@ namespace ecs
                 jobs[i].modified = &rec.modified;
                 jobs[i].excludes = rec.excludes.empty() ? nullptr : rec.excludes.data();
                 jobs[i].exclude_count = rec.excludes.size();
+                jobs[i].system_name = rec.name;
+                jobs[i].write_keys = rec.write_keys.empty() ? nullptr : rec.write_keys.data();
+                jobs[i].write_count = rec.write_keys.size();
+                jobs[i].read_keys = rec.read_keys.empty() ? nullptr : rec.read_keys.data();
+                jobs[i].read_count = rec.read_keys.size();
+                jobs[i].access_status = &rec.access_status;
+                jobs[i].access_error = &rec.access_error;
                 jobs[i].dt = dt;
             }
 
@@ -279,7 +368,6 @@ namespace ecs
                 impl_->thread_pool_->run(tasks.data(), tasks.size());
             }
 
-            Impl::t_commands = nullptr;
             impl_->current_commands_ = nullptr;
             ++impl_->defer_observer_drain_;
 
@@ -310,7 +398,21 @@ namespace ecs
             if (drain_status != EStatus::Ok)
             {
                 impl_->in_update_ = false;
+                impl_->last_status_ = drain_status;
                 return drain_status;
+            }
+
+            for (const auto& entry : wave.systems)
+            {
+                const Impl::SystemRecord& rec = impl_->systems_[entry.index];
+
+                if (rec.access_status != EStatus::Ok)
+                {
+                    impl_->last_status_ = rec.access_status;
+                    impl_->last_error_ = rec.access_error;
+                    impl_->in_update_ = false;
+                    return rec.access_status;
+                }
             }
         }
 
@@ -334,6 +436,11 @@ namespace ecs
     const char* World::last_error() const
     {
         return impl_->last_error_.c_str();
+    }
+
+    EStatus World::last_status() const
+    {
+        return impl_->last_status_;
     }
 
     FrameIndex World::frame() const

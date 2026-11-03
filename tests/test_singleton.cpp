@@ -1,3 +1,4 @@
+#include <ecs/Exclude.hpp>
 #include <ecs/SystemContext.hpp>
 #include <ecs/World.hpp>
 #include <ecs/macros.hpp>
@@ -67,13 +68,46 @@ TEST(Singleton, RegularComponentNotSingletonApi)
     EXPECT_EQ(w.set_singleton<Position>({1, 2, 3}), ecs::EStatus::NotSingleton);
 }
 
-TEST(Singleton, QueryIgnoresSingletonType)
+struct QueryNotRegistered
+{
+    int v;
+};
+
+TEST(Singleton, QueryReportsIsSingleton)
 {
     ecs::World w;
-    w.register_component<Time>();
-    w.build();
-    w.set_singleton<Time>({1});
+    ASSERT_EQ(w.register_component<Time>(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.register_component<Position>(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.build(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.set_singleton<Time>({1.f}), ecs::EStatus::Ok);
+    const auto e = w.create();
+    ASSERT_EQ(w.add<Position>(e, {1.f, 0.f, 0.f}), ecs::EStatus::Ok);
+
     EXPECT_EQ(w.query<Time>().count(), 0u);
+    EXPECT_EQ(w.last_status(), ecs::EStatus::IsSingleton);
+    ASSERT_NE(w.last_error(), nullptr);
+    EXPECT_STREQ(w.last_error(), "IsSingleton");
+
+    int n = 0;
+    w.query<Time>().each(
+        [&](ecs::Entity, Time&)
+        {
+            ++n;
+        });
+    EXPECT_EQ(n, 0);
+    EXPECT_EQ(w.last_status(), ecs::EStatus::IsSingleton);
+
+    EXPECT_EQ(w.query<const Time>().count(), 0u);
+    EXPECT_EQ(w.last_status(), ecs::EStatus::IsSingleton);
+
+    EXPECT_EQ((w.query<Position, ecs::Exclude<Time>>().count()), 0u);
+    EXPECT_EQ(w.last_status(), ecs::EStatus::IsSingleton);
+
+    EXPECT_EQ(w.query<Position>().count(), 1u);
+    EXPECT_EQ(w.last_status(), ecs::EStatus::Ok);
+
+    EXPECT_EQ(w.query<QueryNotRegistered>().count(), 0u);
+    EXPECT_EQ(w.last_status(), ecs::EStatus::Ok);
 }
 
 TEST(Singleton, UnregisteredIsInvalidComponent)

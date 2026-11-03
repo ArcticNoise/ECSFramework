@@ -150,7 +150,7 @@ enum class EStatus : std::uint8_t {
     NotFound,
     CapacityExceeded,
     CycleDetected,
-    AccessConflict,  // strict_unspecified_conflicts
+    AccessConflict,  // strict_unspecified_conflicts, or a system access outside Reads/Writes
     DuplicateRegistration,
     NotSingleton,
     IsSingleton,
@@ -163,6 +163,8 @@ class Result { /* ok + value, or status + optional message/cycle path */ };
 ```
 
 Debug builds: `ECS_ASSERT` on contract violations (null deref of `get`, use after destroy). Release: documented as undefined if the caller ignored a failed `EStatus`. Tests cover both the `EStatus` paths and the asserts (death tests only where Google Test + MSVC make them reliable; otherwise return-status tests).
+
+`last_status()` is the `EStatus` for operations whose return type is not `EStatus` (`query` / `count` / `each`). `last_error()` is the message for that status, a cycle path, or a conflict message, or `""`. A successful query outside `update()` sets `last_status()` back to `Ok`.
 
 ## Determinism contract
 
@@ -252,7 +254,7 @@ bool    world.alive(Entity) const;   // false for null, stale generation, never-
 
 Generational index: destroy increments generation; recycled index gets the new generation. `get`/`add`/`remove` on stale entity → `InvalidEntity`.
 
-Create/destroy during `update()` are deferred to a command buffer (see below). Outside `update()`, they apply immediately.
+Create/destroy during `update()` are deferred to a command buffer (see below). Outside `update()`, they apply immediately, except during `Query::each` / `query_each`: structural changes made while an iteration is on the stack (including a nested `each`) are recorded and flushed when the outermost iteration returns.
 
 ## World API (public, representative)
 
@@ -275,7 +277,8 @@ public:
 
     EStatus build();                       // assign ids, bake schedule, freeze name→id
     EStatus update(float dt);              // first update calls build() if needed; does not rebuild after a successful bake
-    const char* last_error() const;       // cycle path, conflict message, or ""
+    const char* last_error() const;       // cycle path, conflict message, query/access message, or ""
+    EStatus last_status() const;          // IsSingleton from a query, AccessConflict from update(), or Ok
 
     Entity create();
     EStatus destroy(Entity);
@@ -325,7 +328,7 @@ std::size_t n = q.count();
 Rules:
 
 - `T` → write, `const T` → read, `Exclude<T>` → archetype must not contain T.
-- Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`.
+- Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`. `count()` is 0, `each` does not run, `last_status()` is `IsSingleton`, and `last_error()` is `"IsSingleton"`. This includes `const T` and `Exclude<T>`. An unregistered term still matches nothing and does not report `IsSingleton`.
 - Empty match (0 archetypes, or 0 entities): `each` is a no-op, `count()==0`. Tested.
 - Queries cached by signature; invalidated on new archetype creation.
 
@@ -345,7 +348,9 @@ struct MovementSystem {
 };
 ```
 
-`SystemContext` gives `dt`, `world` (restricted), and `each<...>()` matching the declared access. A system that calls `get_mut` on a component not in `Writes` is a contract violation (assert). Structural changes go through `ctx.create/destroy/add/remove` and are deferred.
+`SystemContext` gives `dt`, `world` (restricted), and `each<...>()` matching the declared access. Structural changes go through `ctx.create/destroy/add/remove` and are deferred.
+
+Declared access is enforced while that system runs, on that `World` only. `const T` (and `get` / `singleton`) is allowed when `T` is in `Reads` or `Writes`. Mutable `T`, `get_mut`, `singleton_mut`, and `add` / `set` / `remove` (including singletons) require `Writes`. `Excludes` apply to `ctx.each` and to `ctx.world().query` / `count`. A violation does not perform the access. `update()` returns `EStatus::AccessConflict`, `last_status()` is the same, and `last_error()` is `"<SystemName> write <Component>"` or `"<SystemName> read <Component>"`. The check is runtime: `void update(SystemContext&)` type-erases the system, so the declared sets are not visible as a `static_assert` at the `each` call. `Excludes` is a filter, not an access, and is not by itself a conflict.
 
 Registration:
 
@@ -392,7 +397,7 @@ If two systems conflict and have **no** explicit `DependsOn` either way:
 
 Parallelism: a wave may run on the worker pool. `thread_count == 1` still uses the same wave decomposition (tests compare 1 vs N).
 
-Workers never allocate from a shared heap in a racing way for simulation data: each system gets a thread-local command buffer.
+Workers never allocate from a shared heap in a racing way for simulation data: each system gets a command buffer in thread-local state keyed by that `World`. A system of world A that calls world B uses B's slot (or B's immediate path), not A's buffer, excludes, modified set, or access sets.
 
 After each wave: merge command buffers in `SystemId` order, apply structural changes, fire structural observers (`OnAdded`/`OnRemoved`), then proceed.
 
@@ -405,7 +410,8 @@ public:
     float dt() const;
     FrameIndex frame() const;
     World& world();          // structural ops deferred; get/has immediate on pre-wave snapshot.
-                             // query()/count()/each() inherit this system's Excludes.
+                             // query()/count()/each() inherit this system's Excludes
+                             // and are checked against this system's Reads/Writes.
     Entity create();
     EStatus destroy(Entity);
     EStatus add<T>(Entity, const T& = {});
@@ -446,7 +452,7 @@ During `update()`, `create` / `destroy` / `add` / `remove` / singleton set-remov
 
 Playback order: system `SystemId` ascending, then recorded order within that system. Tests cover: add+remove same component same frame; destroy then use; double-add.
 
-Outside `update()`, structural ops apply immediately and fire observers immediately.
+Outside `update()`, structural ops apply immediately and fire observers immediately, except during `Query::each` / `query_each`. Changes recorded there (including from a nested `each` on the same `World`) flush when the outermost iteration returns, in recorded order, and observers drain after that flush. `count()`, `has`, and reads during the iteration do not see those deferred commands. In-place `set` of an existing component still applies immediately and is not structural. The buffer belongs to that `World`; it is not a process-wide thread-local slot.
 
 ## Registration ergonomics
 
@@ -559,7 +565,7 @@ No `ecs/detail/**` on the install interface, and public headers do not name `ecs
 
 **No `friend` classes.** Types collaborate through explicit APIs only: `Query` and `SystemContext` use `World`'s public methods; command playback goes through `World::CommandSink` (type-erased immediate mutations). Tests do not get a privileged back door into `World::Impl`. Capacity of the component registry is tested on `ComponentRegistry` itself (`testing_pad_to` + `register_type`). Stress tests mint many types with `ecs::testing::register_component_desc(World&, ComponentDesc)` from the non-installed `src/testing.hpp`. `ComponentDesc = { name, size, align, flags }`. That function is not a `World` method and is not installed. It calls the private registrar through `World::TestAccess`, a nested class declared on `World` and defined only in that header. Defining `World::TestAccess` outside `src/testing.hpp` is unsupported.
 
-`SystemContext` is constructible as `SystemContext(World&, float dt)` and defers structural work the same way `World` does during `update` (active command buffer / thread-local), not by holding a `detail::CommandBuffer*`. `Reads`, `Writes`, `Excludes`, `DependsOn`, and `SystemTraits` each have their own header. They are not members of `SystemContext`.
+`SystemContext` is constructible as `SystemContext(World&, float dt)` and defers structural work the same way `World` does during `update` (the active command buffer for that `World` on this thread), not by holding a `detail::CommandBuffer*`. `Reads`, `Writes`, `Excludes`, `DependsOn`, and `SystemTraits` each have their own header. They are not members of `SystemContext`.
 
 ## Testing requirements (normative)
 
@@ -573,7 +579,7 @@ Every public API has tests. Required boundary classes:
 - 0 entities; create until capacity; next `create` returns null / `CapacityExceeded`.
 - Destroy and recycle: generation bump, stale handle fails.
 - Entity with 0 components; add one; add many; remove all.
-- Singleton: set/get/remove; second instance rejected; singleton in entity query rejected.
+- Singleton: set/get/remove; second instance rejected; singleton in an entity query reports `IsSingleton` via `last_status()` and matches nothing.
 - OneFrame: visible in same `update` after the adding wave; gone before `update` returns; `OnRemoved` fired; OneFrame singleton too.
 - Cycle of 2, cycle of 3, self-dep, cycle across phases (Early depends on Late); message contains the path.
 - Diamond dependency (A←C→B, D depends on A and B): no false cycle; order respects both.

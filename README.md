@@ -42,7 +42,7 @@ ctest --test-dir build -C Debug --output-on-failure
 cmake --install build --prefix dist --config Debug
 ```
 
-Clang with Ninja (single-config; verified with Clang 18.1.3):
+Clang with Ninja (single-config; verified with Clang 18.1.3). `CMAKE_BUILD_TYPE` may be omitted; the installed package then has no configuration name, and a consumer must also omit `CMAKE_BUILD_TYPE`.
 
 ```bash
 cmake -S . -B build -G Ninja \
@@ -55,7 +55,9 @@ cmake --install build --prefix dist
 
 `CMAKE_PREFIX_PATH` must point at the install prefix for `find_package`. The prefix contains `include/ecs`, the `ECSFramework` library (static unless `ECS_BUILD_SHARED` is on), `EcsRegister.cmake`, and `ecs_codegen` when `ECS_BUILD_CODEGEN` is on. `src/`, tests, and Google Test are not installed.
 
-The test binary is `build/tests/Debug/ecs_tests.exe` for the Visual Studio generator and `build/tests/ecs_tests` for Ninja. `ctest` also runs `consume_sample`, which installs this build and compiles `samples/consume` against that prefix.
+The test binary is `build/tests/Debug/ecs_tests.exe` for the Visual Studio generator and `build/tests/ecs_tests` for Ninja. `ctest` also runs `consume_sample`, which installs this build and compiles `samples/consume` against that prefix with the same C/C++ compiler. A multi-config build installs and compiles the sample with the ctest `-C` config. A single-config build uses `CMAKE_BUILD_TYPE` when it is set, and leaves it unset when this build has none.
+
+`World::last_status()` reports `IsSingleton` when a query term is a singleton, and `AccessConflict` when a system reads or writes a component outside its declared `Reads` / `Writes`. Structural changes made inside `query().each()` are applied when the outermost iteration returns.
 
 Configure sets `core.hooksPath` to `tools/githooks` when this repo is the top-level git checkout. The hook runs `clang-format --dry-run --Werror` on staged C++ (style: `.clang-format`, Allman braces, `NamespaceIndentation: All`), then `tools/check_style.py` (file-scope anonymous namespaces, no redundant blank lines, blank lines around control blocks), and then builds and runs the tests. After every `.h` / `.hpp` / `.cpp` edit, run `clang-format -i --style=file <file>` and `python3 tools/check_style.py <file>`. Do not run clang-format on Markdown.
 

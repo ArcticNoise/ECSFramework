@@ -126,6 +126,7 @@ namespace ecs
         EStatus build();
         EStatus update(float dt);
         [[nodiscard]] const char* last_error() const;
+        [[nodiscard]] EStatus last_status() const;
         [[nodiscard]] FrameIndex frame() const;
 
         template <typename T>
@@ -316,7 +317,12 @@ namespace ecs
             std::size_t exclude_count = 0;
         };
 
-        [[nodiscard]] bool query_resolve_type(const void* type_key, ComponentTypeId& id) const;
+        [[nodiscard]] EStatus query_resolve_type(const void* type_key, ComponentTypeId& id) const;
+        void note_status(EStatus status, const char* message) const;
+        void note_query_success() const;
+        [[nodiscard]] EStatus check_declared_access(const void* type_key, bool write) const;
+        [[nodiscard]] bool begin_query_iteration();
+        void end_query_iteration(bool began);
         [[nodiscard]] std::size_t query_count_ids(const QueryIds& ids) const;
         void query_visit_ids(const QueryIds& ids,
                              void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
@@ -547,10 +553,29 @@ namespace ecs
             using C = typename Traits::component;
             ComponentTypeId id = 0;
 
-            if (!query_resolve_type(component_type_key<C>(), id))
+            const EStatus resolved_status = query_resolve_type(component_type_key<C>(), id);
+
+            if (resolved_status == EStatus::IsSingleton)
+            {
+                note_status(EStatus::IsSingleton, "IsSingleton");
+                resolved = false;
+                return;
+            }
+
+            if (resolved_status != EStatus::Ok)
             {
                 resolved = false;
                 return;
+            }
+
+            if constexpr (!Traits::is_exclude)
+            {
+                if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
+                    EStatus::Ok)
+                {
+                    resolved = false;
+                    return;
+                }
             }
 
             if constexpr (Traits::is_exclude)
@@ -585,6 +610,8 @@ namespace ecs
             return 0;
         }
 
+        note_query_success();
+
         QueryIds ids{};
         ids.writes = writes;
         ids.write_count = nw;
@@ -610,6 +637,8 @@ namespace ecs
             return;
         }
 
+        note_query_success();
+
         QueryIds ids{};
         ids.writes = writes;
         ids.write_count = nw;
@@ -625,6 +654,7 @@ namespace ecs
             World* world;
         };
         Ctx ctx{&fn, this};
+        const bool began = begin_query_iteration();
         query_visit_ids(
             ids,
             [](Entity e, std::uint32_t arch, std::uint32_t row, void* user)
@@ -641,7 +671,7 @@ namespace ecs
                 }
             },
             &ctx);
-        after_query_each();
+        end_query_iteration(began);
     }
 
     template <typename... Cs>

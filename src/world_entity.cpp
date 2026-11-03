@@ -191,7 +191,7 @@ namespace ecs
 
     Entity World::create()
     {
-        if (Commands* buf = Impl::active_commands(impl_->current_commands_))
+        if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
             return buf->create(*this);
         }
@@ -210,7 +210,7 @@ namespace ecs
 
     EStatus World::destroy(Entity entity)
     {
-        if (Commands* buf = Impl::active_commands(impl_->current_commands_))
+        if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
             if (entity.is_null())
             {

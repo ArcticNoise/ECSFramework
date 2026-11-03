@@ -95,7 +95,11 @@ Phases are a hard happens-before, only three:
 
 The framework resolves `DependsOn`. Cycle → `EStatus::CycleDetected`; `world.last_error()` is the path (`"A -> B -> C -> A"`, canonical form in the spec). Do not invent extra phases.
 
-During `update()`, `ctx.create` / `destroy` / `add` / `remove` are deferred. Reads see the world after previous waves, not sibling writes in the same wave. `get_mut` on a type not in `Writes` is a contract violation. `ctx.each` and `ctx.world().query` both apply the system's `Excludes`.
+During `update()`, `ctx.create` / `destroy` / `add` / `remove` are deferred. Reads see the world after previous waves, not sibling writes in the same wave. `ctx.each` and `ctx.world().query` both apply the system's `Excludes`, and only on that `World`.
+
+`const T` is allowed when `T` is in `Reads` or `Writes`. A mutable `T`, `get_mut`, `singleton_mut`, or `add` / `set` / `remove` requires `Writes`. Anything else makes `update()` return `EStatus::AccessConflict` without performing that access. `last_status()` is the same status. `last_error()` is `"<SystemName> write <Component>"` or `"<SystemName> read <Component>"`. The check is runtime because `update` takes `SystemContext&`.
+
+Outside `update()`, structural changes inside `query().each()` (including a nested `each`) are deferred until the outermost iteration returns. `count()` during that iteration does not see them. A singleton used as a query term matches nothing: `last_status()` is `IsSingleton` and `last_error()` is `"IsSingleton"`. Use `singleton` / `set_singleton` instead. Command buffers, modified marks, excludes, and these access checks are per `World` on the calling thread. A system of world A that mutates world B does not write into A's buffer.
 
 ## Codegen
 

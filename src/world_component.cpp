@@ -7,7 +7,12 @@ namespace ecs
                             const void* bytes,
                             std::uint32_t size)
     {
-        if (Commands* buf = Impl::active_commands(impl_->current_commands_))
+        if (check_declared_access(type_key, true) != EStatus::Ok)
+        {
+            return EStatus::AccessConflict;
+        }
+
+        if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
             return context_add(buf, entity, type_key, bytes, size);
         }
@@ -88,7 +93,12 @@ namespace ecs
                             const void* bytes,
                             std::uint32_t size)
     {
-        if (Commands* buf = Impl::active_commands(impl_->current_commands_))
+        if (check_declared_access(type_key, true) != EStatus::Ok)
+        {
+            return EStatus::AccessConflict;
+        }
+
+        if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
             if (entity.is_null())
             {
@@ -166,7 +176,12 @@ namespace ecs
 
     EStatus World::remove_impl(Entity entity, const void* type_key)
     {
-        if (Commands* buf = Impl::active_commands(impl_->current_commands_))
+        if (check_declared_access(type_key, true) != EStatus::Ok)
+        {
+            return EStatus::AccessConflict;
+        }
+
+        if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
             return context_remove(buf, entity, type_key);
         }
@@ -251,6 +266,11 @@ namespace ecs
 
     const void* World::get_impl(Entity entity, const void* type_key) const
     {
+        if (check_declared_access(type_key, false) != EStatus::Ok)
+        {
+            return nullptr;
+        }
+
         entity = resolve_pending(entity);
 
         if (!impl_->pool_.alive(entity))
@@ -272,6 +292,11 @@ namespace ecs
 
     void* World::get_mut_impl(Entity entity, const void* type_key)
     {
+        if (check_declared_access(type_key, true) != EStatus::Ok)
+        {
+            return nullptr;
+        }
+
         void* ptr = const_cast<void*>(get_impl(entity, type_key));
 
         if (ptr == nullptr)
@@ -292,6 +317,11 @@ namespace ecs
 
     EStatus World::set_singleton_impl(const void* type_key, const void* bytes, std::uint32_t size)
     {
+        if (check_declared_access(type_key, true) != EStatus::Ok)
+        {
+            return EStatus::AccessConflict;
+        }
+
         ComponentTypeId id = 0;
         EStatus status = EStatus::Ok;
 
@@ -300,7 +330,7 @@ namespace ecs
             return status;
         }
 
-        if (Commands* buf = Impl::active_commands(impl_->current_commands_))
+        if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
             if (impl_->stripping_ && impl_->is_one_frame(id) &&
                 (id >= impl_->singletons_.size() || !impl_->singletons_[id].present))
@@ -368,6 +398,11 @@ namespace ecs
 
     EStatus World::remove_singleton_impl(const void* type_key)
     {
+        if (check_declared_access(type_key, true) != EStatus::Ok)
+        {
+            return EStatus::AccessConflict;
+        }
+
         ComponentTypeId id = 0;
         EStatus status = EStatus::Ok;
 
@@ -376,7 +411,7 @@ namespace ecs
             return status;
         }
 
-        if (Commands* buf = Impl::active_commands(impl_->current_commands_))
+        if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
             buf->remove_singleton(id);
             return EStatus::Ok;
@@ -441,6 +476,11 @@ namespace ecs
 
     const void* World::singleton_impl(const void* type_key) const
     {
+        if (check_declared_access(type_key, false) != EStatus::Ok)
+        {
+            return nullptr;
+        }
+
         ComponentTypeId id = 0;
         EStatus status = EStatus::Ok;
 
@@ -466,6 +506,11 @@ namespace ecs
 
     void* World::singleton_mut_impl(const void* type_key)
     {
+        if (check_declared_access(type_key, true) != EStatus::Ok)
+        {
+            return nullptr;
+        }
+
         void* ptr = const_cast<void*>(singleton_impl(type_key));
 
         if (ptr == nullptr)

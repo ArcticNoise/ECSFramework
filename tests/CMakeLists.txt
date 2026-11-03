@@ -48,6 +48,12 @@ endif()
 include(GoogleTest)
 gtest_discover_tests(ecs_tests DISCOVERY_MODE PRE_TEST)
 
+if(CMAKE_CONFIGURATION_TYPES)
+    set(ECS_CONSUME_MULTI_CONFIG 1)
+else()
+    set(ECS_CONSUME_MULTI_CONFIG 0)
+endif()
+
 add_test(
     NAME consume_sample
     COMMAND "${CMAKE_COMMAND}"
@@ -56,6 +62,10 @@ add_test(
         "-DECS_CONSUME_SRC=${CMAKE_SOURCE_DIR}/samples/consume"
         "-DECS_CONSUME_BIN=${CMAKE_BINARY_DIR}/consume_build"
         "-DECS_CONFIG=$<CONFIG>"
+        "-DECS_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+        "-DECS_MULTI_CONFIG=${ECS_CONSUME_MULTI_CONFIG}"
+        "-DECS_C_COMPILER=${CMAKE_C_COMPILER}"
+        "-DECS_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
         "-DECS_GENERATOR=${CMAKE_GENERATOR}"
         "-DECS_GENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
         "-DECS_GENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
