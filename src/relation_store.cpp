@@ -271,7 +271,7 @@ namespace ecs::detail
         return &incoming_[id];
     }
 
-    void RelationStore::erase_pair(std::uint16_t id, const Pair& pair)
+    void RelationStore::erase_pair(std::uint16_t id, Pair pair)
     {
         std::vector<Pair>* out = outgoing(id);
         std::vector<Pair>* in = incoming(id);

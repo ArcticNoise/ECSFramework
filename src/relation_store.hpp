@@ -111,7 +111,7 @@ namespace ecs::detail
         [[nodiscard]] std::vector<Pair>* outgoing(std::uint16_t id);
         [[nodiscard]] const std::vector<Pair>* incoming(std::uint16_t id) const;
         [[nodiscard]] std::vector<Pair>* incoming(std::uint16_t id);
-        void erase_pair(std::uint16_t id, const Pair& pair);
+        void erase_pair(std::uint16_t id, Pair pair);
         void note_added(std::uint16_t id, const Pair& pair);
         void note_changed(std::uint16_t id, const Pair& pair);
 
