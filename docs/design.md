@@ -1,17 +1,13 @@
-#ECSFramework — Design Spec
+# ECSFramework — Design Spec
 
-Standalone deterministic C++ ECS library,
-    shipped as a CMake package.This file is the architectural source of
-            truth.Agent rules live in `AGENTS.md`.Implementation order lives in `PLAN.md`.
+Standalone deterministic C++ ECS library, shipped as a CMake package. This file is the architectural source of truth. Agent rules live in `AGENTS.md`. Implementation order lives in `PLAN.md`.
 
-        ##Goals
+## Goals
 
-        - Maximum iteration and structural - change performance at large component -
-        type counts and large entity counts.-
-        Easy system authoring and registration(macros + optional codegen).-
-        Parallel system execution with explicit Early / Update / Late phases.- Explicit inter
-        - system dependencies,
-    resolved by the framework; cyclic dependencies reported with the cycle path.
+- Maximum iteration and structural-change performance at large component-type counts and large entity counts.
+- Easy system authoring and registration (macros + optional codegen).
+- Parallel system execution with explicit Early / Update / Late phases.
+- Explicit inter-system dependencies, resolved by the framework; cyclic dependencies reported with the cycle path.
 - Component kinds: regular, OneFrame, singleton (combinable: OneFrame singleton is allowed).
 - Reactive hooks: component added, modified, removed.
 - Bit-identical simulation given the same API call sequence and the same `dt` sequence, independent of thread count.
@@ -31,17 +27,14 @@ Standalone deterministic C++ ECS library,
 
 | Item | Choice | Why |
 |------|--------|-----|
-| Language | C++20 | concepts, `span`, `bit`, designated init;
-no C++ 23 `std::expected` | | Compiler | MSVC 2022(`/ permissive -`, `/ W4 / WX`) and
-    Clang(`- Wall - Wextra - Wpedantic - Werror`) | warnings are errors on our targets | | Build
-        | CMake ≥ 3.24 | Visual Studio multi - config,
-    or Ninja / Makefiles single - config | | Tests | Google Test(pinned),
-    executable `ecs_tests` | not installed with the package | | Production deps |
-        none(STL + OS only) | library requirement | | Default artifact |
-        static library + public headers | avoids a Windows DLL CRT / ABI split;
-static linking keeps inlining | | Optional artifact | shared library via `ECS_BUILD_SHARED` |
-    off by default(Windows ABI / CRT) | | Exceptions | not used in the library | determinism;
-errors are `Status` / `Result` |
+| Language | C++20 | concepts, `span`, `bit`, designated init; no C++23 `std::expected` |
+| Compiler | MSVC 2022 (`/permissive-`, `/W4 /WX`) and Clang (`-Wall -Wextra -Wpedantic -Werror`) | warnings are errors on our targets |
+| Build | CMake ≥ 3.24 | Visual Studio multi-config, or Ninja / Makefiles single-config |
+| Tests | Google Test (pinned), executable `ecs_tests` | not installed with the package |
+| Production deps | none (STL + OS only) | library requirement |
+| Default artifact | static library + public headers | avoids a Windows DLL CRT/ABI split; static linking keeps inlining |
+| Optional artifact | shared library via `ECS_BUILD_SHARED` | off by default (Windows ABI/CRT) |
+| Exceptions | not used in the library | determinism; errors are `Status` / `Result` |
 | RTTI | not required | type ids come from the registry, not `typeid` |
 
 ## Package (not "DLL + headers")
@@ -92,14 +85,14 @@ Namespace: `ecs`.
 
 ```cpp
 using EntityIndex        = std::uint32_t;
-using EntityGeneration = std::uint32_t;
-using ComponentTypeId = std::uint16_t; // dense, assigned at registration
-using SystemId = std::uint16_t;
-using FrameIndex = std::uint64_t;
-using TickIndex = std::uint64_t;
+using EntityGeneration   = std::uint32_t;
+using ComponentTypeId    = std::uint16_t;   // dense, assigned at registration
+using SystemId           = std::uint16_t;
+using FrameIndex         = std::uint64_t;
+using TickIndex          = std::uint64_t;
 
 struct Entity {
-    EntityIndex index = 0; // 0 is null
+    EntityIndex      index      = 0;  // 0 is null
     EntityGeneration generation = 0;
     [[nodiscard]] constexpr bool is_null() const { return index == 0; }
     [[nodiscard]] constexpr bool operator==(const Entity&) const noexcept = default;
@@ -110,54 +103,45 @@ struct Entity {
 
 inline constexpr Entity kNullEntity{};
 
-enum class Phase : std::uint8_t {
-    Early = 0,
-    Update = 1,
-    Late = 2
-};
+enum class Phase : std::uint8_t { Early = 0, Update = 1, Late = 2 };
 
 enum class ComponentFlags : std::uint8_t {
-    None = 0,
-    OneFrame = 1 << 0,
+    None      = 0,
+    OneFrame  = 1 << 0,
     Singleton = 1 << 1,
 };
 
 [[nodiscard]] constexpr bool has_flag(ComponentFlags value, ComponentFlags flag);
 
-enum class Access : std::uint8_t {
-    Read,
-    Write,
-    Exclude
-};
+enum class Access : std::uint8_t { Read, Write, Exclude };
 
 struct WorldConfig {
-    EntityIndex max_entities = 1'048'576; // including index 0 hole
-    std::uint32_t chunk_bytes = 16 * 1024;
-    std::uint32_t thread_count = 0;            // 0 = hardware_concurrency, min 1
+    EntityIndex max_entities     = 1'048'576;  // including index 0 hole
+    std::uint32_t chunk_bytes    = 16 * 1024;
+    std::uint32_t thread_count   = 0;          // 0 = hardware_concurrency, min 1
     bool strict_unspecified_conflicts = false; // see scheduler
 };
 ```
 
-        Limits(hard, tested)
-    :
+Limits (hard, tested):
 
-      | Resource | Min | Default | Max | | -- -- -- -- -- | -- -- - | -- -- -- -- - | -- -- - |
-      | Component types | 0 | — | 65535(`ComponentTypeId` max) | | Systems | 0 | — | 65535 |
-      | Components on one entity | 0 | — | all registered non - singleton types | | Entities(live) |
-      0 | — | `max_entities - 1` | | Phases | 3 | 3 | 3(Early, Update, Late) | | Threads | 1 | hw
-    or 1 | implementation - defined,
-results identical |
+| Resource | Min | Default | Max |
+|----------|-----|---------|-----|
+| Component types | 0 | — | 65535 (`ComponentTypeId` max) |
+| Systems | 0 | — | 65535 |
+| Components on one entity | 0 | — | all registered non-singleton types |
+| Entities (live) | 0 | — | `max_entities - 1` |
+| Phases | 3 | 3 | 3 (Early, Update, Late) |
+| Threads | 1 | hw or 1 | implementation-defined, results identical |
 
-`max_entities == 1` is valid(only null slot). `max_entities == 0` constructs successfully;
-`create()` always returns `kNullEntity` and `config()
-        .max_entities` is stored as given(a constructor cannot return `Status` without exceptions)
-        .
+`max_entities == 1` is valid (only null slot). `max_entities == 0` constructs successfully; `create()` always returns `kNullEntity` and `config().max_entities` is stored as given (a constructor cannot return `Status` without exceptions).
 
-    ##Error policy
+## Error policy
 
-    No exceptions.Recoverable APIs return `ecs::Status` or `ecs::Result<T>`.
+No exceptions. Recoverable APIs return `ecs::Status` or `ecs::Result<T>`.
 
-```cpp enum class Status : std::uint8_t {
+```cpp
+enum class Status : std::uint8_t {
     Ok = 0,
     InvalidEntity,
     InvalidComponent,
@@ -166,17 +150,16 @@ results identical |
     NotFound,
     CapacityExceeded,
     CycleDetected,
-    AccessConflict, // strict_unspecified_conflicts
+    AccessConflict,  // strict_unspecified_conflicts
     DuplicateRegistration,
     NotSingleton,
     IsSingleton,
-    WorldNotBuilt, // update() before bake, or register_* after the first successful build()
+    WorldNotBuilt,   // update() before bake, or register_* after the first successful build()
     Internal,
 };
 
 template <typename T>
-class Result { /* ok + value, or status + optional message/cycle path */
-};
+class Result { /* ok + value, or status + optional message/cycle path */ };
 ```
 
 Debug builds: `ECS_ASSERT` on contract violations (null deref of `get`, use after destroy). Release: documented as undefined if the caller ignored a failed `Status`. Tests cover both the `Status` paths and the asserts (death tests only where Google Test + MSVC make them reliable; otherwise return-status tests).
@@ -218,25 +201,19 @@ Exists from the moment it is added until the end of the **current** `update()` (
 - Regular OneFrame: stripped from all entities, `OnRemoved` fires, deterministic order: `ComponentTypeId` ascending, then entity index ascending.
 - Singleton OneFrame: destroyed, `OnRemoved` fires in the same component-id order among OneFrame singletons.
 
-OneFrame components added **during** OneFrame cleanup are illegal (`Status::Internal` / assert): cleanup is not a user phase. Systems in Late may still add OneFrame components;
-they live until the end of **this ** `update()`, not the next.
+OneFrame components added **during** OneFrame cleanup are illegal (`Status::Internal` / assert): cleanup is not a user phase. Systems in Late may still add OneFrame components; they live until the end of **this** `update()`, not the next.
 
-                                                     ## #Registration
+### Registration
 
-```cpp struct Position {
-    float x, y, z;
-};
+```cpp
+struct Position { float x, y, z; };
 ECS_COMPONENT(Position); // name = "Position", flags = None
 ECS_COMPONENT_ONEFRAME(DamageEvent);
 ECS_COMPONENT_SINGLETON(Clock);
 ECS_COMPONENT_ONEFRAME_SINGLETON(FrameEvent);
 ```
 
-    The macro expands to a `ComponentTraits` specialization(`name()`, `flags()`) and
-    the triviality `static_assert`s.It does not register the type
-        .Components must be registered on the `World` before
-    use(`world.register_component<Position>()` or the codegen table)
-        .Duplicate names → `DuplicateRegistration`.Registration is a recording phase; after the first successful `build()`, further `register_component` / `register_system` is rejected with `WorldNotBuilt`.
+The macro expands to a `ComponentTraits` specialization (`name()`, `flags()`) and the triviality `static_assert`s. It does not register the type. Components must be registered on the `World` before use (`world.register_component<Position>()` or the codegen table). Duplicate names → `DuplicateRegistration`. Registration is a recording phase; after the first successful `build()`, further `register_component` / `register_system` is rejected with `WorldNotBuilt`.
 
 Layout: user types are trivial-copyable **or** provide move that the chunk storage will use. v1 requirement: **trivially copyable and trivially destructible**. Non-trivial components are rejected at register (`static_assert`). This keeps chunk moves as `memmove` and keeps determinism (no allocator hidden in a component).
 
@@ -260,37 +237,27 @@ Not sparse-set. Large component-type counts make a per-type sparse set plus rand
 - **Archetype graph**: edge `+C` / `-C` cached. Missing edge creates a new archetype.
 - **Chunks**: fixed `chunk_bytes` (default 16 KiB) minus header. Capacity = max entities that fit all columns + entity column + dirty bits.
 - **Entity column**: `Entity` per row.
-- **Row swap-remove** on structural change;
-iteration order is then compacted.After each structural playback,
-    a query sees entities sorted by `(archetype_id, row)` which is * * not **global entity
-        - index order across archetypes.* *Public guarantee
-    : ** `Query::each` visits archetypes by increasing archetype id,
-    and rows in row order.To keep this stable, archetype ids are assigned in creation order,
-    and creation order is determined by the sequence of structural changes(deterministic)
-            .Tests lock this.-
-        Empty archetypes are kept(graph edges stay valid).Tests include 0 -
-        entity archetypes
-            .
+- **Row swap-remove** on structural change; iteration order is then compacted. After each structural playback, a query sees entities sorted by `(archetype_id, row)` which is **not** global entity-index order across archetypes. **Public guarantee:** `Query::each` visits archetypes by increasing archetype id, and rows in row order. To keep this stable, archetype ids are assigned in creation order, and creation order is determined by the sequence of structural changes (deterministic). Tests lock this.
+- Empty archetypes are kept (graph edges stay valid). Tests include 0-entity archetypes.
 
-        Entity 0 never occupies a row.
+Entity 0 never occupies a row.
 
-        ##Entity lifecycle
+## Entity lifecycle
 
-```cpp Entity e = world.create(); // fails → kNullEntity if capacity exceeded
-Status world.destroy(Entity);
-bool world.alive(Entity) const; // false for null, stale generation, never-created
+```cpp
+Entity e = world.create();           // fails → kNullEntity if capacity exceeded
+Status  world.destroy(Entity);
+bool    world.alive(Entity) const;   // false for null, stale generation, never-created
 ```
 
-    Generational index : destroy increments generation;
-recycled index gets the new generation. `get`/`add`/`remove` on stale entity → `InvalidEntity`.
+Generational index: destroy increments generation; recycled index gets the new generation. `get`/`add`/`remove` on stale entity → `InvalidEntity`.
 
-                                                    Create /
-    destroy during `update()` are deferred to a command buffer(see below).Outside `update()`,
-    they apply immediately.
+Create/destroy during `update()` are deferred to a command buffer (see below). Outside `update()`, they apply immediately.
 
-    ##World API(public, representative)
+## World API (public, representative)
 
-```cpp class World {
+```cpp
+class World {
 public:
     explicit World(WorldConfig config = {});
     World(const World&) = delete;
@@ -302,45 +269,44 @@ public:
     class CommandSink; // type-erased immediate mutations for command playback
 
     Status register_component<T>();
-    Status register_system<T>();                     // T is a system type
+    Status register_system<T>();          // T is a system type
     Result<ComponentTypeId> component_id<T>() const; // NotFound until build()
     Result<SystemId> system_id<T>() const;
 
-    Status build(); // assign ids, bake schedule, freeze name→id
-    Status update(
-        float dt); // first update calls build() if needed; does not rebuild after a successful bake
-    const char* last_error() const; // cycle path, conflict message, or ""
+    Status build();                       // assign ids, bake schedule, freeze name→id
+    Status update(float dt);              // first update calls build() if needed; does not rebuild after a successful bake
+    const char* last_error() const;       // cycle path, conflict message, or ""
 
     Entity create();
     Status destroy(Entity);
 
     Status add<T>(Entity, const T& = {});
-    Status set<T>(Entity, const T&); // add or overwrite; overwrite marks modified
+    Status set<T>(Entity, const T&);      // add or overwrite; overwrite marks modified
     Status remove<T>(Entity);
-    bool has<T>(Entity) const;
+    bool   has<T>(Entity) const;
     const T* get<T>(Entity) const;
-    T* get_mut<T>(Entity); // marks modified
+    T*       get_mut<T>(Entity);          // marks modified
 
     Status set_singleton<T>(const T&);
     Status remove_singleton<T>();
-    bool has_singleton<T>() const;
+    bool   has_singleton<T>() const;
     const T* singleton<T>() const;
-    T* singleton_mut<T>();
+    T*       singleton_mut<T>();
 
     template <typename... Cs>
-    Query query(); // typed handle; Query is constructible from World*
+    Query query();                        // typed handle; Query is constructible from World*
     template <typename... Cs>
-    std::size_t query_count() const; // World owns matching; Query::count forwards here
+    std::size_t query_count() const;      // World owns matching; Query::count forwards here
     template <typename... Cs, typename Fn>
-    void query_each(Fn&&); // World owns iteration; Query::each forwards here
+    void query_each(Fn&&);                // World owns iteration; Query::each forwards here
 
     template <typename Event, typename Fn>
-    Status observer(Fn&&); // Event = OnAdded<T> / OnModified<T> / OnRemoved<T>
+    Status observer(Fn&&);                // Event = OnAdded<T> / OnModified<T> / OnRemoved<T>
 
     FrameIndex frame() const;
     EntityIndex living_count() const;
     const WorldConfig& config() const;
-    std::uint64_t state_hash() const; // FNV-1a over live entities + component bytes + singletons
+    std::uint64_t state_hash() const;     // FNV-1a over live entities + component bytes + singletons
 };
 ```
 
@@ -359,54 +325,43 @@ std::size_t n = q.count();
 Rules:
 
 - `T` → write, `const T` → read, `Exclude<T>` → archetype must not contain T.
-- Singleton types in a query are illegal (`IsSingleton`);
-use `world.singleton`.-
-    Empty match(0 archetypes, or 0 entities)
-    : `each` is a no - op, `count() == 0`.Tested.- Queries cached by signature;
-invalidated on new archetype creation.
+- Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`.
+- Empty match (0 archetypes, or 0 entities): `each` is a no-op, `count()==0`. Tested.
+- Queries cached by signature; invalidated on new archetype creation.
 
-    ##Systems
+## Systems
 
-        A system is a default -
-    constructible type with :
+A system is a default-constructible type with:
 
-```cpp struct MovementSystem {
-    static constexpr Phase phase = Phase::Update; // default Update if omitted
-    using Reads = ecs::Reads<Velocity>;           // optional
-    using Writes = ecs::Writes<Position>;
-    using Excludes = ecs::Excludes<Disabled>;      // optional
-    using DependsOn = ecs::DependsOn<InputSystem>; // optional, other system types
+```cpp
+struct MovementSystem {
+    static constexpr Phase phase = Phase::Update;          // default Update if omitted
+    using Reads     = ecs::Reads<Velocity>;                // optional
+    using Writes    = ecs::Writes<Position>;
+    using Excludes  = ecs::Excludes<Disabled>;             // optional
+    using DependsOn = ecs::DependsOn<InputSystem>;         // optional, other system types
 
     void update(SystemContext& ctx);
 };
 ```
 
-`SystemContext` gives `dt`, `world` (restricted),
-    and `each<...>()` matching the declared access
-                .A system that calls `get_mut` on a component not in `Writes` is a contract
-            violation(assert)
-                .Structural changes go through `ctx.create
-            / destroy / add / remove` and
-        are deferred
-            .
+`SystemContext` gives `dt`, `world` (restricted), and `each<...>()` matching the declared access. A system that calls `get_mut` on a component not in `Writes` is a contract violation (assert). Structural changes go through `ctx.create/destroy/add/remove` and are deferred.
 
-        Registration :
+Registration:
 
-```cpp world.register_system<MovementSystem>();
+```cpp
+world.register_system<MovementSystem>();
 ```
 
-    Phase defaults to `Update`.Systems with no `update` method fail to compile.
+Phase defaults to `Update`. Systems with no `update` method fail to compile.
 
-    ## #Phases
+### Phases
 
-    - `Early`: input,
-    spawning,
-    and other structural setup.- `Update`: main simulation logic.- `Late`: presentation and output,
-    rendering - like consumers,
-    and cleanup.
+- `Early`: input, spawning, and other structural setup.
+- `Update`: main simulation logic.
+- `Late`: presentation and output, rendering-like consumers, and cleanup.
 
-        All Early systems
-        complete(including their observers) before any Update system; all Update before any Late. Phase is a hard happens-before, stronger than `DependsOn`. A `DependsOn` edge from a Late system to an Early system is redundant and legal. A `DependsOn` from Early to Late is a cycle with the implicit phase edge and must error.
+All Early systems complete (including their observers) before any Update system; all Update before any Late. Phase is a hard happens-before, stronger than `DependsOn`. A `DependsOn` edge from a Late system to an Early system is redundant and legal. A `DependsOn` from Early to Late is a cycle with the implicit phase edge and must error.
 
 ### Dependencies
 
@@ -428,7 +383,7 @@ Within a phase, systems are grouped into **waves**. A wave is a set of systems t
 - have all deps satisfied,
 - have **no access conflicts** with each other.
 
-Conflict: two systems conflict if they share a component type and at least one access is `Write` (including singleton write). Exclude is not an access. Observers are not systems and are not schedule nodes. After the wave's command buffers are merged, structural observers (`OnAdded` / `OnRemoved`) run, then `OnModified` for components this wave actually wrote.
+Conflict: two systems conflict if they share a component type and at least one access is `Write` (including singleton write). Exclude is not an access. Observers are not systems and are not schedule nodes. After a wave's command buffers are merged, structural observers (`OnAdded` / `OnRemoved`) run, then `OnModified` for components that wave actually wrote.
 
 If two systems conflict and have **no** explicit `DependsOn` either way:
 
@@ -449,22 +404,23 @@ public:
     SystemContext(World& world, float dt);
     float dt() const;
     FrameIndex frame() const;
-    World& world(); // structural ops deferred; get/has immediate on pre-wave snapshot.
-                    // query()/count()/each() inherit this system's Excludes.
+    World& world();          // structural ops deferred; get/has immediate on pre-wave snapshot.
+                             // query()/count()/each() inherit this system's Excludes.
     Entity create();
     Status destroy(Entity);
     Status add<T>(Entity, const T& = {});
     Status remove<T>(Entity);
     template <typename Fn>
-    void each(Fn&&); // uses the system's declared Reads/Writes/Excludes
+    void each(Fn&&);         // uses the system's declared Reads/Writes/Excludes
 };
 ```
 
-    Reads see the world** after** previous waves' command playback, **not** writes from sibling systems in the same wave (they do not share writable overlapping data).
+Reads see the world **after** previous waves' command playback, **not** writes from sibling systems in the same wave (they do not share writable overlapping data).
 
-    ##Observers
+## Observers
 
-```cpp struct OnAdded<T> {};
+```cpp
+struct OnAdded<T> {};
 struct OnModified<T> {};
 struct OnRemoved<T> {};
 
@@ -473,17 +429,12 @@ world.observer<OnModified<Health>>(/* [](Entity, const Health&) */);
 world.observer<OnRemoved<Health>>(/* [](Entity, const Health&) */);
 ```
 
-    An observer is a callable registered
-        with `World::observer<Event>`.The callable is invoked as `void(Entity, const T&)`.
+An observer is a callable registered with `World::observer<Event>` and invoked as `void(Entity, const T&)`.
 
-    Rules :
+Rules:
 
-    - `OnAdded`: after the structural add is applied,
-    before the next wave
-            .Payload is the
-        new component(stored in a blob aligned to at least `max(16, alignof(T))`,
-                      so `alignas(32)` / `alignas(64)` types are safe)
-            .- `OnRemoved`: after remove is applied; payload is the last value. Entity is still `alive` during `OnRemoved` unless the trigger was `destroy` — then the entity is alive for the callback (generation not yet bumped from the observer's point of view: **decision: entity is still alive in OnRemoved; generation bumps after all OnRemoved for that destroy**). Destroy of an entity fires `OnRemoved` for every component it had, `ComponentTypeId` ascending.
+- `OnAdded`: after the structural add is applied, before the next wave. Payload is the new component (stored in a blob aligned to at least `max(16, alignof(T))`, so `alignas(32)` / `alignas(64)` types are safe).
+- `OnRemoved`: after remove is applied; payload is the last value. Entity is still `alive` during `OnRemoved` unless the trigger was `destroy` — then the entity is alive for the callback (generation not yet bumped from the observer's point of view: **decision: entity is still alive in OnRemoved; generation bumps after all OnRemoved for that destroy**). Destroy of an entity fires `OnRemoved` for every component it had, `ComponentTypeId` ascending.
 - `OnModified`: after the producing system/wave, before the next wave. Payload is the new value.
 - Observer callbacks are **serial**, in the order `observer()` was called. That order is part of the API sequence and therefore deterministic.
 - Observers must not register new systems. They may enqueue structural commands (deferred).
@@ -514,10 +465,10 @@ ECS_COMPONENT(Position);
 
 struct MovementSystem {
     ECS_SYSTEM(MovementSystem, ecs::Phase::Update);
-    using Reads = ecs::Reads<Velocity>;
-    using Writes = ecs::Writes<Position>;
+    using Reads     = ecs::Reads<Velocity>;
+    using Writes    = ecs::Writes<Position>;
     using DependsOn = ecs::DependsOn<InputSystem>;
-    void update(ecs::SystemContext & ctx);
+    void update(ecs::SystemContext& ctx);
 };
 ```
 
@@ -578,7 +529,7 @@ ecs/macros.hpp
 
 No `ecs/detail/**` on the install interface, and public headers do not name `ecs::detail`. Deferred command storage stays in the library. `World`'s private playback and structural helpers take `World::Commands`, a private nested type defined only in `src/`. Including private headers is unsupported.
 
-**No `friend` classes.** Types collaborate through explicit APIs only: `Query` and `SystemContext` use `World`'s public methods; command playback goes through `World::CommandSink` (type-erased immediate mutations). Tests do not get a privileged back door into `World::Impl`. Capacity of the component registry is tested on `ComponentRegistry` itself (`testing_pad_to` + `register_type`). Stress tests mint many types with `ecs::testing::register_component_desc(World&, ComponentDesc)` from the non-installed `src/testing.hpp`. `ComponentDesc = { name, size, align, flags }`. That function is not a `World` method and is not installed. It calls the private registrar through `World::TestAccess`, a nested class declared on `World` and defined only in that header. There is no process-wide registrar.
+**No `friend` classes.** Types collaborate through explicit APIs only: `Query` and `SystemContext` use `World`'s public methods; command playback goes through `World::CommandSink` (type-erased immediate mutations). Tests do not get a privileged back door into `World::Impl`. Capacity of the component registry is tested on `ComponentRegistry` itself (`testing_pad_to` + `register_type`). Stress tests mint many types with `ecs::testing::register_component_desc(World&, ComponentDesc)` from the non-installed `src/testing.hpp`. `ComponentDesc = { name, size, align, flags }`. That function is not a `World` method and is not installed. It calls the private registrar through `World::TestAccess`, a nested class declared on `World` and defined only in that header. Defining `World::TestAccess` outside `src/testing.hpp` is unsupported.
 
 `SystemContext` is constructible as `SystemContext(World&, float dt)` and defers structural work the same way `World` does during `update` (active command buffer / thread-local), not by holding a `detail::CommandBuffer*`. Registration traits (`Reads` / `Writes` / `Excludes` / `DependsOn`) live next to `SystemTraits`, not inside `SystemContext`.
 
