@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -30,10 +31,6 @@ namespace ecs
         Entity entity{};
         ComponentTypeId type = 0;
     };
-
-    extern thread_local const ComponentTypeId* t_query_excludes;
-    extern thread_local std::size_t t_query_exclude_count;
-    extern thread_local std::vector<ModifiedMark>* t_modified;
 
     class World::Impl
     {
@@ -330,6 +327,8 @@ namespace ecs
             std::vector<ComponentTypeId> excludes;
             Commands commands;
             std::vector<ModifiedMark> modified;
+            EStatus access_status = EStatus::Ok;
+            std::string access_error;
         };
 
         struct SystemJob
@@ -341,15 +340,45 @@ namespace ecs
             std::vector<ModifiedMark>* modified = nullptr;
             const ComponentTypeId* excludes = nullptr;
             std::size_t exclude_count = 0;
+            const char* system_name = nullptr;
+            const void* const* write_keys = nullptr;
+            std::size_t write_count = 0;
+            const void* const* read_keys = nullptr;
+            std::size_t read_count = 0;
+            EStatus* access_status = nullptr;
+            std::string* access_error = nullptr;
             float dt = 0.f;
         };
 
-        static inline thread_local Commands* t_commands = nullptr;
-
-        static Commands* active_commands(Commands* fallback)
+        struct ThreadFrame
         {
-            return t_commands != nullptr ? t_commands : fallback;
-        }
+            Commands* commands = nullptr;
+            std::vector<ModifiedMark>* modified = nullptr;
+            const ComponentTypeId* excludes = nullptr;
+            std::size_t exclude_count = 0;
+            const void* const* write_keys = nullptr;
+            std::size_t write_count = 0;
+            const void* const* read_keys = nullptr;
+            std::size_t read_count = 0;
+            const char* system_name = nullptr;
+            EStatus* access_status = nullptr;
+            std::string* access_error = nullptr;
+            bool enforce_access = false;
+        };
+
+        struct ThreadSlot
+        {
+            const Impl* impl = nullptr;
+            std::deque<ThreadFrame> stack;
+        };
+
+        ThreadFrame* push_thread_frame();
+        void pop_thread_frame();
+        [[nodiscard]] ThreadFrame* thread_frame() const;
+        [[nodiscard]] static ThreadFrame* current_thread_frame();
+        [[nodiscard]] Commands* active_commands(Commands* fallback) const;
+        static std::deque<ThreadSlot>& thread_slots();
+        static std::vector<ThreadFrame*>& thread_frame_stack();
 
         void refresh_store_infos()
         {
@@ -738,12 +767,15 @@ namespace ecs
         std::vector<SystemRecord> systems_;
         detail::Scheduler scheduler_;
         Commands commands_;
+        Commands iteration_commands_;
         Commands* current_commands_ = nullptr;
+        int query_depth_ = 0;
         std::unique_ptr<detail::ThreadPool> thread_pool_;
         mutable std::mutex query_cache_mutex_;
         std::mutex entity_mutex_;
         std::vector<std::pair<Entity, Entity>> pending_realized_;
-        std::string last_error_;
+        mutable std::string last_error_;
+        mutable EStatus last_status_ = EStatus::Ok;
         FrameIndex frame_ = 0;
         float dt_ = 0.f;
         bool built_ = false;

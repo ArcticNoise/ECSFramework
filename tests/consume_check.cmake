@@ -15,7 +15,11 @@ ecs_require_var(ECS_CONSUME_SRC)
 ecs_require_var(ECS_CONSUME_BIN)
 ecs_require_var(ECS_GENERATOR)
 
-if(NOT ECS_CONFIG)
+# Single-config builds with an empty CMAKE_BUILD_TYPE export a noconfig package.
+# Defaulting that to Debug makes the consumer look up a configuration that was
+# never installed. Multi-config generators still need a config; ctest -C sets
+# ECS_CONFIG, and an omitted config falls back to Debug (the Visual Studio default).
+if(ECS_MULTI_CONFIG AND NOT ECS_CONFIG)
     set(ECS_CONFIG Debug)
 endif()
 
@@ -37,7 +41,13 @@ file(REMOVE_RECURSE "${ECS_PREFIX}" "${ECS_CONSUME_BIN}")
 file(MAKE_DIRECTORY "${ECS_PREFIX}")
 file(MAKE_DIRECTORY "${ECS_CONSUME_BIN}")
 
-ecs_run("${CMAKE_COMMAND}" --install "${ECS_BUILD_DIR}" --prefix "${ECS_PREFIX}" --config "${ECS_CONFIG}")
+set(ecs_install_cmd "${CMAKE_COMMAND}" --install "${ECS_BUILD_DIR}" --prefix "${ECS_PREFIX}")
+if(ECS_CONFIG)
+    list(APPEND ecs_install_cmd --config "${ECS_CONFIG}")
+elseif(ECS_BUILD_TYPE)
+    list(APPEND ecs_install_cmd --config "${ECS_BUILD_TYPE}")
+endif()
+ecs_run(${ecs_install_cmd})
 
 if(NOT EXISTS "${ECS_PREFIX}/include/ecs/ecs.hpp")
     message(FATAL_ERROR "public header missing after install: ${ECS_PREFIX}/include/ecs/ecs.hpp")
@@ -89,15 +99,41 @@ if(ECS_GENERATOR_TOOLSET)
     list(APPEND gen_args "-T" "${ECS_GENERATOR_TOOLSET}")
 endif()
 
-ecs_run("${CMAKE_COMMAND}"
+set(ecs_configure_cmd
+    "${CMAKE_COMMAND}"
     -S "${ECS_CONSUME_SRC}"
     -B "${ECS_CONSUME_BIN}"
     ${gen_args}
     "-DCMAKE_PREFIX_PATH=${ECS_PREFIX}"
-    "-DCMAKE_BUILD_TYPE=${ECS_CONFIG}"
 )
+if(ECS_CXX_COMPILER)
+    list(APPEND ecs_configure_cmd "-DCMAKE_CXX_COMPILER=${ECS_CXX_COMPILER}")
+endif()
+if(ECS_C_COMPILER)
+    list(APPEND ecs_configure_cmd "-DCMAKE_C_COMPILER=${ECS_C_COMPILER}")
+endif()
 
-ecs_run("${CMAKE_COMMAND}" --build "${ECS_CONSUME_BIN}" --config "${ECS_CONFIG}")
+# Multi-config consumers select the package config with --build --config.
+# A single-config consumer must use the same CMAKE_BUILD_TYPE as the installed
+# library, including "no build type", so the imported target configuration matches.
+if(NOT ECS_MULTI_CONFIG)
+    if(ECS_BUILD_TYPE)
+        list(APPEND ecs_configure_cmd "-DCMAKE_BUILD_TYPE=${ECS_BUILD_TYPE}")
+    elseif(ECS_CONFIG)
+        list(APPEND ecs_configure_cmd "-DCMAKE_BUILD_TYPE=${ECS_CONFIG}")
+    endif()
+endif()
+
+ecs_run(${ecs_configure_cmd})
+
+set(ecs_build_cmd "${CMAKE_COMMAND}" --build "${ECS_CONSUME_BIN}")
+if(ECS_MULTI_CONFIG)
+    if(NOT ECS_CONFIG)
+        message(FATAL_ERROR "ECS_CONFIG is required to build the consume sample with a multi-config generator")
+    endif()
+    list(APPEND ecs_build_cmd --config "${ECS_CONFIG}")
+endif()
+ecs_run(${ecs_build_cmd})
 
 set(consume_exe "${ECS_CONSUME_BIN}/${ECS_CONFIG}/ecs_consume.exe")
 if(NOT EXISTS "${consume_exe}")

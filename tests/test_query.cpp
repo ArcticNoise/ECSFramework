@@ -250,6 +250,7 @@ TEST(Query, NestedSameQueryAfterNewArchetypeIsStable)
 
     auto q = w.query<Position>();
     std::vector<ecs::EntityIndex> outer;
+    ecs::Entity extra = ecs::kNullEntity;
     q.each(
         [&](ecs::Entity e, Position&)
         {
@@ -257,19 +258,209 @@ TEST(Query, NestedSameQueryAfterNewArchetypeIsStable)
 
             if (e == a)
             {
-                auto extra = w.create();
+                extra = w.create();
                 ASSERT_EQ(w.add<Velocity>(extra, {0, 1, 0}), ecs::EStatus::Ok);
                 ASSERT_EQ(w.add<Position>(extra, {9, 0, 0}), ecs::EStatus::Ok);
-                EXPECT_EQ(q.count(), 3u);
+                EXPECT_EQ(q.count(), 2u);
                 std::vector<ecs::EntityIndex> inner;
                 q.each(
                     [&](ecs::Entity ie, Position&)
                     {
                         inner.push_back(ie.index);
                     });
-                EXPECT_EQ(inner.size(), 3u);
+                const std::vector<ecs::EntityIndex> inner_expected{a.index, b.index};
+                EXPECT_EQ(inner, inner_expected);
             }
         });
     const std::vector<ecs::EntityIndex> expected{a.index, b.index};
     EXPECT_EQ(outer, expected);
+    EXPECT_EQ(q.count(), 3u);
+    EXPECT_TRUE(w.alive(extra));
+    ASSERT_NE(w.get<Position>(extra), nullptr);
+    EXPECT_EQ(w.get<Position>(extra)->x, 9);
+    ASSERT_NE(w.get<Velocity>(extra), nullptr);
+    EXPECT_EQ(w.get<Velocity>(extra)->y, 1);
+}
+
+TEST(Query, RemoveDuringEachVisitsEveryEntity)
+{
+    auto w = make();
+    std::vector<ecs::Entity> ents;
+    ents.reserve(100);
+
+    for (int i = 0; i < 100; ++i)
+    {
+        const ecs::Entity e = w.create();
+        ASSERT_EQ(w.add<Position>(e, {static_cast<float>(i), 0.f, 0.f}), ecs::EStatus::Ok);
+        ents.push_back(e);
+    }
+
+    std::vector<ecs::EntityIndex> seen;
+    w.query<Position>().each(
+        [&](ecs::Entity e, Position&)
+        {
+            seen.push_back(e.index);
+            EXPECT_EQ(w.remove<Position>(e), ecs::EStatus::Ok);
+            EXPECT_TRUE(w.has<Position>(e));
+        });
+
+    EXPECT_EQ(seen.size(), ents.size());
+
+    for (std::size_t i = 0; i < ents.size(); ++i)
+    {
+        EXPECT_EQ(seen[i], ents[i].index);
+        EXPECT_TRUE(w.alive(ents[i]));
+        EXPECT_FALSE(w.has<Position>(ents[i]));
+    }
+}
+
+TEST(Query, DestroyDuringEachVisitsEveryEntity)
+{
+    auto w = make();
+    std::vector<ecs::Entity> ents;
+    ents.reserve(100);
+
+    for (int i = 0; i < 100; ++i)
+    {
+        const ecs::Entity e = w.create();
+        ASSERT_EQ(w.add<Position>(e, {static_cast<float>(i), 0.f, 0.f}), ecs::EStatus::Ok);
+        ents.push_back(e);
+    }
+
+    std::vector<ecs::EntityIndex> seen;
+    w.query<Position>().each(
+        [&](ecs::Entity e, Position&)
+        {
+            seen.push_back(e.index);
+            EXPECT_TRUE(w.alive(e));
+            EXPECT_EQ(w.destroy(e), ecs::EStatus::Ok);
+            EXPECT_TRUE(w.alive(e));
+        });
+
+    EXPECT_EQ(seen.size(), ents.size());
+    EXPECT_EQ(w.living_count(), 0u);
+
+    for (const ecs::Entity e : ents)
+    {
+        EXPECT_FALSE(w.alive(e));
+        EXPECT_FALSE(w.has<Position>(e));
+    }
+}
+
+TEST(Query, AddDuringEachVisitsEveryEntity)
+{
+    auto w = make();
+    std::vector<ecs::Entity> ents;
+    ents.reserve(100);
+
+    for (int i = 0; i < 100; ++i)
+    {
+        const ecs::Entity e = w.create();
+        ASSERT_EQ(w.add<Position>(e, {static_cast<float>(i), 0.f, 0.f}), ecs::EStatus::Ok);
+        ents.push_back(e);
+    }
+
+    int seen = 0;
+    w.query<Position>().each(
+        [&](ecs::Entity e, Position& p)
+        {
+            ++seen;
+            EXPECT_EQ(w.add<Velocity>(e, {0.f, p.x, 0.f}), ecs::EStatus::Ok);
+            EXPECT_FALSE(w.has<Velocity>(e));
+        });
+
+    EXPECT_EQ(seen, 100);
+
+    for (const ecs::Entity e : ents)
+    {
+        EXPECT_TRUE(w.has<Position>(e));
+        ASSERT_NE(w.get<Velocity>(e), nullptr);
+        ASSERT_NE(w.get<Position>(e), nullptr);
+        EXPECT_EQ(w.get<Velocity>(e)->y, w.get<Position>(e)->x);
+    }
+}
+
+TEST(Query, NestedEachDefersStructuralChangesUntilOutermostReturns)
+{
+    auto w = make();
+    std::vector<ecs::Entity> ents;
+    ents.reserve(8);
+
+    for (int i = 0; i < 8; ++i)
+    {
+        const ecs::Entity e = w.create();
+        ASSERT_EQ(w.add<Position>(e, {static_cast<float>(i), 0.f, 0.f}), ecs::EStatus::Ok);
+        ents.push_back(e);
+    }
+
+    int outer = 0;
+    int inner = 0;
+    w.query<Position>().each(
+        [&](ecs::Entity e, Position&)
+        {
+            ++outer;
+
+            if (e != ents[0])
+            {
+                return;
+            }
+
+            w.query<Position>().each(
+                [&](ecs::Entity ie, Position&)
+                {
+                    ++inner;
+                    EXPECT_EQ(w.remove<Position>(ie), ecs::EStatus::Ok);
+                    EXPECT_TRUE(w.has<Position>(ie));
+                });
+            EXPECT_EQ(w.query<Position>().count(), 8u);
+        });
+
+    EXPECT_EQ(outer, 8);
+    EXPECT_EQ(inner, 8);
+
+    for (const ecs::Entity e : ents)
+    {
+        EXPECT_TRUE(w.alive(e));
+        EXPECT_FALSE(w.has<Position>(e));
+    }
+}
+
+TEST(Query, DeferredDestroyThenAddReportsPlaybackStatus)
+{
+    auto w = make();
+    const auto e = w.create();
+    ASSERT_EQ(w.add<Position>(e, {1.f, 2.f, 3.f}), ecs::EStatus::Ok);
+
+    ecs::EStatus destroy_status = ecs::EStatus::Internal;
+    ecs::EStatus add_status = ecs::EStatus::Internal;
+    bool alive_during = false;
+    bool has_velocity_during = true;
+    bool saw_position = false;
+
+    w.query<Position>().each(
+        [&](ecs::Entity ent, const Position& p)
+        {
+            (void)p;
+            alive_during = w.alive(ent);
+            saw_position = w.get<Position>(ent) != nullptr;
+            has_velocity_during = w.has<Velocity>(ent);
+            destroy_status = w.destroy(ent);
+            add_status = w.add<Velocity>(ent, {4.f, 5.f, 6.f});
+            EXPECT_TRUE(w.alive(ent));
+            EXPECT_TRUE(w.has<Position>(ent));
+            EXPECT_NE(w.get<Position>(ent), nullptr);
+            EXPECT_FALSE(w.has<Velocity>(ent));
+            EXPECT_EQ(w.get<Velocity>(ent), nullptr);
+        });
+
+    EXPECT_TRUE(alive_during);
+    EXPECT_TRUE(saw_position);
+    EXPECT_FALSE(has_velocity_during);
+    EXPECT_EQ(destroy_status, ecs::EStatus::Ok);
+    EXPECT_EQ(add_status, ecs::EStatus::Ok);
+    EXPECT_FALSE(w.alive(e));
+    EXPECT_FALSE(w.has<Velocity>(e));
+    EXPECT_EQ(w.get<Velocity>(e), nullptr);
+    EXPECT_EQ(w.last_status(), ecs::EStatus::InvalidEntity);
+    EXPECT_STREQ(w.last_error(), "InvalidEntity");
 }

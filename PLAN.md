@@ -663,7 +663,7 @@ public:
 };
 ```
 
-Access rules from the spec: `T` write, `const T` read, `Exclude<T>` filter. A singleton in a query → `each` is a no-op and `count()==0`, plus a debug assert. The test expects `count()==0` without a crash when the query is built through an API that returns empty. Prefer: `world.query<SingletonType>()` is an empty query. Do not throw.
+Access rules from the spec: `T` write, `const T` read, `Exclude<T>` filter. A singleton in a query is illegal: `each` is a no-op, `count()==0`, and `World::last_status()` is `EStatus::IsSingleton` (`last_error()` is `"IsSingleton"`). Do not throw. An unregistered term still matches nothing and does not report `IsSingleton`.
 
 Order: archetype id ascending, row ascending.
 
@@ -748,12 +748,13 @@ TEST(Singleton, RegularComponentNotSingletonApi) {
     EXPECT_EQ(w.set_singleton<Position>({1, 2, 3}), ecs::EStatus::NotSingleton);
 }
 
-TEST(Singleton, QueryIgnoresSingletonType) {
+TEST(Singleton, QueryReportsIsSingleton) {
     ecs::World w;
     w.register_component<Time>();
     w.build();
     w.set_singleton<Time>({1});
     EXPECT_EQ(w.query<Time>().count(), 0u);
+    EXPECT_EQ(w.last_status(), ecs::EStatus::IsSingleton);
 }
 ```
 
@@ -774,7 +775,7 @@ Systems do not exist yet. Introduce `World::begin_frame()` / `end_frame()` as th
 - Create: `tests/test_command_buffer.cpp`
 
 **Interfaces:**
-- Outside `update` — immediate (as now).
+- Outside `update` — immediate, except during `Query::each` / `query_each`: structural changes defer until the outermost iteration returns (see `docs/design.md`).
 - Inside `update` — there are no caller systems yet, so the buffer is empty. To test deferral **before** Task 11, do not add a test helper in `tests` via `friend World`. Do not publish `World::defer(Fn)`. Task 9 tests check: `update` increments `frame`; `update` without `build` calls `build` itself; 0 systems is ok.
 
 Full deferral tests are Task 11 (systems call `ctx.create`). In Task 9, implement the buffer types and playback API, and cover `detail::CommandBuffer` with unit tests:
@@ -1052,7 +1053,7 @@ TEST(StateHash, ComponentBytesChangeHash) {
 Add `EStatus::AccessConflict` to `EStatus.hpp` and to the spec table.
 
 - [ ] **Step 2: FAIL**
-- [ ] **Step 3: Implement greedy waves (spec scheduler algorithm step 5). Thread pool with packed task array, join after wave. TLS command buffers merged by SystemId.** No `rand`. Hash: FNV-1a 64 as in the spec.
+- [ ] **Step 3: Implement greedy waves (spec scheduler algorithm step 5). Thread pool with packed task array, join after wave. Per-world thread-local command buffers merged by SystemId.** No `rand`. Hash: FNV-1a 64 as in the spec.
 - [ ] **Step 4: PASS**
 - [ ] **Step 5: Commit** `feat: parallel waves with deterministic hashes`
 

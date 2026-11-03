@@ -57,10 +57,13 @@ namespace ecs
         {
             mark.entity = kNullEntity;
 
-            if (t_modified != nullptr)
+            if (Impl::ThreadFrame* frame = impl_->thread_frame())
             {
-                t_modified->push_back(mark);
-                return;
+                if (frame->modified != nullptr)
+                {
+                    frame->modified->push_back(mark);
+                    return;
+                }
             }
 
             impl_->modified_.push_back(mark);
@@ -81,10 +84,13 @@ namespace ecs
 
         mark.entity = entity;
 
-        if (t_modified != nullptr)
+        if (Impl::ThreadFrame* frame = impl_->thread_frame())
         {
-            t_modified->push_back(mark);
-            return;
+            if (frame->modified != nullptr)
+            {
+                frame->modified->push_back(mark);
+                return;
+            }
         }
 
         const Impl::Location& loc = impl_->locations_[entity.index];
@@ -100,7 +106,8 @@ namespace ecs
 
     void World::after_query_each()
     {
-        if (!impl_->in_update_ && impl_->defer_observer_drain_ == 0 && !impl_->draining_)
+        if (!impl_->in_update_ && impl_->query_depth_ == 0 && impl_->defer_observer_drain_ == 0 &&
+            !impl_->draining_)
         {
             static_cast<void>(drain_observers());
         }
@@ -174,7 +181,6 @@ namespace ecs
                 }
 
                 impl_->current_commands_ = nullptr;
-                Impl::t_commands = nullptr;
 
                 for (Entity e : impl_->destroy_batch_)
                 {
@@ -273,7 +279,6 @@ namespace ecs
                 }
 
                 impl_->current_commands_ = nullptr;
-                Impl::t_commands = nullptr;
                 impl_->store_.clear_all_dirty();
 
                 if (st != EStatus::Ok)
@@ -288,7 +293,6 @@ namespace ecs
 
             if (have_commands)
             {
-                Impl::t_commands = nullptr;
                 impl_->current_commands_ = nullptr;
                 static_cast<void>(play_commands(&impl_->observer_commands_));
                 impl_->observer_commands_.clear();

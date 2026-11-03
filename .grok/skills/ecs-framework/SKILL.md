@@ -95,7 +95,13 @@ Phases are a hard happens-before, only three:
 
 The framework resolves `DependsOn`. Cycle → `EStatus::CycleDetected`; `world.last_error()` is the path (`"A -> B -> C -> A"`, canonical form in the spec). Do not invent extra phases.
 
-During `update()`, `ctx.create` / `destroy` / `add` / `remove` are deferred. Reads see the world after previous waves, not sibling writes in the same wave. `get_mut` on a type not in `Writes` is a contract violation. `ctx.each` and `ctx.world().query` both apply the system's `Excludes`.
+During `update()`, `ctx.create` / `destroy` / `add` / `remove` are deferred. Reads see the world after previous waves, not sibling writes in the same wave. `ctx.each` and `ctx.world().query` both apply the system's `Excludes`, and only on that `World`.
+
+`const T` is allowed when `T` is in `Reads` or `Writes`. A mutable `T`, `get_mut`, `singleton_mut`, or `add` / `set` / `remove` requires `Writes`. Anything else does not perform that access. After the violating wave, `update()` returns `EStatus::AccessConflict`. `last_status()` is the same status. `last_error()` is `"<SystemName> write <Component>"` or `"<SystemName> read <Component>"`. The check is runtime because `update` takes `SystemContext&`. That wave's systems have already run: legal in-place writes and their command buffers are applied, and that wave's observers have run. Later waves, OneFrame strip, and the frame increment are skipped.
+
+Outside `update()`, structural changes inside `query().each()` (including a nested `each`) are deferred until the outermost iteration returns. `count()`, `has`, and `get` during that iteration see the pre-iteration world. Playback runs every recorded command. The first command that fails sets `last_status()` to that status and `last_error()` to its enumerator name (`"InvalidEntity"`). `destroy` then `add` on the same entity both return `Ok` inside `each`; after the flush the entity is dead, the add did not stick, and `last_status()` is `InvalidEntity`.
+
+A singleton used as a query term matches nothing. Outside a system, `last_status()` is `IsSingleton` and `last_error()` is `"IsSingleton"`. While any system is running on the thread, that failure is stored on the innermost system's slot, even if the query is against another `World`. `update()` returns `IsSingleton`, `last_status()` is `IsSingleton`, and `last_error()` is `"<SystemName> IsSingleton"`. A successful query in that situation does not write any world's shared `last_status()` / `last_error()`. Use `singleton` / `set_singleton` instead. Command buffers, modified marks, excludes, and these access checks are per `World` on the calling thread. A system of world A that mutates world B does not write into A's buffer, and it does not write B's shared status fields either.
 
 ## Codegen
 
