@@ -5,6 +5,6 @@
 namespace ecs
 {
 
-using TickIndex = std::uint64_t;
+    using TickIndex = std::uint64_t;
 
 } // namespace ecs

@@ -3,9 +3,9 @@
 namespace ecs
 {
 
-template <typename... Ts>
-struct Excludes
-{
-};
+    template <typename... Ts>
+    struct Excludes
+    {
+    };
 
 } // namespace ecs

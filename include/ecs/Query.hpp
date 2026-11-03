@@ -5,25 +5,25 @@
 namespace ecs
 {
 
-class World;
+    class World;
 
-template <typename... Cs>
-class Query
-{
-public:
-    Query() = default;
-    explicit Query(World* world)
-        : world_(world)
+    template <typename... Cs>
+    class Query
     {
-    }
+    public:
+        Query() = default;
+        explicit Query(World* world)
+            : world_(world)
+        {
+        }
 
-    template <typename Fn>
-    void each(Fn&& fn) const;
+        template <typename Fn>
+        void each(Fn&& fn) const;
 
-    [[nodiscard]] std::size_t count() const;
+        [[nodiscard]] std::size_t count() const;
 
-private:
-    World* world_ = nullptr;
-};
+    private:
+        World* world_ = nullptr;
+    };
 
 } // namespace ecs

@@ -149,8 +149,9 @@ endif()
 ```cpp
 #pragma once
 
-namespace ecs {
-inline constexpr const char* kLibraryName = "ECSFramework";
+namespace ecs
+{
+    inline constexpr const char* kLibraryName = "ECSFramework";
 }
 ```
 

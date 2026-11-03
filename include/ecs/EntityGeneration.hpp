@@ -5,6 +5,6 @@
 namespace ecs
 {
 
-using EntityGeneration = std::uint32_t;
+    using EntityGeneration = std::uint32_t;
 
 } // namespace ecs

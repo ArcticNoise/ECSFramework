@@ -5,6 +5,6 @@
 namespace ecs
 {
 
-using EntityIndex = std::uint32_t;
+    using EntityIndex = std::uint32_t;
 
 } // namespace ecs

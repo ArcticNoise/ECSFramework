@@ -20,125 +20,125 @@
 namespace
 {
 
-std::string slurp(const std::filesystem::path& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    EXPECT_TRUE(in.good()) << path.string();
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-int run_codegen(const std::vector<std::string>& inputs,
-                const std::filesystem::path& output,
-                std::string* stderr_text = nullptr)
-{
-    std::vector<std::string> storage;
-    storage.emplace_back(ECS_CODEGEN_PATH);
-    for (const std::string& input : inputs)
+    std::string slurp(const std::filesystem::path& path)
     {
-        storage.emplace_back("--input");
-        storage.push_back(input);
+        std::ifstream in(path, std::ios::binary);
+        EXPECT_TRUE(in.good()) << path.string();
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
-    storage.emplace_back("--output");
-    storage.push_back(output.string());
 
-    std::filesystem::path err_path;
-    if (stderr_text != nullptr)
+    int run_codegen(const std::vector<std::string>& inputs,
+                    const std::filesystem::path& output,
+                    std::string* stderr_text = nullptr)
     {
-        err_path = output;
-        err_path += ".stderr";
-    }
+        std::vector<std::string> storage;
+        storage.emplace_back(ECS_CODEGEN_PATH);
+        for (const std::string& input : inputs)
+        {
+            storage.emplace_back("--input");
+            storage.push_back(input);
+        }
+        storage.emplace_back("--output");
+        storage.push_back(output.string());
+
+        std::filesystem::path err_path;
+        if (stderr_text != nullptr)
+        {
+            err_path = output;
+            err_path += ".stderr";
+        }
 
 #if defined(_WIN32)
-    std::vector<const char*> argv;
-    argv.reserve(storage.size() + 1);
-    for (const std::string& arg : storage)
-    {
-        argv.push_back(arg.c_str());
-    }
-    argv.push_back(nullptr);
-
-    int saved_stderr = -1;
-    FILE* err_file = nullptr;
-    if (stderr_text != nullptr)
-    {
-        EXPECT_EQ(fopen_s(&err_file, err_path.string().c_str(), "wb"), 0) << err_path.string();
-        saved_stderr = _dup(_fileno(stderr));
-        EXPECT_NE(saved_stderr, -1);
-        if (err_file != nullptr && saved_stderr != -1)
+        std::vector<const char*> argv;
+        argv.reserve(storage.size() + 1);
+        for (const std::string& arg : storage)
         {
-            _dup2(_fileno(err_file), _fileno(stderr));
+            argv.push_back(arg.c_str());
         }
-    }
+        argv.push_back(nullptr);
 
-    const intptr_t rc = _spawnv(_P_WAIT, storage.front().c_str(), argv.data());
+        int saved_stderr = -1;
+        FILE* err_file = nullptr;
+        if (stderr_text != nullptr)
+        {
+            EXPECT_EQ(fopen_s(&err_file, err_path.string().c_str(), "wb"), 0) << err_path.string();
+            saved_stderr = _dup(_fileno(stderr));
+            EXPECT_NE(saved_stderr, -1);
+            if (err_file != nullptr && saved_stderr != -1)
+            {
+                _dup2(_fileno(err_file), _fileno(stderr));
+            }
+        }
 
-    if (stderr_text != nullptr)
-    {
-        if (saved_stderr != -1)
+        const intptr_t rc = _spawnv(_P_WAIT, storage.front().c_str(), argv.data());
+
+        if (stderr_text != nullptr)
         {
-            _dup2(saved_stderr, _fileno(stderr));
-            _close(saved_stderr);
+            if (saved_stderr != -1)
+            {
+                _dup2(saved_stderr, _fileno(stderr));
+                _close(saved_stderr);
+            }
+            if (err_file != nullptr)
+            {
+                std::fclose(err_file);
+            }
+            *stderr_text = slurp(err_path);
         }
-        if (err_file != nullptr)
-        {
-            std::fclose(err_file);
-        }
-        *stderr_text = slurp(err_path);
-    }
-    return static_cast<int>(rc);
+        return static_cast<int>(rc);
 #else
-    int err_fd = -1;
-    if (stderr_text != nullptr)
-    {
-        err_fd = ::open(err_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0644);
-        EXPECT_GE(err_fd, 0) << err_path.string();
-    }
+        int err_fd = -1;
+        if (stderr_text != nullptr)
+        {
+            err_fd = ::open(err_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0644);
+            EXPECT_GE(err_fd, 0) << err_path.string();
+        }
 
-    std::vector<char*> mutable_argv;
-    mutable_argv.reserve(storage.size() + 1);
-    for (std::string& arg : storage)
-    {
-        mutable_argv.push_back(arg.data());
-    }
-    mutable_argv.push_back(nullptr);
+        std::vector<char*> mutable_argv;
+        mutable_argv.reserve(storage.size() + 1);
+        for (std::string& arg : storage)
+        {
+            mutable_argv.push_back(arg.data());
+        }
+        mutable_argv.push_back(nullptr);
 
-    const pid_t pid = ::fork();
-    if (pid < 0)
-    {
+        const pid_t pid = ::fork();
+        if (pid < 0)
+        {
+            if (err_fd >= 0)
+            {
+                ::close(err_fd);
+            }
+            return -1;
+        }
+        if (pid == 0)
+        {
+            if (err_fd >= 0)
+            {
+                ::dup2(err_fd, STDERR_FILENO);
+                ::close(err_fd);
+            }
+            ::execv(storage.front().c_str(), mutable_argv.data());
+            _exit(127);
+        }
         if (err_fd >= 0)
         {
             ::close(err_fd);
         }
-        return -1;
-    }
-    if (pid == 0)
-    {
-        if (err_fd >= 0)
-        {
-            ::dup2(err_fd, STDERR_FILENO);
-            ::close(err_fd);
-        }
-        ::execv(storage.front().c_str(), mutable_argv.data());
-        _exit(127);
-    }
-    if (err_fd >= 0)
-    {
-        ::close(err_fd);
-    }
 
-    int status = 0;
-    if (::waitpid(pid, &status, 0) < 0)
-    {
-        return -1;
-    }
-    const int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    if (stderr_text != nullptr)
-    {
-        *stderr_text = slurp(err_path);
-    }
-    return rc;
+        int status = 0;
+        if (::waitpid(pid, &status, 0) < 0)
+        {
+            return -1;
+        }
+        const int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        if (stderr_text != nullptr)
+        {
+            *stderr_text = slurp(err_path);
+        }
+        return rc;
 #endif
-}
+    }
 
 } // namespace
 

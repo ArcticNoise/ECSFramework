@@ -7,29 +7,29 @@
 namespace
 {
 
-std::vector<const char*> g_order;
+    std::vector<const char*> g_order;
 
-struct MacroEarlySys
-{
-    ECS_SYSTEM_NAME(MacroEarlySys);
-    static constexpr ecs::EPhase phase = ecs::EPhase::Early;
-    void update(ecs::SystemContext& ctx)
+    struct MacroEarlySys
     {
-        (void)ctx;
-        g_order.push_back(ecs_name);
-    }
-};
+        ECS_SYSTEM_NAME(MacroEarlySys);
+        static constexpr ecs::EPhase phase = ecs::EPhase::Early;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            g_order.push_back(ecs_name);
+        }
+    };
 
-struct MacroLateSys
-{
-    ECS_SYSTEM(MacroLateSys, ecs::EPhase::Late);
-    using DependsOn = ecs::DependsOn<MacroEarlySys>;
-    void update(ecs::SystemContext& ctx)
+    struct MacroLateSys
     {
-        (void)ctx;
-        g_order.push_back(ecs_name);
-    }
-};
+        ECS_SYSTEM(MacroLateSys, ecs::EPhase::Late);
+        using DependsOn = ecs::DependsOn<MacroEarlySys>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            g_order.push_back(ecs_name);
+        }
+    };
 
 } // namespace
 

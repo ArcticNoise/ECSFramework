@@ -36,5 +36,5 @@
 
 namespace ecs
 {
-inline constexpr const char* kLibraryName = "ECSFramework";
+    inline constexpr const char* kLibraryName = "ECSFramework";
 }

@@ -11,34 +11,34 @@
 namespace ecs::detail
 {
 
-class EntityPool
-{
-public:
-    explicit EntityPool(EntityIndex max_entities);
+    class EntityPool
+    {
+    public:
+        explicit EntityPool(EntityIndex max_entities);
 
-    EntityPool(const EntityPool&) = delete;
-    EntityPool& operator=(const EntityPool&) = delete;
-    EntityPool(EntityPool&&) noexcept = default;
-    EntityPool& operator=(EntityPool&&) noexcept = default;
-    ~EntityPool() = default;
+        EntityPool(const EntityPool&) = delete;
+        EntityPool& operator=(const EntityPool&) = delete;
+        EntityPool(EntityPool&&) noexcept = default;
+        EntityPool& operator=(EntityPool&&) noexcept = default;
+        ~EntityPool() = default;
 
-    [[nodiscard]] Entity create();
-    [[nodiscard]] Entity reserve();
-    EStatus commit(Entity entity);
-    EStatus destroy(Entity entity);
-    [[nodiscard]] bool alive(Entity entity) const;
-    [[nodiscard]] EntityIndex living_count() const;
-    [[nodiscard]] EntityIndex high_water() const;
-    [[nodiscard]] bool slot_alive(EntityIndex index) const;
-    [[nodiscard]] EntityGeneration generation_at(EntityIndex index) const;
+        [[nodiscard]] Entity create();
+        [[nodiscard]] Entity reserve();
+        EStatus commit(Entity entity);
+        EStatus destroy(Entity entity);
+        [[nodiscard]] bool alive(Entity entity) const;
+        [[nodiscard]] EntityIndex living_count() const;
+        [[nodiscard]] EntityIndex high_water() const;
+        [[nodiscard]] bool slot_alive(EntityIndex index) const;
+        [[nodiscard]] EntityGeneration generation_at(EntityIndex index) const;
 
-private:
-    EntityIndex max_entities_ = 0;
-    EntityIndex next_index_ = 1;
-    EntityIndex living_count_ = 0;
-    std::vector<EntityGeneration> generations_;
-    std::vector<std::uint8_t> occupied_;
-    std::vector<EntityIndex> free_list_;
-};
+    private:
+        EntityIndex max_entities_ = 0;
+        EntityIndex next_index_ = 1;
+        EntityIndex living_count_ = 0;
+        std::vector<EntityGeneration> generations_;
+        std::vector<std::uint8_t> occupied_;
+        std::vector<EntityIndex> free_list_;
+    };
 
 } // namespace ecs::detail

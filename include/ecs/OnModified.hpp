@@ -3,9 +3,9 @@
 namespace ecs
 {
 
-template <typename T>
-struct OnModified
-{
-};
+    template <typename T>
+    struct OnModified
+    {
+    };
 
 } // namespace ecs
