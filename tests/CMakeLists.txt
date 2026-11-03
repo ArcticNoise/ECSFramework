@@ -47,10 +47,8 @@ target_include_directories(ecs_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 if(NOT MSVC)
     target_sources(ecs_tests PRIVATE test_mark_late.cpp)
-    add_library(ecs_mark_late_plugin SHARED mark_late_plugin.cpp)
-    target_include_directories(ecs_mark_late_plugin PRIVATE ${CMAKE_SOURCE_DIR}/include)
-    target_compile_features(ecs_mark_late_plugin PRIVATE cxx_std_20)
-    target_compile_options(ecs_mark_late_plugin PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    # TSAN's runtime needs ~258KB static TLS, so a sanitized plugin fails dlopen.
+    add_subdirectory(late_plugin)
     add_dependencies(ecs_tests ecs_mark_late_plugin)
     target_link_options(ecs_tests PRIVATE -rdynamic)
     target_compile_definitions(ecs_tests PRIVATE ECS_MARK_LATE_PLUGIN="$<TARGET_FILE:ecs_mark_late_plugin>")

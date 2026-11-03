@@ -367,6 +367,7 @@ namespace ecs
                                 const std::uint8_t* skip,
                                 std::size_t count,
                                 std::uint32_t* columns) const;
+        template <bool Optional, typename... Opt>
         [[nodiscard]] bool query_bind_chunk(std::uint32_t archetype,
                                             std::uint32_t chunk,
                                             const std::uint32_t* columns,
@@ -374,16 +375,8 @@ namespace ecs
                                             std::size_t count,
                                             void** bases,
                                             const Entity** entities,
-                                            std::uint32_t* nrows) const;
-        [[nodiscard]] bool query_bind_chunk(std::uint32_t archetype,
-                                            std::uint32_t chunk,
-                                            const std::uint32_t* columns,
-                                            const std::uint8_t* skip,
-                                            const std::uint8_t* optional,
-                                            std::size_t count,
-                                            void** bases,
-                                            const Entity** entities,
-                                            std::uint32_t* nrows) const;
+                                            std::uint32_t* nrows,
+                                            Opt... optional) const;
         [[nodiscard]] std::uint32_t query_chunk_count(std::uint32_t archetype) const;
         [[nodiscard]] std::uint32_t query_entity_count(std::uint32_t archetype) const;
         [[nodiscard]] bool query_tracks_modified() const;
@@ -908,14 +901,14 @@ namespace ecs
                     const Entity* entities = nullptr;
                     std::uint32_t nrows = 0;
 
-                    if (!query_bind_chunk(archetype,
-                                          chunk,
-                                          nullptr,
-                                          nullptr,
-                                          0,
-                                          nullptr,
-                                          &entities,
-                                          &nrows))
+                    if (!query_bind_chunk<false>(archetype,
+                                                 chunk,
+                                                 nullptr,
+                                                 nullptr,
+                                                 0,
+                                                 nullptr,
+                                                 &entities,
+                                                 &nrows))
                     {
                         continue;
                     }
@@ -1088,26 +1081,26 @@ namespace ecs
 
                         if constexpr (kHasOptional)
                         {
-                            bound = query_bind_chunk(archetype,
-                                                     chunk,
-                                                     columns,
-                                                     term_skip,
-                                                     term_optional,
-                                                     kPack,
-                                                     bases,
-                                                     &entities,
-                                                     &nrows);
+                            bound = query_bind_chunk<true>(archetype,
+                                                           chunk,
+                                                           columns,
+                                                           term_skip,
+                                                           kPack,
+                                                           bases,
+                                                           &entities,
+                                                           &nrows,
+                                                           term_optional);
                         }
                         else
                         {
-                            bound = query_bind_chunk(archetype,
-                                                     chunk,
-                                                     columns,
-                                                     term_skip,
-                                                     kPack,
-                                                     bases,
-                                                     &entities,
-                                                     &nrows);
+                            bound = query_bind_chunk<false>(archetype,
+                                                            chunk,
+                                                            columns,
+                                                            term_skip,
+                                                            kPack,
+                                                            bases,
+                                                            &entities,
+                                                            &nrows);
                         }
 
                         if (!bound)
@@ -1148,15 +1141,33 @@ namespace ecs
                         const Entity* entities = nullptr;
                         std::uint32_t nrows = 0;
 
-                        if (!query_bind_chunk(archetype,
-                                              chunk,
-                                              columns,
-                                              term_skip,
-                                              term_optional,
-                                              kPack,
-                                              bases,
-                                              &entities,
-                                              &nrows))
+                        bool bound = false;
+
+                        if constexpr (kHasOptional)
+                        {
+                            bound = query_bind_chunk<true>(archetype,
+                                                           chunk,
+                                                           columns,
+                                                           term_skip,
+                                                           kPack,
+                                                           bases,
+                                                           &entities,
+                                                           &nrows,
+                                                           term_optional);
+                        }
+                        else
+                        {
+                            bound = query_bind_chunk<false>(archetype,
+                                                            chunk,
+                                                            columns,
+                                                            term_skip,
+                                                            kPack,
+                                                            bases,
+                                                            &entities,
+                                                            &nrows);
+                        }
+
+                        if (!bound)
                         {
                             continue;
                         }

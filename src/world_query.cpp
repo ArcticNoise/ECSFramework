@@ -342,6 +342,7 @@ namespace ecs
         }
     }
 
+    template <bool Optional, typename... Opt>
     bool World::query_bind_chunk(std::uint32_t archetype,
                                  std::uint32_t chunk,
                                  const std::uint32_t* columns,
@@ -349,8 +350,10 @@ namespace ecs
                                  std::size_t count,
                                  void** bases,
                                  const Entity** entities,
-                                 std::uint32_t* nrows) const
+                                 std::uint32_t* nrows,
+                                 Opt... optional) const
     {
+        static_assert(sizeof...(Opt) == (Optional ? 1u : 0u));
         std::uint32_t rows = 0;
         const Entity* ents = impl_->store_.chunk_entities(archetype, chunk, rows);
 
@@ -383,75 +386,20 @@ namespace ecs
 
             if (columns == nullptr || columns[i] == 0xffffffffu)
             {
-                return false;
-            }
-
-            void* base = impl_->store_.chunk_column(archetype, chunk, columns[i]);
-
-            if (base == nullptr)
-            {
-                return false;
-            }
-
-            if (bases != nullptr)
-            {
-                bases[i] = base;
-            }
-        }
-
-        return true;
-    }
-
-    bool World::query_bind_chunk(std::uint32_t archetype,
-                                 std::uint32_t chunk,
-                                 const std::uint32_t* columns,
-                                 const std::uint8_t* skip,
-                                 const std::uint8_t* optional,
-                                 std::size_t count,
-                                 void** bases,
-                                 const Entity** entities,
-                                 std::uint32_t* nrows) const
-    {
-        std::uint32_t rows = 0;
-        const Entity* ents = impl_->store_.chunk_entities(archetype, chunk, rows);
-
-        if (entities != nullptr)
-        {
-            *entities = ents;
-        }
-
-        if (nrows != nullptr)
-        {
-            *nrows = rows;
-        }
-
-        if (ents == nullptr || rows == 0)
-        {
-            return false;
-        }
-
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            if (skip != nullptr && skip[i] != 0)
-            {
-                if (bases != nullptr)
+                if constexpr (Optional)
                 {
-                    bases[i] = nullptr;
-                }
+                    const std::uint8_t* optional_cols = nullptr;
+                    ((optional_cols = optional), ...);
 
-                continue;
-            }
-
-            if (columns == nullptr || columns[i] == 0xffffffffu)
-            {
-                if (optional != nullptr && optional[i] != 0)
-                {
-                    if (bases != nullptr)
+                    if (optional_cols != nullptr && optional_cols[i] != 0)
                     {
-                        bases[i] = nullptr;
-                    }
+                        if (bases != nullptr)
+                        {
+                            bases[i] = nullptr;
+                        }
 
-                    continue;
+                        continue;
+                    }
                 }
 
                 return false;
@@ -472,6 +420,25 @@ namespace ecs
 
         return true;
     }
+
+    template bool World::query_bind_chunk<false>(std::uint32_t,
+                                                 std::uint32_t,
+                                                 const std::uint32_t*,
+                                                 const std::uint8_t*,
+                                                 std::size_t,
+                                                 void**,
+                                                 const Entity**,
+                                                 std::uint32_t*) const;
+
+    template bool World::query_bind_chunk<true, std::uint8_t*>(std::uint32_t,
+                                                               std::uint32_t,
+                                                               const std::uint32_t*,
+                                                               const std::uint8_t*,
+                                                               std::size_t,
+                                                               void**,
+                                                               const Entity**,
+                                                               std::uint32_t*,
+                                                               std::uint8_t*) const;
 
     std::uint32_t World::query_chunk_count(std::uint32_t archetype) const
     {

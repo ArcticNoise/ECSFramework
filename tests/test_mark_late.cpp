@@ -63,6 +63,11 @@ namespace
 
 TEST(MarkLate, TrackingStartedInsideAWaveAppliesNextWave)
 {
+    // Interest is process-wide. Only the first run must miss the discovering wave.
+    static int runs = 0;
+    const bool first_run = runs == 0;
+    ++runs;
+
     constexpr int kEntities = 200;
     ecs::WorldConfig config{};
     config.thread_count = 4;
@@ -92,11 +97,9 @@ TEST(MarkLate, TrackingStartedInsideAWaveAppliesNextWave)
     ASSERT_EQ(world.update(0.f), ecs::EStatus::Ok);
     const std::size_t second = g_changed;
 
-    // The process-wide interest list survives gtest_repeat. The first run
-    // discovers tracking inside the wave (no rows yet). Later runs already
-    // tracked the type at build(), so both updates see every row.
-    if (first == 0)
+    if (first_run)
     {
+        EXPECT_EQ(first, static_cast<std::size_t>(0));
         EXPECT_EQ(second, static_cast<std::size_t>(kEntities));
     }
     else
