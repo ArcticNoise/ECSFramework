@@ -1,34 +1,45 @@
 #include "thread_pool.hpp"
 
-namespace ecs::detail {
+namespace ecs::detail
+{
 
-ThreadPool::ThreadPool(std::uint32_t worker_count) {
+ThreadPool::ThreadPool(std::uint32_t worker_count)
+{
     workers_.reserve(worker_count);
-    for (std::uint32_t i = 0; i < worker_count; ++i) {
+    for (std::uint32_t i = 0; i < worker_count; ++i)
+    {
         workers_.emplace_back([this]() { worker_loop(); });
     }
 }
 
-ThreadPool::~ThreadPool() {
+ThreadPool::~ThreadPool()
+{
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stop_ = true;
     }
     cv_work_.notify_all();
-    for (std::thread& worker : workers_) {
-        if (worker.joinable()) {
+    for (std::thread& worker : workers_)
+    {
+        if (worker.joinable())
+        {
             worker.join();
         }
     }
 }
 
-void ThreadPool::run(Task* tasks, std::size_t count) {
-    if (tasks == nullptr || count == 0) {
+void ThreadPool::run(Task* tasks, std::size_t count)
+{
+    if (tasks == nullptr || count == 0)
+    {
         return;
     }
-    if (workers_.empty()) {
-        for (std::size_t i = 0; i < count; ++i) {
-            if (tasks[i].fn != nullptr) {
+    if (workers_.empty())
+    {
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (tasks[i].fn != nullptr)
+            {
                 tasks[i].fn(tasks[i].user);
             }
         }
@@ -51,28 +62,34 @@ void ThreadPool::run(Task* tasks, std::size_t count) {
     }
 }
 
-void ThreadPool::worker_loop() {
-    for (;;) {
+void ThreadPool::worker_loop()
+{
+    for (;;)
+    {
         Task task{};
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            cv_work_.wait(lock, [this]() {
-                return stop_ || (tasks_ != nullptr && next_.load() < task_count_);
-            });
-            if (stop_ && (tasks_ == nullptr || next_.load() >= task_count_)) {
+            cv_work_.wait(lock,
+                          [this]()
+                          { return stop_ || (tasks_ != nullptr && next_.load() < task_count_); });
+            if (stop_ && (tasks_ == nullptr || next_.load() >= task_count_))
+            {
                 return;
             }
             const std::size_t i = next_.fetch_add(1);
-            if (i >= task_count_ || tasks_ == nullptr) {
+            if (i >= task_count_ || tasks_ == nullptr)
+            {
                 continue;
             }
             task = tasks_[i];
         }
-        if (task.fn != nullptr) {
+        if (task.fn != nullptr)
+        {
             task.fn(task.user);
         }
         const std::size_t prev = remaining_.fetch_sub(1);
-        if (prev == 1) {
+        if (prev == 1)
+        {
             std::lock_guard<std::mutex> lock(mutex_);
             cv_done_.notify_all();
         }

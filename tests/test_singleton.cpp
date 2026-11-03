@@ -1,27 +1,34 @@
-#include <ecs/world.hpp>
+#include <ecs/SystemContext.hpp>
+#include <ecs/World.hpp>
+#include <ecs/macros.hpp>
 
 #include <gtest/gtest.h>
 
-struct Time {
+struct Time
+{
     float dt;
 };
 ECS_COMPONENT_SINGLETON(Time);
 
-struct Position {
+struct Position
+{
     float x, y, z;
 };
 ECS_COMPONENT(Position);
-struct Velocity {
+struct Velocity
+{
     float x, y, z;
 };
 ECS_COMPONENT(Velocity);
 
-struct UnregisteredSingleton {
+struct UnregisteredSingleton
+{
     int v;
 };
 ECS_COMPONENT_SINGLETON(UnregisteredSingleton);
 
-static ecs::World make() {
+static ecs::World make()
+{
     ecs::World w;
     w.register_component<Position>();
     w.register_component<Velocity>();
@@ -29,35 +36,39 @@ static ecs::World make() {
     return w;
 }
 
-TEST(Singleton, SetGetRemove) {
+TEST(Singleton, SetGetRemove)
+{
     ecs::World w;
     w.register_component<Time>();
     w.build();
     EXPECT_FALSE(w.has_singleton<Time>());
-    ASSERT_EQ(w.set_singleton<Time>({0.16f}), ecs::Status::Ok);
+    ASSERT_EQ(w.set_singleton<Time>({0.16f}), ecs::EStatus::Ok);
     ASSERT_NE(w.singleton<Time>(), nullptr);
     EXPECT_FLOAT_EQ(w.singleton<Time>()->dt, 0.16f);
     w.singleton_mut<Time>()->dt = 0.5f;
     EXPECT_FLOAT_EQ(w.singleton<Time>()->dt, 0.5f);
-    ASSERT_EQ(w.remove_singleton<Time>(), ecs::Status::Ok);
+    ASSERT_EQ(w.remove_singleton<Time>(), ecs::EStatus::Ok);
     EXPECT_FALSE(w.has_singleton<Time>());
-    EXPECT_EQ(w.remove_singleton<Time>(), ecs::Status::NotFound);
+    EXPECT_EQ(w.remove_singleton<Time>(), ecs::EStatus::NotFound);
 }
 
-TEST(Singleton, CannotAddToEntity) {
+TEST(Singleton, CannotAddToEntity)
+{
     ecs::World w;
     w.register_component<Time>();
     w.build();
     auto e = w.create();
-    EXPECT_EQ(w.add<Time>(e, {}), ecs::Status::IsSingleton);
+    EXPECT_EQ(w.add<Time>(e, {}), ecs::EStatus::IsSingleton);
 }
 
-TEST(Singleton, RegularComponentNotSingletonApi) {
+TEST(Singleton, RegularComponentNotSingletonApi)
+{
     auto w = make();
-    EXPECT_EQ(w.set_singleton<Position>({1, 2, 3}), ecs::Status::NotSingleton);
+    EXPECT_EQ(w.set_singleton<Position>({1, 2, 3}), ecs::EStatus::NotSingleton);
 }
 
-TEST(Singleton, QueryIgnoresSingletonType) {
+TEST(Singleton, QueryIgnoresSingletonType)
+{
     ecs::World w;
     w.register_component<Time>();
     w.build();
@@ -65,47 +76,52 @@ TEST(Singleton, QueryIgnoresSingletonType) {
     EXPECT_EQ(w.query<Time>().count(), 0u);
 }
 
-TEST(Singleton, UnregisteredIsInvalidComponent) {
+TEST(Singleton, UnregisteredIsInvalidComponent)
+{
     auto w = make();
-    EXPECT_EQ(w.set_singleton<UnregisteredSingleton>({1}), ecs::Status::InvalidComponent);
-    EXPECT_EQ(w.remove_singleton<UnregisteredSingleton>(), ecs::Status::InvalidComponent);
+    EXPECT_EQ(w.set_singleton<UnregisteredSingleton>({1}), ecs::EStatus::InvalidComponent);
+    EXPECT_EQ(w.remove_singleton<UnregisteredSingleton>(), ecs::EStatus::InvalidComponent);
     EXPECT_FALSE(w.has_singleton<UnregisteredSingleton>());
     EXPECT_EQ(w.singleton<UnregisteredSingleton>(), nullptr);
     EXPECT_EQ(w.singleton_mut<UnregisteredSingleton>(), nullptr);
 }
 
-TEST(Singleton, BeforeBuildIsInvalidComponent) {
+TEST(Singleton, BeforeBuildIsInvalidComponent)
+{
     ecs::World w;
     w.register_component<Time>();
-    EXPECT_EQ(w.set_singleton<Time>({0.16f}), ecs::Status::InvalidComponent);
-    EXPECT_EQ(w.remove_singleton<Time>(), ecs::Status::InvalidComponent);
+    EXPECT_EQ(w.set_singleton<Time>({0.16f}), ecs::EStatus::InvalidComponent);
+    EXPECT_EQ(w.remove_singleton<Time>(), ecs::EStatus::InvalidComponent);
     EXPECT_FALSE(w.has_singleton<Time>());
     EXPECT_EQ(w.singleton<Time>(), nullptr);
     EXPECT_EQ(w.singleton_mut<Time>(), nullptr);
 }
 
-struct AfterBuildSys {
+struct AfterBuildSys
+{
     static constexpr const char* ecs_name = "AfterBuildSys";
     void update(ecs::SystemContext& ctx) { (void)ctx; }
 };
 
-TEST(Singleton, SecondBuildKeepsValue) {
+TEST(Singleton, SecondBuildKeepsValue)
+{
     ecs::World w;
-    ASSERT_EQ(w.register_component<Time>(), ecs::Status::Ok);
-    ASSERT_EQ(w.build(), ecs::Status::Ok);
-    ASSERT_EQ(w.set_singleton<Time>({0.5f}), ecs::Status::Ok);
-    ASSERT_EQ(w.build(), ecs::Status::Ok);
+    ASSERT_EQ(w.register_component<Time>(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.build(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.set_singleton<Time>({0.5f}), ecs::EStatus::Ok);
+    ASSERT_EQ(w.build(), ecs::EStatus::Ok);
     ASSERT_NE(w.singleton<Time>(), nullptr);
     EXPECT_FLOAT_EQ(w.singleton<Time>()->dt, 0.5f);
 }
 
-TEST(Singleton, RegisterSystemAfterBuildKeepsValue) {
+TEST(Singleton, RegisterSystemAfterBuildKeepsValue)
+{
     ecs::World w;
-    ASSERT_EQ(w.register_component<Time>(), ecs::Status::Ok);
-    ASSERT_EQ(w.build(), ecs::Status::Ok);
-    ASSERT_EQ(w.set_singleton<Time>({0.25f}), ecs::Status::Ok);
-    EXPECT_EQ(w.register_system<AfterBuildSys>(), ecs::Status::WorldNotBuilt);
-    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    ASSERT_EQ(w.register_component<Time>(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.build(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.set_singleton<Time>({0.25f}), ecs::EStatus::Ok);
+    EXPECT_EQ(w.register_system<AfterBuildSys>(), ecs::EStatus::WorldNotBuilt);
+    ASSERT_EQ(w.update(0.016f), ecs::EStatus::Ok);
     ASSERT_NE(w.singleton<Time>(), nullptr);
     EXPECT_FLOAT_EQ(w.singleton<Time>()->dt, 0.25f);
 }

@@ -1,0 +1,30 @@
+#pragma once
+
+#include <ecs/World.hpp>
+
+#include <cstdint>
+
+namespace ecs
+{
+
+class World::CommandSink
+{
+public:
+    explicit CommandSink(World& world) noexcept
+        : world_(&world)
+    {
+    }
+
+    Entity create();
+    EStatus destroy(Entity entity);
+    EStatus add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);
+    EStatus remove(Entity entity, ComponentTypeId type);
+    EStatus set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
+    EStatus remove_singleton(ComponentTypeId type);
+    void note_pending(Entity pending, Entity real);
+
+private:
+    World* world_ = nullptr;
+};
+
+} // namespace ecs

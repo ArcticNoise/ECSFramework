@@ -1,68 +1,84 @@
 #include "world_impl.hpp"
 
-namespace ecs {
+namespace ecs
+{
 
 thread_local const ComponentTypeId* t_query_excludes = nullptr;
 thread_local std::size_t t_query_exclude_count = 0;
 thread_local std::vector<ModifiedMark>* t_modified = nullptr;
 
 World::World(WorldConfig config)
-    : impl_(std::make_unique<Impl>(config)) {}
+    : impl_(std::make_unique<Impl>(config))
+{
+}
 
 World::World(World&&) noexcept = default;
 World& World::operator=(World&&) noexcept = default;
 World::~World() = default;
 
-Status World::build() {
+EStatus World::build()
+{
     impl_->last_error_.clear();
-    const Status s = impl_->components_.build();
-    if (s != Status::Ok) {
+    const EStatus s = impl_->components_.build();
+    if (s != EStatus::Ok)
+    {
         return s;
     }
     impl_->refresh_store_infos();
     impl_->refresh_singletons();
 
     std::vector<std::size_t> order(impl_->systems_.size());
-    for (std::size_t i = 0; i < order.size(); ++i) {
+    for (std::size_t i = 0; i < order.size(); ++i)
+    {
         order[i] = i;
     }
-    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        return std::string_view(impl_->systems_[a].name) <
-               std::string_view(impl_->systems_[b].name);
-    });
-    for (std::size_t i = 0; i < order.size(); ++i) {
+    std::sort(order.begin(),
+              order.end(),
+              [&](std::size_t a, std::size_t b) {
+                  return std::string_view(impl_->systems_[a].name) <
+                         std::string_view(impl_->systems_[b].name);
+              });
+    for (std::size_t i = 0; i < order.size(); ++i)
+    {
         impl_->systems_[order[i]].id = static_cast<SystemId>(i);
     }
 
-    auto resolve_keys = [&](const std::vector<const void*>& keys,
-                            std::vector<ComponentTypeId>& out) {
+    auto resolve_keys = [&](const std::vector<const void*>& keys, std::vector<ComponentTypeId>& out)
+    {
         out.clear();
         out.reserve(keys.size());
-        for (const void* key : keys) {
+        for (const void* key : keys)
+        {
             const auto info = impl_->components_.type_info(key);
-            if (!info.has_value()) {
+            if (!info.has_value())
+            {
                 continue;
             }
-            if (has_flag(info.value().flags, ComponentFlags::Singleton)) {
+            if (has_flag(info.value().flags, EComponentFlags::Singleton))
+            {
                 continue;
             }
             out.push_back(info.value().id);
         }
     };
-    auto resolve_access = [&](const std::vector<const void*>& keys,
-                              std::vector<ComponentTypeId>& out) {
+    auto resolve_access =
+        [&](const std::vector<const void*>& keys, std::vector<ComponentTypeId>& out)
+    {
         out.clear();
         out.reserve(keys.size());
-        for (const void* key : keys) {
+        for (const void* key : keys)
+        {
             const auto info = impl_->components_.type_info(key);
-            if (!info.has_value()) {
+            if (!info.has_value())
+            {
                 continue;
             }
             out.push_back(info.value().id);
         }
         Impl::sort_unique(out);
     };
-    for (Impl::SystemRecord& rec : impl_->systems_) {
+    for (Impl::SystemRecord& rec : impl_->systems_)
+    {
         resolve_keys(rec.write_keys, rec.writes);
         resolve_keys(rec.read_keys, rec.reads);
         resolve_keys(rec.exclude_keys, rec.excludes);
@@ -70,7 +86,8 @@ Status World::build() {
 
     std::vector<detail::ScheduleEntry> entries;
     entries.reserve(impl_->systems_.size());
-    for (std::size_t i = 0; i < impl_->systems_.size(); ++i) {
+    for (std::size_t i = 0; i < impl_->systems_.size(); ++i)
+    {
         const Impl::SystemRecord& rec = impl_->systems_[i];
         detail::ScheduleEntry entry;
         entry.id = rec.id;
@@ -78,19 +95,23 @@ Status World::build() {
         entry.index = i;
         entry.name = rec.name;
         entry.depends_on.reserve(rec.depends_on_keys.size());
-        for (const void* key : rec.depends_on_keys) {
+        for (const void* key : rec.depends_on_keys)
+        {
             bool found = false;
-            for (const Impl::SystemRecord& other : impl_->systems_) {
-                if (other.key == key) {
+            for (const Impl::SystemRecord& other : impl_->systems_)
+            {
+                if (other.key == key)
+                {
                     entry.depends_on.push_back(other.id);
                     found = true;
                     break;
                 }
             }
-            if (!found) {
+            if (!found)
+            {
                 impl_->built_ = false;
                 impl_->scheduler_.clear();
-                return Status::InvalidSystem;
+                return EStatus::InvalidSystem;
             }
         }
         resolve_access(rec.write_keys, entry.writes);
@@ -99,24 +120,28 @@ Status World::build() {
     }
 
     std::vector<const char*> component_names(impl_->components_.type_count(), "");
-    for (std::size_t i = 0; i < component_names.size(); ++i) {
+    for (std::size_t i = 0; i < component_names.size(); ++i)
+    {
         component_names[i] = impl_->components_.name_at(i);
     }
-    const Status baked = impl_->scheduler_.bake(std::move(entries),
-                                                impl_->config_.strict_unspecified_conflicts,
-                                                component_names);
-    if (baked != Status::Ok) {
+    const EStatus baked = impl_->scheduler_.bake(std::move(entries),
+                                                 impl_->config_.strict_unspecified_conflicts,
+                                                 component_names);
+    if (baked != EStatus::Ok)
+    {
         impl_->last_error_ = impl_->scheduler_.last_error();
         impl_->built_ = false;
         return baked;
     }
     impl_->built_ = true;
-    return Status::Ok;
+    return EStatus::Ok;
 }
 
-void World::run_system_job(void* user) {
+void World::run_system_job(void* user)
+{
     auto* job = static_cast<Impl::SystemJob*>(user);
-    if (job == nullptr || job->world == nullptr || job->commands == nullptr) {
+    if (job == nullptr || job->world == nullptr || job->commands == nullptr)
+    {
         return;
     }
     job->commands->clear();
@@ -124,11 +149,13 @@ void World::run_system_job(void* user) {
     t_modified = job->modified;
     t_query_excludes = job->excludes;
     t_query_exclude_count = job->exclude_count;
-    if (t_modified != nullptr) {
+    if (t_modified != nullptr)
+    {
         t_modified->clear();
     }
     SystemContext ctx(*job->world, job->dt);
-    if (job->update != nullptr && job->instance != nullptr) {
+    if (job->update != nullptr && job->instance != nullptr)
+    {
         job->update(job->instance, ctx);
     }
     t_query_excludes = nullptr;
@@ -137,24 +164,30 @@ void World::run_system_job(void* user) {
     Impl::t_commands = nullptr;
 }
 
-Status World::update(float dt) {
+EStatus World::update(float dt)
+{
     impl_->dt_ = dt;
-    if (!impl_->built_) {
-        const Status s = build();
-        if (s != Status::Ok) {
+    if (!impl_->built_)
+    {
+        const EStatus s = build();
+        if (s != EStatus::Ok)
+        {
             return s;
         }
     }
     impl_->in_update_ = true;
-    Status drain_status = drain_observers();
-    if (drain_status != Status::Ok) {
+    EStatus drain_status = drain_observers();
+    if (drain_status != EStatus::Ok)
+    {
         impl_->in_update_ = false;
         return drain_status;
     }
     const std::uint32_t threads = impl_->resolved_threads();
-    for (const auto& wave : impl_->scheduler_.waves()) {
+    for (const auto& wave : impl_->scheduler_.waves())
+    {
         std::vector<Impl::SystemJob> jobs(wave.systems.size());
-        for (std::size_t i = 0; i < wave.systems.size(); ++i) {
+        for (std::size_t i = 0; i < wave.systems.size(); ++i)
+        {
             Impl::SystemRecord& rec = impl_->systems_[wave.systems[i].index];
             rec.commands.clear();
             rec.commands.set_pending_origin(rec.id);
@@ -170,24 +203,32 @@ Status World::update(float dt) {
         }
 
         bool declared_access = false;
-        for (const auto& entry : wave.systems) {
+        for (const auto& entry : wave.systems)
+        {
             const Impl::SystemRecord& rec = impl_->systems_[entry.index];
-            if (!rec.write_keys.empty() || !rec.read_keys.empty()) {
+            if (!rec.write_keys.empty() || !rec.read_keys.empty())
+            {
                 declared_access = true;
                 break;
             }
         }
         const bool parallel = threads > 1 && wave.systems.size() > 1 && declared_access;
-        if (!parallel) {
-            for (Impl::SystemJob& job : jobs) {
+        if (!parallel)
+        {
+            for (Impl::SystemJob& job : jobs)
+            {
                 run_system_job(&job);
             }
-        } else {
-            if (!impl_->thread_pool_) {
+        }
+        else
+        {
+            if (!impl_->thread_pool_)
+            {
                 impl_->thread_pool_ = std::make_unique<detail::ThreadPool>(threads);
             }
             std::vector<detail::ThreadPool::Task> tasks(jobs.size());
-            for (std::size_t i = 0; i < jobs.size(); ++i) {
+            for (std::size_t i = 0; i < jobs.size(); ++i)
+            {
                 tasks[i].fn = &World::run_system_job;
                 tasks[i].user = &jobs[i];
             }
@@ -197,14 +238,17 @@ Status World::update(float dt) {
         Impl::t_commands = nullptr;
         impl_->current_commands_ = nullptr;
         ++impl_->defer_observer_drain_;
-        for (const auto& entry : wave.systems) {
+        for (const auto& entry : wave.systems)
+        {
             Impl::SystemRecord& rec = impl_->systems_[entry.index];
             static_cast<void>(play_commands(&rec.commands));
             rec.commands.clear();
-            for (const ModifiedMark& m : rec.modified) {
+            for (const ModifiedMark& m : rec.modified)
+            {
                 impl_->modified_.push_back(m);
                 if (m.entity.index != 0 && m.entity.index < impl_->locations_.size() &&
-                    impl_->pool_.alive(m.entity)) {
+                    impl_->pool_.alive(m.entity))
+                {
                     const Impl::Location& loc = impl_->locations_[m.entity.index];
                     impl_->store_.set_dirty(loc.archetype, loc.row, true);
                 }
@@ -213,7 +257,8 @@ Status World::update(float dt) {
         }
         --impl_->defer_observer_drain_;
         drain_status = drain_observers();
-        if (drain_status != Status::Ok) {
+        if (drain_status != EStatus::Ok)
+        {
             impl_->in_update_ = false;
             return drain_status;
         }
@@ -226,26 +271,31 @@ Status World::update(float dt) {
     drain_status = drain_observers();
     impl_->stripping_ = false;
     impl_->in_update_ = false;
-    if (drain_status != Status::Ok) {
+    if (drain_status != EStatus::Ok)
+    {
         return drain_status;
     }
     ++impl_->frame_;
-    return Status::Ok;
+    return EStatus::Ok;
 }
 
-const char* World::last_error() const {
+const char* World::last_error() const
+{
     return impl_->last_error_.c_str();
 }
 
-FrameIndex World::frame() const {
+FrameIndex World::frame() const
+{
     return impl_->frame_;
 }
 
-void World::begin_frame() {
+void World::begin_frame()
+{
     impl_->commands_.clear();
 }
 
-void World::end_frame() {
+void World::end_frame()
+{
     static_cast<void>(play_commands(&impl_->commands_));
     impl_->commands_.clear();
 }

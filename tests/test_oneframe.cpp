@@ -1,40 +1,47 @@
-#include <ecs/world.hpp>
+#include <ecs/World.hpp>
+#include <ecs/macros.hpp>
 
 #include <gtest/gtest.h>
 
-struct Hit {
+struct Hit
+{
     int dmg;
 };
 ECS_COMPONENT_ONEFRAME(Hit);
-struct FrameEvt {
+struct FrameEvt
+{
     int n;
 };
 ECS_COMPONENT_ONEFRAME_SINGLETON(FrameEvt);
 
-struct Position {
+struct Position
+{
     float x, y, z;
 };
 ECS_COMPONENT(Position);
 
-static ecs::World make() {
+static ecs::World make()
+{
     ecs::World w;
     w.register_component<Position>();
     w.build();
     return w;
 }
 
-TEST(OneFrame, RemovedAtEndOfUpdate) {
+TEST(OneFrame, RemovedAtEndOfUpdate)
+{
     ecs::World w;
     w.register_component<Hit>();
     w.build();
     auto e = w.create();
-    ASSERT_EQ(w.add<Hit>(e, {5}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<Hit>(e, {5}), ecs::EStatus::Ok);
     EXPECT_TRUE(w.has<Hit>(e));
-    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    ASSERT_EQ(w.update(0.016f), ecs::EStatus::Ok);
     EXPECT_FALSE(w.has<Hit>(e));
 }
 
-TEST(OneFrame, SingletonRemovedAtEndOfUpdate) {
+TEST(OneFrame, SingletonRemovedAtEndOfUpdate)
+{
     ecs::World w;
     w.register_component<FrameEvt>();
     w.build();
@@ -43,7 +50,8 @@ TEST(OneFrame, SingletonRemovedAtEndOfUpdate) {
     EXPECT_FALSE(w.has_singleton<FrameEvt>());
 }
 
-TEST(OneFrame, RegularComponentSurvives) {
+TEST(OneFrame, RegularComponentSurvives)
+{
     auto w = make();
     auto e = w.create();
     w.add<Position>(e, {1, 2, 3});
@@ -51,9 +59,10 @@ TEST(OneFrame, RegularComponentSurvives) {
     EXPECT_TRUE(w.has<Position>(e));
 }
 
-TEST(OneFrame, ZeroEntitiesNoCrash) {
+TEST(OneFrame, ZeroEntitiesNoCrash)
+{
     ecs::World w;
     w.register_component<Hit>();
     w.build();
-    EXPECT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_EQ(w.update(0.016f), ecs::EStatus::Ok);
 }

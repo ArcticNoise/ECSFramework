@@ -1,22 +1,41 @@
 #pragma once
 
-#include <ecs/component.hpp>
-#include <ecs/config.hpp>
-#include <ecs/entity.hpp>
-#include <ecs/observer.hpp>
-#include <ecs/query.hpp>
-#include <ecs/status.hpp>
-#include <ecs/system.hpp>
+#include <ecs/ComponentTraits.hpp>
+#include <ecs/ComponentTypeId.hpp>
+#include <ecs/EComponentFlags.hpp>
+#include <ecs/EPhase.hpp>
+#include <ecs/EStatus.hpp>
+#include <ecs/Entity.hpp>
+#include <ecs/EntityIndex.hpp>
+#include <ecs/FrameIndex.hpp>
+#include <ecs/OnAdded.hpp>
+#include <ecs/OnModified.hpp>
+#include <ecs/OnRemoved.hpp>
+#include <ecs/Query.hpp>
+#include <ecs/QueryTerm.hpp>
+#include <ecs/Result.hpp>
+#include <ecs/SystemContext.hpp>
+#include <ecs/SystemDependsOn.hpp>
+#include <ecs/SystemExcludes.hpp>
+#include <ecs/SystemForEachType.hpp>
+#include <ecs/SystemId.hpp>
+#include <ecs/SystemReads.hpp>
+#include <ecs/SystemTraits.hpp>
+#include <ecs/SystemWrites.hpp>
+#include <ecs/WorldConfig.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
 
-namespace ecs {
+namespace ecs
+{
 
-class World {
+class World
+{
 public:
     explicit World(WorldConfig config = {});
     World(const World&) = delete;
@@ -26,26 +45,11 @@ public:
     ~World();
 
     class TestAccess;
-
-    class CommandSink {
-    public:
-        explicit CommandSink(World& world) noexcept
-            : world_(&world) {}
-
-        Entity create();
-        Status destroy(Entity entity);
-        Status add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);
-        Status remove(Entity entity, ComponentTypeId type);
-        Status set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
-        Status remove_singleton(ComponentTypeId type);
-        void note_pending(Entity pending, Entity real);
-
-    private:
-        World* world_ = nullptr;
-    };
+    class CommandSink;
 
     template <typename T>
-    Status register_component() {
+    EStatus register_component()
+    {
         static_assert(std::is_trivially_copyable_v<T>);
         static_assert(std::is_trivially_destructible_v<T>);
         return register_component_impl(component_type_key<T>(),
@@ -56,7 +60,8 @@ public:
     }
 
     template <typename T>
-    Status register_system() {
+    EStatus register_system()
+    {
         static_assert(std::is_default_constructible_v<T>);
         static_assert(requires(T& sys, SystemContext& ctx) { sys.update(ctx); });
 
@@ -74,22 +79,30 @@ public:
         std::size_t ne = 0;
         std::size_t nd = 0;
 
-        SystemForEachType<WritesT>::apply([&](auto tag) {
-            using C = typename decltype(tag)::type;
-            write_keys[nw++] = component_type_key<C>();
-        });
-        SystemForEachType<ReadsT>::apply([&](auto tag) {
-            using C = typename decltype(tag)::type;
-            read_keys[nr++] = component_type_key<C>();
-        });
-        SystemForEachType<ExcludesT>::apply([&](auto tag) {
-            using C = typename decltype(tag)::type;
-            exclude_keys[ne++] = component_type_key<C>();
-        });
-        SystemForEachType<DependsT>::apply([&](auto tag) {
-            using S = typename decltype(tag)::type;
-            depend_keys[nd++] = system_type_key<S>();
-        });
+        SystemForEachType<WritesT>::apply(
+            [&](auto tag)
+            {
+                using C = typename decltype(tag)::type;
+                write_keys[nw++] = component_type_key<C>();
+            });
+        SystemForEachType<ReadsT>::apply(
+            [&](auto tag)
+            {
+                using C = typename decltype(tag)::type;
+                read_keys[nr++] = component_type_key<C>();
+            });
+        SystemForEachType<ExcludesT>::apply(
+            [&](auto tag)
+            {
+                using C = typename decltype(tag)::type;
+                exclude_keys[ne++] = component_type_key<C>();
+            });
+        SystemForEachType<DependsT>::apply(
+            [&](auto tag)
+            {
+                using S = typename decltype(tag)::type;
+                depend_keys[nd++] = system_type_key<S>();
+            });
 
         SystemRegDesc desc{};
         desc.type_key = system_type_key<T>();
@@ -111,30 +124,33 @@ public:
         return register_system_impl(desc);
     }
 
-    Status build();
-    Status update(float dt);
+    EStatus build();
+    EStatus update(float dt);
     [[nodiscard]] const char* last_error() const;
     [[nodiscard]] FrameIndex frame() const;
 
     template <typename T>
-    [[nodiscard]] Result<ComponentTypeId> component_id() const {
+    [[nodiscard]] Result<ComponentTypeId> component_id() const
+    {
         return component_id_impl(component_type_key<T>());
     }
 
     template <typename T>
-    [[nodiscard]] Result<SystemId> system_id() const {
+    [[nodiscard]] Result<SystemId> system_id() const
+    {
         return system_id_impl(system_type_key<T>());
     }
 
     [[nodiscard]] Entity create();
-    Status destroy(Entity entity);
+    EStatus destroy(Entity entity);
     [[nodiscard]] bool alive(Entity entity) const;
     [[nodiscard]] const WorldConfig& config() const;
     [[nodiscard]] EntityIndex living_count() const;
     [[nodiscard]] std::uint64_t state_hash() const;
 
     template <typename T>
-    Status add(Entity entity, const T& value = {}) {
+    EStatus add(Entity entity, const T& value = {})
+    {
         return add_impl(entity,
                         component_type_key<T>(),
                         &value,
@@ -142,7 +158,8 @@ public:
     }
 
     template <typename T>
-    Status set(Entity entity, const T& value) {
+    EStatus set(Entity entity, const T& value)
+    {
         return set_impl(entity,
                         component_type_key<T>(),
                         &value,
@@ -150,54 +167,64 @@ public:
     }
 
     template <typename T>
-    Status remove(Entity entity) {
+    EStatus remove(Entity entity)
+    {
         return remove_impl(entity, component_type_key<T>());
     }
 
     template <typename T>
-    [[nodiscard]] bool has(Entity entity) const {
+    [[nodiscard]] bool has(Entity entity) const
+    {
         return has_impl(entity, component_type_key<T>());
     }
 
     template <typename T>
-    [[nodiscard]] const T* get(Entity entity) const {
+    [[nodiscard]] const T* get(Entity entity) const
+    {
         return static_cast<const T*>(get_impl(entity, component_type_key<T>()));
     }
 
     template <typename T>
-    [[nodiscard]] T* get_mut(Entity entity) {
+    [[nodiscard]] T* get_mut(Entity entity)
+    {
         return static_cast<T*>(get_mut_impl(entity, component_type_key<T>()));
     }
 
     template <typename T>
-    Status set_singleton(const T& value) {
+    EStatus set_singleton(const T& value)
+    {
         return set_singleton_impl(component_type_key<T>(),
                                   &value,
                                   static_cast<std::uint32_t>(sizeof(T)));
     }
 
     template <typename T>
-    Status remove_singleton() {
+    EStatus remove_singleton()
+    {
         return remove_singleton_impl(component_type_key<T>());
     }
 
     template <typename T>
-    [[nodiscard]] bool has_singleton() const {
+    [[nodiscard]] bool has_singleton() const
+    {
         return has_singleton_impl(component_type_key<T>());
     }
 
     template <typename T>
-    [[nodiscard]] const T* singleton() const {
+    [[nodiscard]] const T* singleton() const
+    {
         return static_cast<const T*>(singleton_impl(component_type_key<T>()));
     }
 
     template <typename T>
-    [[nodiscard]] T* singleton_mut() {
+    [[nodiscard]] T* singleton_mut()
+    {
         return static_cast<T*>(singleton_mut_impl(component_type_key<T>()));
     }
 
     template <typename... Cs>
-    Query<Cs...> query() {
+    Query<Cs...> query()
+    {
         return Query<Cs...>(this);
     }
 
@@ -208,7 +235,8 @@ public:
     void query_each(Fn&& fn);
 
     template <typename Event, typename Fn>
-    Status observer(Fn&& fn) {
+    EStatus observer(Fn&& fn)
+    {
         using Traits = observer_event_traits<Event>;
         using C = typename Traits::component;
         using D = std::decay_t<Fn>;
@@ -228,7 +256,8 @@ public:
 private:
     class Commands;
 
-    enum class ObserverKind : std::uint8_t {
+    enum class EObserverKind : std::uint8_t
+    {
         Added = 0,
         Modified = 1,
         Removed = 2,
@@ -238,27 +267,31 @@ private:
     struct observer_event_traits;
 
     template <typename T>
-    struct observer_event_traits<OnAdded<T>> {
+    struct observer_event_traits<OnAdded<T>>
+    {
         using component = T;
-        static constexpr ObserverKind kind = ObserverKind::Added;
+        static constexpr EObserverKind kind = EObserverKind::Added;
     };
 
     template <typename T>
-    struct observer_event_traits<OnModified<T>> {
+    struct observer_event_traits<OnModified<T>>
+    {
         using component = T;
-        static constexpr ObserverKind kind = ObserverKind::Modified;
+        static constexpr EObserverKind kind = EObserverKind::Modified;
     };
 
     template <typename T>
-    struct observer_event_traits<OnRemoved<T>> {
+    struct observer_event_traits<OnRemoved<T>>
+    {
         using component = T;
-        static constexpr ObserverKind kind = ObserverKind::Removed;
+        static constexpr EObserverKind kind = EObserverKind::Removed;
     };
 
-    struct SystemRegDesc {
+    struct SystemRegDesc
+    {
         const void* type_key = nullptr;
         const char* name = "";
-        Phase phase = Phase::Update;
+        EPhase phase = EPhase::Update;
         std::uint32_t size = 0;
         std::uint32_t align = 0;
         void (*construct)(void*) = nullptr;
@@ -274,7 +307,8 @@ private:
         std::size_t depends_on_count = 0;
     };
 
-    struct QueryIds {
+    struct QueryIds
+    {
         const ComponentTypeId* writes = nullptr;
         std::size_t write_count = 0;
         const ComponentTypeId* reads = nullptr;
@@ -301,39 +335,46 @@ private:
                                          std::size_t& exclude_count) const;
 
     template <typename T>
-    static const void* component_type_key() {
+    static const void* component_type_key()
+    {
         static const char key{};
         return &key;
     }
 
     template <typename T>
-    static const void* system_type_key() {
+    static const void* system_type_key()
+    {
         static const char key{};
         return &key;
     }
 
     template <typename T>
-    static void system_construct(void* p) {
+    static void system_construct(void* p)
+    {
         ::new (p) T();
     }
 
     template <typename T>
-    static void system_destruct(void* p) {
+    static void system_destruct(void* p)
+    {
         static_cast<T*>(p)->~T();
     }
 
     template <typename T>
-    static void system_call_update(void* p, SystemContext& ctx) {
+    static void system_call_update(void* p, SystemContext& ctx)
+    {
         static_cast<T*>(p)->update(ctx);
     }
 
     template <typename D, typename C>
-    static void observer_invoke(void* fn, Entity e, const void* bytes) {
+    static void observer_invoke(void* fn, Entity e, const void* bytes)
+    {
         (*static_cast<D*>(fn))(e, *static_cast<const C*>(bytes));
     }
 
     template <typename D>
-    static void observer_destroy(void* fn) {
+    static void observer_destroy(void* fn)
+    {
         static_cast<D*>(fn)->~D();
         const std::size_t align = alignof(D) == 0 ? 1 : alignof(D);
         ::operator delete(fn, std::align_val_t{align});
@@ -348,47 +389,47 @@ private:
     template <typename Term, typename... Rest, typename Fn, typename... Acc>
     void query_invoke_term(Fn&& fn, Entity e, std::uint32_t arch, std::uint32_t row, Acc&&... acc);
 
-    Status observer_impl(ObserverKind kind,
-                         const void* type_key,
-                         void* fn,
-                         void (*invoke)(void*, Entity, const void*),
-                         void (*destroy)(void*));
+    EStatus observer_impl(EObserverKind kind,
+                          const void* type_key,
+                          void* fn,
+                          void (*invoke)(void*, Entity, const void*),
+                          void (*destroy)(void*));
     void mark_modified(Entity entity, ComponentTypeId type);
     void mark_modified_at(std::uint32_t archetype, std::uint32_t row, ComponentTypeId type);
     void after_query_each();
-    Status drain_observers();
+    EStatus drain_observers();
 
-    Status register_component_desc(const char* name,
-                                   std::uint32_t size,
-                                   std::uint32_t align,
-                                   ComponentFlags flags);
-    Status register_component_impl(const void* type_key,
-                                   const char* name,
-                                   ComponentFlags flags,
-                                   std::uint32_t size,
-                                   std::uint32_t align);
+    EStatus register_component_desc(const char* name,
+                                    std::uint32_t size,
+                                    std::uint32_t align,
+                                    EComponentFlags flags);
+    EStatus register_component_impl(const void* type_key,
+                                    const char* name,
+                                    EComponentFlags flags,
+                                    std::uint32_t size,
+                                    std::uint32_t align);
     Result<ComponentTypeId> component_id_impl(const void* type_key) const;
-    Status register_system_impl(const SystemRegDesc& desc);
+    EStatus register_system_impl(const SystemRegDesc& desc);
     Result<SystemId> system_id_impl(const void* type_key) const;
     Entity reserve_entity();
-    Status commit_reserved(Entity entity);
+    EStatus commit_reserved(Entity entity);
     void note_pending(Entity pending, Entity real);
     void forget_pending_for(Entity real);
     [[nodiscard]] Entity resolve_pending(Entity entity) const;
-    Status context_add(Commands* commands,
-                       Entity entity,
-                       const void* type_key,
-                       const void* bytes,
-                       std::uint32_t size);
-    Status context_remove(Commands* commands, Entity entity, const void* type_key);
-    Status add_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size);
-    Status set_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size);
-    Status remove_impl(Entity entity, const void* type_key);
+    EStatus context_add(Commands* commands,
+                        Entity entity,
+                        const void* type_key,
+                        const void* bytes,
+                        std::uint32_t size);
+    EStatus context_remove(Commands* commands, Entity entity, const void* type_key);
+    EStatus add_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size);
+    EStatus set_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size);
+    EStatus remove_impl(Entity entity, const void* type_key);
     bool has_impl(Entity entity, const void* type_key) const;
     const void* get_impl(Entity entity, const void* type_key) const;
     void* get_mut_impl(Entity entity, const void* type_key);
-    Status set_singleton_impl(const void* type_key, const void* bytes, std::uint32_t size);
-    Status remove_singleton_impl(const void* type_key);
+    EStatus set_singleton_impl(const void* type_key, const void* bytes, std::uint32_t size);
+    EStatus remove_singleton_impl(const void* type_key);
     bool has_singleton_impl(const void* type_key) const;
     const void* singleton_impl(const void* type_key) const;
     void* singleton_mut_impl(const void* type_key);
@@ -396,33 +437,38 @@ private:
     static void run_system_job(void* user);
     void begin_frame();
     void end_frame();
-    Status play_commands(Commands* commands);
-    Status apply_add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);
-    Status apply_remove(Entity entity, ComponentTypeId type);
-    Status apply_set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
-    Status apply_remove_singleton(ComponentTypeId type);
+    EStatus play_commands(Commands* commands);
+    EStatus apply_add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);
+    EStatus apply_remove(Entity entity, ComponentTypeId type);
+    EStatus apply_set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
+    EStatus apply_remove_singleton(ComponentTypeId type);
 
     class Impl;
     std::unique_ptr<Impl> impl_;
 };
 
 template <typename Term>
-decltype(auto) World::query_fetch_ref(std::uint32_t arch, std::uint32_t row) {
+decltype(auto) World::query_fetch_ref(std::uint32_t arch, std::uint32_t row)
+{
     using Traits = QueryTerm<Term>;
     using C = typename Traits::component;
     ComponentTypeId id = 0;
     static_cast<void>(query_resolve_type(component_type_key<C>(), id));
     void* ptr = query_component_ptr(arch, row, id);
-    if constexpr (Traits::is_const) {
+    if constexpr (Traits::is_const)
+    {
         return *static_cast<const C*>(ptr);
-    } else {
+    }
+    else
+    {
         mark_modified_at(arch, row, id);
         return *static_cast<C*>(ptr);
     }
 }
 
 template <typename... Cs, typename Fn, typename... Acc>
-void World::query_invoke(Fn&& fn, Entity e, std::uint32_t, std::uint32_t, Acc&&... acc) {
+void World::query_invoke(Fn&& fn, Entity e, std::uint32_t, std::uint32_t, Acc&&... acc)
+{
     fn(e, std::forward<Acc>(acc)...);
 }
 
@@ -431,25 +477,34 @@ void World::query_invoke_term(Fn&& fn,
                               Entity e,
                               std::uint32_t arch,
                               std::uint32_t row,
-                              Acc&&... acc) {
-    if constexpr (QueryTerm<Term>::is_exclude) {
-        if constexpr (sizeof...(Rest) == 0) {
+                              Acc&&... acc)
+{
+    if constexpr (QueryTerm<Term>::is_exclude)
+    {
+        if constexpr (sizeof...(Rest) == 0)
+        {
             query_invoke<Rest...>(std::forward<Fn>(fn), e, arch, row, std::forward<Acc>(acc)...);
-        } else {
+        }
+        else
+        {
             query_invoke_term<Rest...>(std::forward<Fn>(fn),
                                        e,
                                        arch,
                                        row,
                                        std::forward<Acc>(acc)...);
         }
-    } else if constexpr (sizeof...(Rest) == 0) {
+    }
+    else if constexpr (sizeof...(Rest) == 0)
+    {
         query_invoke<Rest...>(std::forward<Fn>(fn),
                               e,
                               arch,
                               row,
                               std::forward<Acc>(acc)...,
                               query_fetch_ref<Term>(arch, row));
-    } else {
+    }
+    else
+    {
         query_invoke_term<Rest...>(std::forward<Fn>(fn),
                                    e,
                                    arch,
@@ -465,22 +520,30 @@ bool World::collect_query_ids(ComponentTypeId* writes,
                               ComponentTypeId* reads,
                               std::size_t& read_count,
                               ComponentTypeId* excludes,
-                              std::size_t& exclude_count) const {
+                              std::size_t& exclude_count) const
+{
     bool resolved = true;
-    auto collect = [&](auto tag) {
+    auto collect = [&](auto tag)
+    {
         using Term = typename decltype(tag)::type;
         using Traits = QueryTerm<Term>;
         using C = typename Traits::component;
         ComponentTypeId id = 0;
-        if (!query_resolve_type(component_type_key<C>(), id)) {
+        if (!query_resolve_type(component_type_key<C>(), id))
+        {
             resolved = false;
             return;
         }
-        if constexpr (Traits::is_exclude) {
+        if constexpr (Traits::is_exclude)
+        {
             excludes[exclude_count++] = id;
-        } else if constexpr (Traits::is_const) {
+        }
+        else if constexpr (Traits::is_const)
+        {
             reads[read_count++] = id;
-        } else {
+        }
+        else
+        {
             writes[write_count++] = id;
         }
     };
@@ -489,14 +552,16 @@ bool World::collect_query_ids(ComponentTypeId* writes,
 }
 
 template <typename... Cs>
-std::size_t World::query_count() const {
+std::size_t World::query_count() const
+{
     ComponentTypeId writes[sizeof...(Cs) + 1]{};
     ComponentTypeId reads[sizeof...(Cs) + 1]{};
     ComponentTypeId excludes[sizeof...(Cs) + 1]{};
     std::size_t nw = 0;
     std::size_t nr = 0;
     std::size_t ne = 0;
-    if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne)) {
+    if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne))
+    {
         return 0;
     }
 
@@ -511,14 +576,16 @@ std::size_t World::query_count() const {
 }
 
 template <typename... Cs, typename Fn>
-void World::query_each(Fn&& fn) {
+void World::query_each(Fn&& fn)
+{
     ComponentTypeId writes[sizeof...(Cs) + 1]{};
     ComponentTypeId reads[sizeof...(Cs) + 1]{};
     ComponentTypeId excludes[sizeof...(Cs) + 1]{};
     std::size_t nw = 0;
     std::size_t nr = 0;
     std::size_t ne = 0;
-    if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne)) {
+    if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne))
+    {
         return;
     }
 
@@ -531,18 +598,23 @@ void World::query_each(Fn&& fn) {
     ids.exclude_count = ne;
 
     using FnStore = std::remove_reference_t<Fn>;
-    struct Ctx {
+    struct Ctx
+    {
         FnStore* fn;
         World* world;
     };
     Ctx ctx{&fn, this};
     query_visit_ids(
         ids,
-        [](Entity e, std::uint32_t arch, std::uint32_t row, void* user) {
+        [](Entity e, std::uint32_t arch, std::uint32_t row, void* user)
+        {
             auto* c = static_cast<Ctx*>(user);
-            if constexpr (sizeof...(Cs) == 0) {
+            if constexpr (sizeof...(Cs) == 0)
+            {
                 c->world->template query_invoke<Cs...>(*c->fn, e, arch, row);
-            } else {
+            }
+            else
+            {
                 c->world->template query_invoke_term<Cs...>(*c->fn, e, arch, row);
             }
         },
@@ -551,45 +623,56 @@ void World::query_each(Fn&& fn) {
 }
 
 template <typename... Cs>
-std::size_t Query<Cs...>::count() const {
+std::size_t Query<Cs...>::count() const
+{
     return world_ == nullptr ? 0 : world_->template query_count<Cs...>();
 }
 
 template <typename... Cs>
 template <typename Fn>
-void Query<Cs...>::each(Fn&& fn) const {
-    if (world_ != nullptr) {
+void Query<Cs...>::each(Fn&& fn) const
+{
+    if (world_ != nullptr)
+    {
         world_->template query_each<Cs...>(std::forward<Fn>(fn));
     }
 }
 
-inline FrameIndex SystemContext::frame() const {
+inline FrameIndex SystemContext::frame() const
+{
     return world_ != nullptr ? world_->frame() : 0;
 }
 
-inline Entity SystemContext::create() {
+inline Entity SystemContext::create()
+{
     return world_ != nullptr ? world_->create() : kNullEntity;
 }
 
-inline Status SystemContext::destroy(Entity entity) {
-    if (world_ == nullptr) {
-        return Status::Internal;
+inline EStatus SystemContext::destroy(Entity entity)
+{
+    if (world_ == nullptr)
+    {
+        return EStatus::Internal;
     }
     return world_->destroy(entity);
 }
 
 template <typename T>
-Status SystemContext::add(Entity entity, const T& value) {
-    if (world_ == nullptr) {
-        return Status::Internal;
+EStatus SystemContext::add(Entity entity, const T& value)
+{
+    if (world_ == nullptr)
+    {
+        return EStatus::Internal;
     }
     return world_->add<T>(entity, value);
 }
 
 template <typename T>
-Status SystemContext::remove(Entity entity) {
-    if (world_ == nullptr) {
-        return Status::Internal;
+EStatus SystemContext::remove(Entity entity)
+{
+    if (world_ == nullptr)
+    {
+        return EStatus::Internal;
     }
     return world_->remove<T>(entity);
 }

@@ -1,32 +1,36 @@
 #pragma once
 
-#include <ecs/component.hpp>
-#include <ecs/entity.hpp>
-#include <ecs/status.hpp>
+#include <ecs/ComponentTypeId.hpp>
+#include <ecs/EComponentFlags.hpp>
+#include <ecs/EStatus.hpp>
+#include <ecs/Result.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
-namespace ecs::detail {
+namespace ecs::detail
+{
 
 inline constexpr std::size_t kMaxComponentTypes = 65535;
 
-class ComponentRegistry {
+class ComponentRegistry
+{
 public:
-    struct TypeInfo {
+    struct TypeInfo
+    {
         ComponentTypeId id = 0;
-        ComponentFlags flags = ComponentFlags::None;
+        EComponentFlags flags = EComponentFlags::None;
         std::uint32_t size = 0;
         std::uint32_t align = 0;
     };
 
-    Status register_type(const void* type_key,
-                         const char* name,
-                         ComponentFlags flags,
-                         std::uint32_t size,
-                         std::uint32_t align);
-    Status build();
+    EStatus register_type(const void* type_key,
+                          const char* name,
+                          EComponentFlags flags,
+                          std::uint32_t size,
+                          std::uint32_t align);
+    EStatus build();
     [[nodiscard]] Result<ComponentTypeId> id_of(const void* type_key) const;
     [[nodiscard]] Result<TypeInfo> type_info(const void* type_key) const;
     [[nodiscard]] std::size_t type_count() const;
@@ -35,10 +39,11 @@ public:
     void testing_pad_to(std::size_t count);
 
 private:
-    struct Entry {
+    struct Entry
+    {
         const void* key = nullptr;
         const char* name = "";
-        ComponentFlags flags = ComponentFlags::None;
+        EComponentFlags flags = EComponentFlags::None;
         ComponentTypeId id = 0;
         std::uint32_t size = 0;
         std::uint32_t align = 0;

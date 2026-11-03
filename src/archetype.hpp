@@ -2,7 +2,8 @@
 
 #include "chunk.hpp"
 
-#include <ecs/entity.hpp>
+#include <ecs/ComponentTypeId.hpp>
+#include <ecs/Entity.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -10,11 +11,13 @@
 #include <utility>
 #include <vector>
 
-namespace ecs::detail {
+namespace ecs::detail
+{
 
 using ArchetypeId = std::uint32_t;
 
-class ArchetypeStore {
+class ArchetypeStore
+{
 public:
     ArchetypeStore(std::uint32_t chunk_bytes, const ComponentInfo* infos, std::size_t info_count);
 
@@ -53,7 +56,8 @@ public:
     void clear_all_dirty();
 
 private:
-    struct Archetype {
+    struct Archetype
+    {
         ArchetypeId id = 0;
         std::vector<ComponentTypeId> signature;
         std::vector<ComponentInfo> components;

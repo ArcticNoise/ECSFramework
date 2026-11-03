@@ -1,27 +1,32 @@
 #pragma once
 
-#include <ecs/entity.hpp>
-#include <ecs/status.hpp>
-#include <ecs/world.hpp>
+#include <ecs/ComponentTypeId.hpp>
+#include <ecs/EStatus.hpp>
+#include <ecs/Entity.hpp>
+#include <ecs/EntityIndex.hpp>
+#include <ecs/SystemId.hpp>
+#include <ecs/World.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
 
-namespace ecs {
+namespace ecs
+{
 
-class World;
-
-namespace detail {
+namespace detail
+{
 
 inline constexpr EntityIndex kPendingFlag = 0x80000000u;
 
-[[nodiscard]] constexpr bool is_pending(Entity entity) {
+[[nodiscard]] constexpr bool is_pending(Entity entity)
+{
     return (entity.index & kPendingFlag) != 0;
 }
 
-class CommandBuffer {
+class CommandBuffer
+{
 public:
     Entity create(World& world);
     void destroy(Entity entity);
@@ -32,43 +37,51 @@ public:
     void set_pending_origin(SystemId origin);
 
     template <typename Sink>
-    Status playback(Sink& sink) {
+    EStatus playback(Sink& sink)
+    {
         realized_.clear();
-        statuses_.assign(commands_.size(), Status::Internal);
-        Status first = Status::Ok;
-        for (std::size_t i = 0; i < commands_.size(); ++i) {
+        statuses_.assign(commands_.size(), EStatus::Internal);
+        EStatus first = EStatus::Ok;
+        for (std::size_t i = 0; i < commands_.size(); ++i)
+        {
             const Command& cmd = commands_[i];
-            Status s = Status::Internal;
-            switch (cmd.kind) {
-            case Kind::Create: {
+            EStatus s = EStatus::Internal;
+            switch (cmd.kind)
+            {
+            case EKind::Create:
+            {
                 const Entity real = sink.create();
-                if (real.is_null()) {
-                    s = Status::CapacityExceeded;
-                } else {
+                if (real.is_null())
+                {
+                    s = EStatus::CapacityExceeded;
+                }
+                else
+                {
                     realized_.push_back({cmd.entity, real});
                     sink.note_pending(cmd.entity, real);
-                    s = Status::Ok;
+                    s = EStatus::Ok;
                 }
                 break;
             }
-            case Kind::Destroy:
+            case EKind::Destroy:
                 s = sink.destroy(remap(cmd.entity));
                 break;
-            case Kind::Add:
+            case EKind::Add:
                 s = sink.add(remap(cmd.entity), cmd.type, payload(cmd), cmd.size);
                 break;
-            case Kind::Remove:
+            case EKind::Remove:
                 s = sink.remove(remap(cmd.entity), cmd.type);
                 break;
-            case Kind::SetSingleton:
+            case EKind::SetSingleton:
                 s = sink.set_singleton(cmd.type, payload(cmd), cmd.size);
                 break;
-            case Kind::RemoveSingleton:
+            case EKind::RemoveSingleton:
                 s = sink.remove_singleton(cmd.type);
                 break;
             }
             statuses_[i] = s;
-            if (s != Status::Ok && first == Status::Ok) {
+            if (s != EStatus::Ok && first == EStatus::Ok)
+            {
                 first = s;
             }
         }
@@ -76,11 +89,12 @@ public:
     }
 
     [[nodiscard]] std::size_t size() const;
-    [[nodiscard]] Status status_at(std::size_t index) const;
+    [[nodiscard]] EStatus status_at(std::size_t index) const;
     void clear();
 
 private:
-    enum class Kind : std::uint8_t {
+    enum class EKind : std::uint8_t
+    {
         Create,
         Destroy,
         Add,
@@ -89,8 +103,9 @@ private:
         RemoveSingleton,
     };
 
-    struct Command {
-        Kind kind = Kind::Create;
+    struct Command
+    {
+        EKind kind = EKind::Create;
         Entity entity{};
         ComponentTypeId type = 0;
         std::uint32_t size = 0;
@@ -103,7 +118,7 @@ private:
 
     std::vector<Command> commands_;
     std::vector<std::byte> data_;
-    std::vector<Status> statuses_;
+    std::vector<EStatus> statuses_;
     std::vector<std::pair<Entity, Entity>> realized_;
     SystemId origin_ = 0;
     EntityIndex next_pending_ = 1;
@@ -112,6 +127,8 @@ private:
 
 } // namespace detail
 
-class World::Commands : public detail::CommandBuffer {};
+class World::Commands : public detail::CommandBuffer
+{
+};
 
 } // namespace ecs

@@ -23,7 +23,9 @@ world.build();
 world.update(dt);
 ```
 
-A system is a default-constructible type with `update(ecs::SystemContext&)`, a phase (`Early`, `Update`, or `Late`; default `Update`), and optional `DependsOn<...>`. Early is input, spawning, and structural setup. Update is the main simulation. Late is presentation, output, rendering-like consumers, and cleanup. Registration in this repository's tests is explicit `register_*`. Headers can also use `ECS_COMPONENT` / `ECS_SYSTEM`, and `ecs_generate_registration` can emit one sorted `ecs_register_all` translation unit.
+A system is a default-constructible type with `update(ecs::SystemContext&)`, a phase (`EPhase::Early`, `EPhase::Update`, or `EPhase::Late`; default `Update`), and optional `DependsOn<...>`. Early is input, spawning, and structural setup. Update is the main simulation. Late is presentation, output, rendering-like consumers, and cleanup. Registration in this repository's tests is explicit `register_*`. Headers can also use `ECS_COMPONENT` / `ECS_SYSTEM`, and `ecs_generate_registration` can emit one sorted `ecs_register_all` translation unit.
+
+Each public type has a header named after the type (`World.hpp`, `Entity.hpp`, `EPhase.hpp`). Enumerations are `EStatus`, `EPhase`, and `EComponentFlags`. `#include <ecs/ecs.hpp>` includes every public header. The `ECS_*` macros live in `macros.hpp`.
 
 ## Build, test, install
 
@@ -55,7 +57,7 @@ cmake --install build --prefix dist
 
 The test binary is `build/tests/Debug/ecs_tests.exe` for the Visual Studio generator and `build/tests/ecs_tests` for Ninja. `ctest` also runs `consume_sample`, which installs this build and compiles `samples/consume` against that prefix.
 
-Configure sets `core.hooksPath` to `tools/githooks` when this repo is the top-level git checkout. The hook runs `clang-format --dry-run --Werror` on staged C++ (style: `.clang-format`) and then builds and runs the tests. After every `.h` / `.hpp` / `.cpp` edit, run `clang-format -i --style=file <file>`.
+Configure sets `core.hooksPath` to `tools/githooks` when this repo is the top-level git checkout. The hook runs `clang-format --dry-run --Werror` on staged C++ (style: `.clang-format`, Allman braces) and then builds and runs the tests. After every `.h` / `.hpp` / `.cpp` edit, run `clang-format -i --style=file <file>`.
 
 ## License
 
