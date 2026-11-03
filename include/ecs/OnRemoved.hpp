@@ -3,9 +3,9 @@
 namespace ecs
 {
 
-template <typename T>
-struct OnRemoved
-{
-};
+    template <typename T>
+    struct OnRemoved
+    {
+    };
 
 } // namespace ecs

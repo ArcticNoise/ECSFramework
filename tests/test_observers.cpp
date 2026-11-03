@@ -366,73 +366,73 @@ TEST(Observer, OneFrameAddDuringStripIsInternal)
 namespace
 {
 
-struct ObsPosWriter
-{
-    static constexpr const char* ecs_name = "ObsPosWriter";
-    using Writes = ecs::Writes<ObsPos>;
-    void update(ecs::SystemContext& ctx)
+    struct ObsPosWriter
     {
-        ctx.each(
-            [](ecs::Entity, ObsPos& p)
-            {
-                p.x += 1.f;
-            });
-    }
-};
-
-struct ObsVelWriter
-{
-    static constexpr const char* ecs_name = "ObsVelWriter";
-    using Writes = ecs::Writes<ObsVel>;
-    void update(ecs::SystemContext& ctx)
-    {
-        ctx.each(
-            [](ecs::Entity, ObsVel& v)
-            {
-                v.x += 2.f;
-            });
-    }
-};
-
-struct ModLog
-{
-    ecs::EntityIndex index = 0;
-    char kind = 0;
-    float x = 0.f;
-};
-
-std::vector<ModLog> run_parallel_modified(std::uint32_t threads)
-{
-    ecs::WorldConfig cfg{};
-    cfg.thread_count = threads;
-    ecs::World w{cfg};
-    w.register_component<ObsPos>();
-    w.register_component<ObsVel>();
-    w.register_system<ObsPosWriter>();
-    w.register_system<ObsVelWriter>();
-    w.build();
-
-    std::vector<ModLog> log;
-    static_cast<void>(w.observer<ecs::OnModified<ObsPos>>(
-        [&](ecs::Entity e, const ObsPos& p)
+        static constexpr const char* ecs_name = "ObsPosWriter";
+        using Writes = ecs::Writes<ObsPos>;
+        void update(ecs::SystemContext& ctx)
         {
-            log.push_back(ModLog{e.index, 'p', p.x});
-        }));
-    static_cast<void>(w.observer<ecs::OnModified<ObsVel>>(
-        [&](ecs::Entity e, const ObsVel& v)
-        {
-            log.push_back(ModLog{e.index, 'v', v.x});
-        }));
+            ctx.each(
+                [](ecs::Entity, ObsPos& p)
+                {
+                    p.x += 1.f;
+                });
+        }
+    };
 
-    for (int i = 0; i < 32; ++i)
+    struct ObsVelWriter
     {
-        const auto e = w.create();
-        static_cast<void>(w.add<ObsPos>(e, {static_cast<float>(i), 0.f, 0.f}));
-        static_cast<void>(w.add<ObsVel>(e, {static_cast<float>(i), 1.f, 0.f}));
+        static constexpr const char* ecs_name = "ObsVelWriter";
+        using Writes = ecs::Writes<ObsVel>;
+        void update(ecs::SystemContext& ctx)
+        {
+            ctx.each(
+                [](ecs::Entity, ObsVel& v)
+                {
+                    v.x += 2.f;
+                });
+        }
+    };
+
+    struct ModLog
+    {
+        ecs::EntityIndex index = 0;
+        char kind = 0;
+        float x = 0.f;
+    };
+
+    std::vector<ModLog> run_parallel_modified(std::uint32_t threads)
+    {
+        ecs::WorldConfig cfg{};
+        cfg.thread_count = threads;
+        ecs::World w{cfg};
+        w.register_component<ObsPos>();
+        w.register_component<ObsVel>();
+        w.register_system<ObsPosWriter>();
+        w.register_system<ObsVelWriter>();
+        w.build();
+
+        std::vector<ModLog> log;
+        static_cast<void>(w.observer<ecs::OnModified<ObsPos>>(
+            [&](ecs::Entity e, const ObsPos& p)
+            {
+                log.push_back(ModLog{e.index, 'p', p.x});
+            }));
+        static_cast<void>(w.observer<ecs::OnModified<ObsVel>>(
+            [&](ecs::Entity e, const ObsVel& v)
+            {
+                log.push_back(ModLog{e.index, 'v', v.x});
+            }));
+
+        for (int i = 0; i < 32; ++i)
+        {
+            const auto e = w.create();
+            static_cast<void>(w.add<ObsPos>(e, {static_cast<float>(i), 0.f, 0.f}));
+            static_cast<void>(w.add<ObsVel>(e, {static_cast<float>(i), 1.f, 0.f}));
+        }
+        static_cast<void>(w.update(0.016f));
+        return log;
     }
-    static_cast<void>(w.update(0.016f));
-    return log;
-}
 
 } // namespace
 

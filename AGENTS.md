@@ -37,6 +37,7 @@ Until `PLAN.md` is done, implement only from it. Do not invent a parallel archit
 17. **Enumerations start with `E`.** Public enums are `EPhase`, `EStatus`, and `EComponentFlags`. Private enums use the same prefix.
 18. **Forward-declare.** A header includes another header only when it needs a complete type. When a declaration is enough, forward-declare and include from the `.cpp`.
 19. **Allman braces.** `.clang-format` sets `BreakBeforeBraces: Allman`. Short functions, lambdas, blocks, `if`s, and loops keep the brace on the next line (`AllowShortFunctionsOnASingleLine: None`, `AllowShortLambdasOnASingleLine: None`, `AllowShortBlocksOnASingleLine: Never`, `AllowShortIfStatementsOnASingleLine: Never`, `AllowShortLoopsOnASingleLine: false`). Format C++ only. Do not run clang-format on Markdown.
+20. **Namespace indentation.** Every nesting level inside a namespace is indented one level. `.clang-format` sets `NamespaceIndentation: All`. Leave `IndentWidth` at 4 and `UseTab` at `Never`. A further nested namespace block is indented another level. `namespace ecs::detail` is one namespace definition, so its body is indented once.
 
 ## Stack
 
@@ -59,7 +60,16 @@ docs/design.md      spec
 PLAN.md             plan
 ```
 
-Names: namespace `ecs`; types `PascalCase`; functions and methods `snake_case`; public type headers `PascalCase.hpp` matching the type (`World.hpp`, `EPhase.hpp`). Umbrella `ecs/ecs.hpp`. Macros in `ecs/macros.hpp`, and only `ECS_*`. Enumerations start with `E`. Whitespace, Allman braces, and includes belong to `.clang-format`.
+Names: namespace `ecs`; types `PascalCase`; functions and methods `snake_case`; public type headers `PascalCase.hpp` matching the type (`World.hpp`, `EPhase.hpp`). Umbrella `ecs/ecs.hpp`. Macros in `ecs/macros.hpp`, and only `ECS_*`. Enumerations start with `E`. Whitespace, Allman braces, namespace indentation (`NamespaceIndentation: All`), and includes belong to `.clang-format`. Every nesting level inside a namespace is indented one level.
+
+```cpp
+namespace ecs
+{
+    class World
+    {
+    };
+}
+```
 
 ## Commands
 

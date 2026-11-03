@@ -11,200 +11,200 @@
 namespace
 {
 
-std::vector<const char*> g_order;
+    std::vector<const char*> g_order;
 
-void log_name(const char* name)
-{
-    g_order.push_back(name);
-}
-
-struct Prod
-{
-    static constexpr const char* ecs_name = "ZProd";
-    void update(ecs::SystemContext& ctx)
+    void log_name(const char* name)
     {
-        (void)ctx;
-        log_name(ecs_name);
+        g_order.push_back(name);
     }
-};
 
-struct Cons
-{
-    static constexpr const char* ecs_name = "ACons";
-    using DependsOn = ecs::DependsOn<Prod>;
-    void update(ecs::SystemContext& ctx)
+    struct Prod
     {
-        (void)ctx;
-        log_name(ecs_name);
-    }
-};
+        static constexpr const char* ecs_name = "ZProd";
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            log_name(ecs_name);
+        }
+    };
 
-struct DiamondA
-{
-    static constexpr const char* ecs_name = "A";
-    void update(ecs::SystemContext& ctx)
+    struct Cons
     {
-        (void)ctx;
-        log_name(ecs_name);
-    }
-};
+        static constexpr const char* ecs_name = "ACons";
+        using DependsOn = ecs::DependsOn<Prod>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            log_name(ecs_name);
+        }
+    };
 
-struct DiamondC
-{
-    static constexpr const char* ecs_name = "C";
-    using DependsOn = ecs::DependsOn<DiamondA>;
-    void update(ecs::SystemContext& ctx)
+    struct DiamondA
     {
-        (void)ctx;
-        log_name(ecs_name);
-    }
-};
+        static constexpr const char* ecs_name = "A";
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            log_name(ecs_name);
+        }
+    };
 
-struct DiamondD
-{
-    static constexpr const char* ecs_name = "D";
-    using DependsOn = ecs::DependsOn<DiamondA>;
-    void update(ecs::SystemContext& ctx)
+    struct DiamondC
     {
-        (void)ctx;
-        log_name(ecs_name);
-    }
-};
+        static constexpr const char* ecs_name = "C";
+        using DependsOn = ecs::DependsOn<DiamondA>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            log_name(ecs_name);
+        }
+    };
 
-struct DiamondE
-{
-    static constexpr const char* ecs_name = "E";
-    using DependsOn = ecs::DependsOn<DiamondC, DiamondD>;
-    void update(ecs::SystemContext& ctx)
+    struct DiamondD
     {
-        (void)ctx;
-        log_name(ecs_name);
-    }
-};
+        static constexpr const char* ecs_name = "D";
+        using DependsOn = ecs::DependsOn<DiamondA>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            log_name(ecs_name);
+        }
+    };
 
-struct CycleB;
-
-struct CycleA
-{
-    static constexpr const char* ecs_name = "A";
-    using DependsOn = ecs::DependsOn<CycleB>;
-    void update(ecs::SystemContext& ctx)
+    struct DiamondE
     {
-        (void)ctx;
-    }
-};
+        static constexpr const char* ecs_name = "E";
+        using DependsOn = ecs::DependsOn<DiamondC, DiamondD>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            log_name(ecs_name);
+        }
+    };
 
-struct CycleB
-{
-    static constexpr const char* ecs_name = "B";
-    using DependsOn = ecs::DependsOn<CycleA>;
-    void update(ecs::SystemContext& ctx)
+    struct CycleB;
+
+    struct CycleA
     {
-        (void)ctx;
-    }
-};
+        static constexpr const char* ecs_name = "A";
+        using DependsOn = ecs::DependsOn<CycleB>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+        }
+    };
 
-struct ThreeC;
-
-struct ThreeA
-{
-    static constexpr const char* ecs_name = "A";
-    using DependsOn = ecs::DependsOn<ThreeC>;
-    void update(ecs::SystemContext& ctx)
+    struct CycleB
     {
-        (void)ctx;
-    }
-};
+        static constexpr const char* ecs_name = "B";
+        using DependsOn = ecs::DependsOn<CycleA>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+        }
+    };
 
-struct ThreeB
-{
-    static constexpr const char* ecs_name = "B";
-    using DependsOn = ecs::DependsOn<ThreeA>;
-    void update(ecs::SystemContext& ctx)
+    struct ThreeC;
+
+    struct ThreeA
     {
-        (void)ctx;
-    }
-};
+        static constexpr const char* ecs_name = "A";
+        using DependsOn = ecs::DependsOn<ThreeC>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+        }
+    };
 
-struct ThreeC
-{
-    static constexpr const char* ecs_name = "C";
-    using DependsOn = ecs::DependsOn<ThreeB>;
-    void update(ecs::SystemContext& ctx)
+    struct ThreeB
     {
-        (void)ctx;
-    }
-};
+        static constexpr const char* ecs_name = "B";
+        using DependsOn = ecs::DependsOn<ThreeA>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+        }
+    };
 
-struct Loop
-{
-    static constexpr const char* ecs_name = "Loop";
-    using DependsOn = ecs::DependsOn<Loop>;
-    void update(ecs::SystemContext& ctx)
+    struct ThreeC
     {
-        (void)ctx;
-    }
-};
+        static constexpr const char* ecs_name = "C";
+        using DependsOn = ecs::DependsOn<ThreeB>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+        }
+    };
 
-struct LateTarget
-{
-    static constexpr ecs::EPhase phase = ecs::EPhase::Late;
-    static constexpr const char* ecs_name = "LateTarget";
-    void update(ecs::SystemContext& ctx)
+    struct Loop
     {
-        (void)ctx;
-        log_name(ecs_name);
-    }
-};
+        static constexpr const char* ecs_name = "Loop";
+        using DependsOn = ecs::DependsOn<Loop>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+        }
+    };
 
-struct EarlyDep
-{
-    static constexpr ecs::EPhase phase = ecs::EPhase::Early;
-    static constexpr const char* ecs_name = "EarlyDep";
-    using DependsOn = ecs::DependsOn<LateTarget>;
-    void update(ecs::SystemContext& ctx)
+    struct LateTarget
     {
-        (void)ctx;
-        log_name(ecs_name);
-    }
-};
+        static constexpr ecs::EPhase phase = ecs::EPhase::Late;
+        static constexpr const char* ecs_name = "LateTarget";
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            log_name(ecs_name);
+        }
+    };
 
-struct EarlyOk
-{
-    static constexpr ecs::EPhase phase = ecs::EPhase::Early;
-    static constexpr const char* ecs_name = "EarlyOk";
-    void update(ecs::SystemContext& ctx)
+    struct EarlyDep
     {
-        (void)ctx;
-        log_name(ecs_name);
-    }
-};
+        static constexpr ecs::EPhase phase = ecs::EPhase::Early;
+        static constexpr const char* ecs_name = "EarlyDep";
+        using DependsOn = ecs::DependsOn<LateTarget>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            log_name(ecs_name);
+        }
+    };
 
-struct LateOk
-{
-    static constexpr ecs::EPhase phase = ecs::EPhase::Late;
-    static constexpr const char* ecs_name = "LateOk";
-    using DependsOn = ecs::DependsOn<EarlyOk>;
-    void update(ecs::SystemContext& ctx)
+    struct EarlyOk
     {
-        (void)ctx;
-        log_name(ecs_name);
-    }
-};
+        static constexpr ecs::EPhase phase = ecs::EPhase::Early;
+        static constexpr const char* ecs_name = "EarlyOk";
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            log_name(ecs_name);
+        }
+    };
 
-struct Ghost
-{
-};
-
-struct NeedsGhost
-{
-    static constexpr const char* ecs_name = "NeedsGhost";
-    using DependsOn = ecs::DependsOn<Ghost>;
-    void update(ecs::SystemContext& ctx)
+    struct LateOk
     {
-        (void)ctx;
-    }
-};
+        static constexpr ecs::EPhase phase = ecs::EPhase::Late;
+        static constexpr const char* ecs_name = "LateOk";
+        using DependsOn = ecs::DependsOn<EarlyOk>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+            log_name(ecs_name);
+        }
+    };
+
+    struct Ghost
+    {
+    };
+
+    struct NeedsGhost
+    {
+        static constexpr const char* ecs_name = "NeedsGhost";
+        using DependsOn = ecs::DependsOn<Ghost>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+        }
+    };
 
 } // namespace
 

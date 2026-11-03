@@ -5,24 +5,24 @@
 namespace ecs
 {
 
-template <typename T>
-struct SystemTraits
-{
-    static constexpr const char* name()
+    template <typename T>
+    struct SystemTraits
     {
-        return T::ecs_name;
-    }
-    static constexpr EPhase phase()
-    {
-        if constexpr (requires { T::phase; })
+        static constexpr const char* name()
         {
-            return T::phase;
+            return T::ecs_name;
         }
-        else
+        static constexpr EPhase phase()
         {
-            return EPhase::Update;
+            if constexpr (requires { T::phase; })
+            {
+                return T::phase;
+            }
+            else
+            {
+                return EPhase::Update;
+            }
         }
-    }
-};
+    };
 
 } // namespace ecs

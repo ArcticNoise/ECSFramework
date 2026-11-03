@@ -25,83 +25,83 @@ ECS_COMPONENT(ParVelocity);
 namespace
 {
 
-struct PosWriter
-{
-    static constexpr const char* ecs_name = "PosWriter";
-    using Writes = ecs::Writes<ParPosition>;
-    void update(ecs::SystemContext& ctx)
+    struct PosWriter
     {
-        ctx.each(
-            [&](ecs::Entity, ParPosition& p)
-            {
-                p.x += 1.f;
-            });
-    }
-};
+        static constexpr const char* ecs_name = "PosWriter";
+        using Writes = ecs::Writes<ParPosition>;
+        void update(ecs::SystemContext& ctx)
+        {
+            ctx.each(
+                [&](ecs::Entity, ParPosition& p)
+                {
+                    p.x += 1.f;
+                });
+        }
+    };
 
-struct VelWriter
-{
-    static constexpr const char* ecs_name = "VelWriter";
-    using Writes = ecs::Writes<ParVelocity>;
-    void update(ecs::SystemContext& ctx)
+    struct VelWriter
     {
-        ctx.each(
-            [&](ecs::Entity, ParVelocity& v)
-            {
-                v.x += 2.f;
-            });
-    }
-};
+        static constexpr const char* ecs_name = "VelWriter";
+        using Writes = ecs::Writes<ParVelocity>;
+        void update(ecs::SystemContext& ctx)
+        {
+            ctx.each(
+                [&](ecs::Entity, ParVelocity& v)
+                {
+                    v.x += 2.f;
+                });
+        }
+    };
 
-std::uint64_t run_independent(const ecs::WorldConfig& cfg)
-{
-    ecs::World w(cfg);
-    static_cast<void>(w.register_component<ParPosition>());
-    static_cast<void>(w.register_component<ParVelocity>());
-    static_cast<void>(w.register_system<PosWriter>());
-    static_cast<void>(w.register_system<VelWriter>());
-    static_cast<void>(w.build());
-    for (int i = 0; i < 1000; ++i)
+    std::uint64_t run_independent(const ecs::WorldConfig& cfg)
     {
-        const ecs::Entity e = w.create();
-        static_cast<void>(w.add<ParPosition>(e, {static_cast<float>(i), 0.f, 0.f}));
-        static_cast<void>(w.add<ParVelocity>(e, {static_cast<float>(i), 1.f, 0.f}));
+        ecs::World w(cfg);
+        static_cast<void>(w.register_component<ParPosition>());
+        static_cast<void>(w.register_component<ParVelocity>());
+        static_cast<void>(w.register_system<PosWriter>());
+        static_cast<void>(w.register_system<VelWriter>());
+        static_cast<void>(w.build());
+        for (int i = 0; i < 1000; ++i)
+        {
+            const ecs::Entity e = w.create();
+            static_cast<void>(w.add<ParPosition>(e, {static_cast<float>(i), 0.f, 0.f}));
+            static_cast<void>(w.add<ParVelocity>(e, {static_cast<float>(i), 1.f, 0.f}));
+        }
+        static_cast<void>(w.update(0.016f));
+        return w.state_hash();
     }
-    static_cast<void>(w.update(0.016f));
-    return w.state_hash();
-}
 
-std::vector<int> g_writer_log;
+    std::vector<int> g_writer_log;
 
-struct WriterA
-{
-    static constexpr const char* ecs_name = "WriterA";
-    using Writes = ecs::Writes<ParPosition>;
-    void update(ecs::SystemContext& ctx)
+    struct WriterA
     {
-        g_writer_log.push_back(0);
-        ctx.each(
-            [&](ecs::Entity, ParPosition& p)
-            {
-                p.x += 1.f;
-            });
-    }
-};
+        static constexpr const char* ecs_name = "WriterA";
+        using Writes = ecs::Writes<ParPosition>;
+        void update(ecs::SystemContext& ctx)
+        {
+            g_writer_log.push_back(0);
+            ctx.each(
+                [&](ecs::Entity, ParPosition& p)
+                {
+                    p.x += 1.f;
+                });
+        }
+    };
 
-struct WriterB
-{
-    static constexpr const char* ecs_name = "WriterB";
-    using Writes = ecs::Writes<ParPosition>;
-    void update(ecs::SystemContext& ctx)
+    struct WriterB
     {
-        g_writer_log.push_back(1);
-        ctx.each(
-            [&](ecs::Entity, ParPosition& p)
-            {
-                p.x *= 10.f;
-            });
-    }
-};
+        static constexpr const char* ecs_name = "WriterB";
+        using Writes = ecs::Writes<ParPosition>;
+        void update(ecs::SystemContext& ctx)
+        {
+            g_writer_log.push_back(1);
+            ctx.each(
+                [&](ecs::Entity, ParPosition& p)
+                {
+                    p.x *= 10.f;
+                });
+        }
+    };
 
 } // namespace
 

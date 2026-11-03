@@ -3,9 +3,9 @@
 namespace ecs
 {
 
-template <typename... Ts>
-struct DependsOn
-{
-};
+    template <typename... Ts>
+    struct DependsOn
+    {
+    };
 
 } // namespace ecs

@@ -46,120 +46,120 @@ ECS_COMPONENT(DetZulu);
 namespace
 {
 
-struct CycleY;
+    struct CycleY;
 
-struct CycleX
-{
-    static constexpr const char* ecs_name = "A";
-    using DependsOn = ecs::DependsOn<CycleY>;
-    void update(ecs::SystemContext& ctx)
+    struct CycleX
     {
-        (void)ctx;
-    }
-};
+        static constexpr const char* ecs_name = "A";
+        using DependsOn = ecs::DependsOn<CycleY>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+        }
+    };
 
-struct CycleY
-{
-    static constexpr const char* ecs_name = "B";
-    using DependsOn = ecs::DependsOn<CycleX>;
-    void update(ecs::SystemContext& ctx)
+    struct CycleY
     {
-        (void)ctx;
-    }
-};
+        static constexpr const char* ecs_name = "B";
+        using DependsOn = ecs::DependsOn<CycleX>;
+        void update(ecs::SystemContext& ctx)
+        {
+            (void)ctx;
+        }
+    };
 
-struct DetPosWriter
-{
-    static constexpr const char* ecs_name = "DetPosWriter";
-    using Writes = ecs::Writes<DetPos>;
-    void update(ecs::SystemContext& ctx)
+    struct DetPosWriter
     {
-        ctx.each(
-            [&](ecs::Entity, DetPos& p)
-            {
-                p.x += 1.f;
-            });
-    }
-};
+        static constexpr const char* ecs_name = "DetPosWriter";
+        using Writes = ecs::Writes<DetPos>;
+        void update(ecs::SystemContext& ctx)
+        {
+            ctx.each(
+                [&](ecs::Entity, DetPos& p)
+                {
+                    p.x += 1.f;
+                });
+        }
+    };
 
-struct DetVelWriter
-{
-    static constexpr const char* ecs_name = "DetVelWriter";
-    using Writes = ecs::Writes<DetVel>;
-    void update(ecs::SystemContext& ctx)
+    struct DetVelWriter
     {
-        ctx.each(
-            [&](ecs::Entity, DetVel& v)
-            {
-                v.x += 2.f;
-            });
-    }
-};
+        static constexpr const char* ecs_name = "DetVelWriter";
+        using Writes = ecs::Writes<DetVel>;
+        void update(ecs::SystemContext& ctx)
+        {
+            ctx.each(
+                [&](ecs::Entity, DetVel& v)
+                {
+                    v.x += 2.f;
+                });
+        }
+    };
 
-struct DetPosConflictA
-{
-    static constexpr const char* ecs_name = "DetPosConflictA";
-    using Writes = ecs::Writes<DetPos>;
-    void update(ecs::SystemContext& ctx)
+    struct DetPosConflictA
     {
-        ctx.each(
-            [&](ecs::Entity, DetPos& p)
-            {
-                p.y += 1.f;
-            });
-    }
-};
+        static constexpr const char* ecs_name = "DetPosConflictA";
+        using Writes = ecs::Writes<DetPos>;
+        void update(ecs::SystemContext& ctx)
+        {
+            ctx.each(
+                [&](ecs::Entity, DetPos& p)
+                {
+                    p.y += 1.f;
+                });
+        }
+    };
 
-struct DetPosConflictB
-{
-    static constexpr const char* ecs_name = "DetPosConflictB";
-    using Writes = ecs::Writes<DetPos>;
-    void update(ecs::SystemContext& ctx)
+    struct DetPosConflictB
     {
-        ctx.each(
-            [&](ecs::Entity, DetPos& p)
-            {
-                p.y *= 2.f;
-            });
-    }
-};
+        static constexpr const char* ecs_name = "DetPosConflictB";
+        using Writes = ecs::Writes<DetPos>;
+        void update(ecs::SystemContext& ctx)
+        {
+            ctx.each(
+                [&](ecs::Entity, DetPos& p)
+                {
+                    p.y *= 2.f;
+                });
+        }
+    };
 
-std::uint64_t run_hash_world(std::uint32_t thread_count)
-{
-    ecs::WorldConfig cfg{};
-    cfg.thread_count = thread_count;
-    ecs::World w{cfg};
-    static_cast<void>(w.register_component<DetPos>());
-    static_cast<void>(w.register_component<DetVel>());
-    static_cast<void>(w.register_system<DetPosWriter>());
-    static_cast<void>(w.register_system<DetVelWriter>());
-    static_cast<void>(w.register_system<DetPosConflictA>());
-    static_cast<void>(w.register_system<DetPosConflictB>());
-    static_cast<void>(w.build());
-    for (int i = 0; i < 64; ++i)
+    std::uint64_t run_hash_world(std::uint32_t thread_count)
     {
-        const ecs::Entity e = w.create();
-        static_cast<void>(w.add<DetPos>(e, {static_cast<float>(i), 1.f, 0.f}));
-        static_cast<void>(w.add<DetVel>(e, {static_cast<float>(i), 0.f, 1.f}));
+        ecs::WorldConfig cfg{};
+        cfg.thread_count = thread_count;
+        ecs::World w{cfg};
+        static_cast<void>(w.register_component<DetPos>());
+        static_cast<void>(w.register_component<DetVel>());
+        static_cast<void>(w.register_system<DetPosWriter>());
+        static_cast<void>(w.register_system<DetVelWriter>());
+        static_cast<void>(w.register_system<DetPosConflictA>());
+        static_cast<void>(w.register_system<DetPosConflictB>());
+        static_cast<void>(w.build());
+        for (int i = 0; i < 64; ++i)
+        {
+            const ecs::Entity e = w.create();
+            static_cast<void>(w.add<DetPos>(e, {static_cast<float>(i), 1.f, 0.f}));
+            static_cast<void>(w.add<DetVel>(e, {static_cast<float>(i), 0.f, 1.f}));
+        }
+        static_cast<void>(w.update(0.016f));
+        static_cast<void>(w.update(0.016f));
+        return w.state_hash();
     }
-    static_cast<void>(w.update(0.016f));
-    static_cast<void>(w.update(0.016f));
-    return w.state_hash();
-}
 
-struct DetKillSys
-{
-    static constexpr const char* ecs_name = "DetKillSys";
-    using Writes = ecs::Writes<DetAlpha>;
-    void update(ecs::SystemContext& ctx)
+    struct DetKillSys
     {
-        ctx.each(
-            [&](ecs::Entity e, DetAlpha&)
-            {
-                static_cast<void>(ctx.destroy(e));
-            });
-    }
-};
+        static constexpr const char* ecs_name = "DetKillSys";
+        using Writes = ecs::Writes<DetAlpha>;
+        void update(ecs::SystemContext& ctx)
+        {
+            ctx.each(
+                [&](ecs::Entity e, DetAlpha&)
+                {
+                    static_cast<void>(ctx.destroy(e));
+                });
+        }
+    };
 
 } // namespace
 
