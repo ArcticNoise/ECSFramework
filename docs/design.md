@@ -232,6 +232,10 @@ A component is "modified" when a `Write` accessor returns a mutable reference fo
 
 Implementation: a list of `(entity, ComponentTypeId)` marks. While a system runs, marks are appended to that system's buffer and merged in `SystemId` order after the wave. `OnModified` drains the merged list. There is no per-chunk dirty bitset, and chunk capacity is not spent on one.
 
+`Changed` / `Added` query filters use a per-column bitset, one bit per row. The bytes live on the `ArchetypeStore` that the `World` owns, one page per chunk, parallel to the chunk vector. They are not inside `chunk_bytes`, so capacity stays the fit of the entity column and the component columns, and they are not process-global. A column with no marks does not make other columns copy bits. On a swap-remove the surviving row's bit moves into the hole and the vacated index is cleared, so the removed entity's mark does not stick to the entity that fills the hole. Bits also move with the column on an archetype move and on a OneFrame range strip.
+
+A component type stays untracked until the program instantiates `Changed<T>` or `Added<T>`. That interest is a process-wide list of type keys, written when the term is instantiated (before `main` for types the program names) and only read by `build()` after that. `build()` turns the per-type flag on for every registered component the program named that way, and allocates that world's mark pages. A query term that resolves after `build()`, and not while a system is running, turns the flag on immediately on that world. A query that resolves while a system is running queues the request on that system and applies it after the wave joins; marks for that type are recorded from the next wave, not from the wave that discovered it. Marks are recorded only while the flag is on. Adds and writes from before that moment are not reconstructed. An untracked type skips bit fills and move-time bit copies. The flag is read once per structural call and once per archetype fill, not once per row. Two threads that each own a `World` do not share mark pages. Inside one `World`, the scheduler still refuses two writers of the same component in a wave, so a column's bits have one writer. `clear` of the bits runs on the caller after the wave joins, and only on a successful `update`. There is no atomic on the mark bytes. See "Change filters".
+
 ## Storage: archetypes
 
 Not sparse-set. Large component-type counts make a per-type sparse set plus random gathers worse for multi-component iteration; archetypes keep matched columns contiguous.
@@ -305,7 +309,10 @@ public:
     void query_each(Fn&&);                // World owns iteration; Query::each forwards here
 
     template <typename Event, typename Fn>
-    EStatus observer(Fn&&);                // Event = OnAdded<T> / OnModified<T> / OnRemoved<T>
+    Result<ObserverId> observer(Fn&&);     // Event = OnAdded<T> / OnModified<T> / OnRemoved<T>
+    EStatus remove_observer(ObserverId);
+    template <typename T> EStatus set_system_enabled(bool);
+    template <typename T> bool system_enabled() const;
 
     FrameIndex frame() const;
     EntityIndex living_count() const;
@@ -329,6 +336,8 @@ std::size_t n = q.count();
 Rules:
 
 - `T` → write, `const T` → read, `Exclude<T>` → archetype must not contain T.
+- `Optional<T>` / `Optional<const T>` is not an archetype filter. `each` receives `T*` / `const T*`, null when that archetype has no column. `count` ignores it. An unregistered optional stays null. A singleton optional is `IsSingleton`. A null pointer does not mark modified. Access follows `Reads` / `Writes`.
+- `Changed<T>` / `Added<T>` (and their `const` forms) require the column, then keep rows whose mark is set. Several of these terms are AND. `count` counts those rows. Const is a read. Mutable is a write and marks modified. Wrappers do not nest. Tracking for `T` starts at `build()` when the program instantiates the term. A resolved query after `build()` turns tracking on immediately when no system is running. Inside `update`, a system that resolves the term queues the request, and the wave applies it after the systems join; marks for that type start on the next wave. Earlier adds and writes are not reconstructed. A type the program never names this way is untracked and does not fill or copy mark bits. The bits are owned by that `World`'s archetype store. Another `World` on another thread has its own pages. A query with no `Changed` or `Added` term does not test marks inside the row loop.
 - Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`. `count()` is 0 and `each` does not run. This includes `const T` and `Exclude<T>`. Outside a system, `last_status()` is `IsSingleton` and `last_error()` is `"IsSingleton"`. If any system is running on the calling thread, the status is stored on that innermost system's slot instead, even when the query targets another `World`. The queried world's `last_status()` / `last_error()` stay unchanged. After the wave, `update()` returns `IsSingleton`, `last_status()` is `IsSingleton`, and `last_error()` is `"<SystemName> IsSingleton"`. If several systems in the wave fail, the one earliest in that wave is reported (wave order is `SystemId` ascending). Later waves, OneFrame strip, and the frame increment are skipped, same as `AccessConflict`. An unregistered term still matches nothing and does not report `IsSingleton`.
 - Empty match (0 archetypes, or 0 entities): `each` is a no-op, `count()==0`. Tested.
 - Queries cached by the sorted write/read/exclude id lists. Each entry stores the archetype ids that match and how many archetypes have already been considered. A later lookup appends only archetypes created since that count (ids are append-only). A steady-state lookup — the signature is cached and no archetype has been created — copies the match ids into caller storage and does not allocate. That copy is the iteration snapshot. The cache lock allows concurrent readers in one wave; structural changes wait until the wave's workers join.
@@ -349,7 +358,13 @@ struct MovementSystem {
 };
 ```
 
-`SystemContext` gives `dt`, `world` (restricted), and `each<...>()` matching the declared access. Structural changes go through `ctx.create/destroy/add/remove` and are deferred.
+`SystemContext` gives `dt`, `world` (restricted), and `each` matching the declared access. Structural changes go through `ctx.create/destroy/add/remove` and are deferred.
+
+`query().each` and `ctx.each` accept a callable whose first parameter is `Entity`, and one whose parameters are only the term values. The leading parameter is the entity when `std::remove_cvref_t` of it is `Entity`. `ctx.each` maps `T*` / `const T*` to `Optional<T>` / `Optional<const T>`.
+
+### Enable
+
+`set_system_enabled<T>(bool)` does not rebuild the schedule or change `SystemId`, waves, or conflict edges. A disabled system does not run; it still counts as finished for phase barriers and `DependsOn`. Outside a system the flag changes immediately. Inside a wave it is applied after the wave joins, in `SystemId` order, before playback, so the current wave still runs. `system_enabled<T>()` is false when `T` is not registered. `state_hash` does not include the flag.
 
 Declared access is enforced while that system runs, on that `World` only. `const T` (and `get` / `singleton`) is allowed when `T` is in `Reads` or `Writes`. Mutable `T`, `get_mut`, `singleton_mut`, and `add` / `set` / `remove` (including singletons) require `Writes`. `Excludes` apply to `ctx.each` and to `ctx.world().query` / `count`. A violation does not perform the access. The failure is stored on that system's slot. After the wave, `update()` returns `EStatus::AccessConflict`, `last_status()` is the same, and `last_error()` is `"<SystemName> write <Component>"` or `"<SystemName> read <Component>"`. The check is runtime: `void update(SystemContext&)` type-erases the system, so the declared sets are not visible as a `static_assert` at the `each` call. `Excludes` is a filter, not an access, and is not by itself a conflict.
 
@@ -422,7 +437,7 @@ public:
     EStatus add<T>(Entity, const T& = {});
     EStatus remove<T>(Entity);
     template <typename Fn>
-    void each(Fn&&);         // uses the system's declared Reads/Writes/Excludes
+    void each(Fn&&);         // declared Reads/Writes/Excludes; Entity parameter optional
 };
 ```
 
@@ -440,7 +455,7 @@ world.observer<OnModified<Health>>(/* [](Entity, const Health&) */);
 world.observer<OnRemoved<Health>>(/* [](Entity, const Health&) */);
 ```
 
-An observer is a callable registered with `World::observer<Event>` and invoked as `void(Entity, const T&)`.
+An observer is a callable registered with `World::observer<Event>` and invoked as `void(Entity, const T&)`. `observer` returns `Result<ObserverId>`. Index 0 is null (`kNullObserver`). `remove_observer` returns `NotFound` for a null, unknown, or stale id. Outside a system, including during a drain, removal is immediate: the callback that removes itself finishes, and an id removed before its turn in that entity's `(index, generation)` snapshot is skipped. An observer registered during the callback does not run for that entity. Inside `update`, the id is recorded on that system and applied on the main thread after the wave joins, in `SystemId` order, before playback and observers. A second apply of an id already removed does not fail `update()`.
 
 Rules:
 
@@ -523,7 +538,10 @@ Static constructors in headers are forbidden as the only registration path.
      - Fire OnAdded/OnRemoved from that playback.
      - Fire OnModified from the modified marks of this wave's writes.
 3. Strip OneFrame (commands + observers).
-4. `frame++`.
+4. Clear `Added` and `Changed` marks.
+5. `frame++`.
+
+Skip steps 3–5 when the frame stops early (`AccessConflict`, or an observer drain that returns `Internal`). A failed OneFrame strip returns before the clear and before `frame++`.
 
 ## Public headers
 
@@ -557,8 +575,12 @@ ecs/SystemForEachType.hpp    SystemForEachType
 ecs/SystemTraits.hpp         SystemTraits
 ecs/SystemContext.hpp        SystemContext
 ecs/Exclude.hpp              Exclude
+ecs/Optional.hpp             Optional
+ecs/Changed.hpp              Changed
+ecs/Added.hpp                Added
 ecs/QueryTerm.hpp            QueryTerm
 ecs/Query.hpp                Query
+ecs/ObserverId.hpp           ObserverId, kNullObserver
 ecs/OnAdded.hpp              OnAdded
 ecs/OnModified.hpp           OnModified
 ecs/OnRemoved.hpp            OnRemoved

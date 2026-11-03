@@ -135,7 +135,23 @@ world.observer<ecs::OnRemoved<Health>>(...);
 - `OnAdded` / `OnRemoved`: after structural playback, before the next wave. Destroy still has the entity alive for `OnRemoved`; generation bumps after those callbacks.
 - `OnModified`: after the producing wave. Add is `OnAdded` only. Mutable `T&` from `each` / `get_mut` / `set` marks modified; merely matching a write query does not.
 - Lambda observers run in `observer()` call order (part of the API sequence). Must not register systems. Structural commands they enqueue are deferred.
-- **OneFrame**: visible after the adding wave in this `update()`, including Late. Stripped after all Late systems and observers, before `frame++`, by moving whole archetype row ranges (not one entity at a time). `OnRemoved` fires in component-id order, then entity order. Adding OneFrame during cleanup is illegal (`Internal` on that call). A failed strip is `update()`'s status.
+- **OneFrame**: visible after the adding wave in this `update()`, including Late. Stripped after all Late systems and observers, before `frame++`, by moving whole archetype row ranges (not one entity at a time). `OnRemoved` fires in component-id order, then entity order. Adding OneFrame during cleanup is illegal (`Internal` on that call). A failed strip is `update()`'s status. `Changed` / `Added` marks on columns that survive the strip move with those columns.
+
+```cpp
+ecs::Result<ecs::ObserverId> id =
+    world.observer<ecs::OnAdded<Health>>([](ecs::Entity, const Health&) {});
+world.remove_observer(id.value());
+world.set_system_enabled<MovementSystem>(false);
+world.query<Position, ecs::Optional<const Velocity>>().each(
+    [](ecs::Entity, Position& p, const Velocity* v) {
+        if (v != nullptr) {
+            p.x += v->x;
+        }
+    });
+world.query<ecs::Changed<const Position>>().each([](const Position& p) { /* */ });
+```
+
+`observer` returns `Result<ObserverId>` (`kNullObserver` is index 0). `remove_observer` is `NotFound` for a null, unknown, or stale id. During a drain, removal is immediate and the snapshot of `(index, generation)` skips an id removed before its turn. Inside `update`, removal and `set_system_enabled` apply after the wave joins, in `SystemId` order, before playback. A disabled system does not run and does not rebuild the schedule. `Changed` is set by mutable access of an existing component, not by the add. `Added` is set by the structural add. Both are one bit per row. The bytes are owned by that `World`'s archetype store, one page per chunk, not inside `chunk_bytes` and not in a process-global table. A type is tracked from `build()` when the program instantiates `Changed<T>` or `Added<T>`. A resolved query after `build()` tracks a missed type immediately when no system is running. Inside `update`, the system queues that request and the wave applies it after the systems join, so marks for that type start on the next wave. The interest list of type keys is process-wide, written at instantiation and only read by `build()`. Writes and adds before tracking starts are not reconstructed. An untracked type skips bit fills and move-time bit copies. The flag is checked once per structural call or once per archetype fill, not per row. A query that does not use `Changed` or `Added` does not test marks inside the row loop. A swap-remove of a tracked column moves the surviving row's bit into the hole and clears the vacated index. An archetype move and a OneFrame range strip copy a tracked bit with the column. Both clear once after a successful `update`, on the caller after the wave joins, not per system. Threads that own different `World`s do not share those pages. Inside one `World`, one wave still has a single writer per component, so a column's bits have one writer. There is no atomic on the mark bytes. `each` may omit `Entity`. `ctx.each` maps `T*` to `Optional<T>`.
 
 ## Determinism
 

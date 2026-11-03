@@ -5,12 +5,19 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <vector>
 
 namespace ecs::detail
 {
+    enum class EColumnMark : std::uint8_t
+    {
+        Changed = 0,
+        Added = 1,
+    };
+
     struct ComponentInfo
     {
         ComponentTypeId id = 0;
@@ -57,6 +64,231 @@ namespace ecs::detail
                                     std::size_t map_count);
         void discard_suffix(std::uint32_t n);
 
+        // One bit per row, per column, beside chunk_bytes. Bits at index >= count_ stay 0,
+        // so a swap-remove cannot leave the removed row's mark on the row that replaces it.
+        // Storage is not a Chunk member: untracked chunks stay the same size as a chunk
+        // that has no mark state.
+        struct MarkStorage
+        {
+            std::vector<std::uint8_t> changed_bits;
+            std::vector<std::uint8_t> added_bits;
+            std::vector<std::uint8_t> changed_live;
+            std::vector<std::uint8_t> added_live;
+            std::vector<std::uint32_t> changed_filled;
+            std::uint32_t flag_bytes = 0;
+        };
+
+        [[nodiscard]] static std::unique_ptr<MarkStorage> make_mark_storage(std::size_t columns,
+                                                                            std::uint32_t capacity)
+        {
+            if (columns == 0 || capacity == 0)
+            {
+                return nullptr;
+            }
+
+            auto storage = std::make_unique<MarkStorage>();
+            storage->flag_bytes = (capacity + 7u) / 8u;
+            const std::size_t mark_bytes = static_cast<std::size_t>(storage->flag_bytes) * columns;
+            storage->changed_bits.assign(mark_bytes, 0);
+            storage->added_bits.assign(mark_bytes, 0);
+            storage->changed_live.assign(columns, 0);
+            storage->added_live.assign(columns, 0);
+            storage->changed_filled.assign(columns, 0);
+            return storage;
+        }
+        [[nodiscard]] static bool mark_storage_live(const MarkStorage& storage)
+        {
+            for (std::uint8_t flag : storage.changed_live)
+            {
+                if (flag != 0)
+                {
+                    return true;
+                }
+            }
+
+            for (std::uint8_t flag : storage.added_live)
+            {
+                if (flag != 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        void erase_swap_marks(std::uint32_t row, MarkStorage& storage);
+        void discard_suffix_marks(std::uint32_t n, MarkStorage& storage);
+        void set_mark(std::uint32_t column,
+                      std::uint32_t local,
+                      EColumnMark mark,
+                      bool value,
+                      MarkStorage& storage)
+        {
+            if (column >= columns_.size() || local >= capacity_)
+            {
+                return;
+            }
+
+            write_bit(column_bits(storage, mark, column), local, value);
+
+            if (value)
+            {
+                live_flags(storage, mark)[column] = 1;
+            }
+            else if (mark == EColumnMark::Changed && column < storage.changed_filled.size())
+            {
+                storage.changed_filled[column] = 0;
+            }
+        }
+        [[nodiscard]] bool test_mark(std::uint32_t column,
+                                     std::uint32_t local,
+                                     EColumnMark mark,
+                                     const MarkStorage* storage) const
+        {
+            if (storage == nullptr || local >= count_ || column >= columns_.size() ||
+                !column_live(*storage, mark, column))
+            {
+                return false;
+            }
+
+            return read_bit(column_bits(*storage, mark, column), local);
+        }
+        void fill_mark(std::uint32_t column,
+                       std::uint32_t begin,
+                       std::uint32_t count,
+                       EColumnMark mark,
+                       MarkStorage& storage)
+        {
+            if (column >= columns_.size() || count == 0)
+            {
+                return;
+            }
+
+            const std::uint32_t end = begin + count;
+
+            if (mark == EColumnMark::Changed && begin == 0 && end >= count_ &&
+                column < storage.changed_filled.size() && storage.changed_filled[column] >= count_)
+            {
+                return;
+            }
+
+            std::uint8_t* bits = column_bits(storage, mark, column);
+            std::uint32_t index = begin;
+
+            while (index < end && (index & 7u) != 0u)
+            {
+                write_bit(bits, index, true);
+                ++index;
+            }
+
+            const std::uint32_t byte_begin = index >> 3u;
+            const std::uint32_t byte_end = end >> 3u;
+
+            if (byte_end > byte_begin)
+            {
+                std::memset(bits + byte_begin,
+                            0xff,
+                            static_cast<std::size_t>(byte_end - byte_begin));
+            }
+
+            for (index = byte_end << 3u; index < end; ++index)
+            {
+                write_bit(bits, index, true);
+            }
+
+            live_flags(storage, mark)[column] = 1;
+
+            if (mark == EColumnMark::Changed && column < storage.changed_filled.size())
+            {
+                storage.changed_filled[column] = (begin == 0 && end >= count_) ? count_ : 0u;
+            }
+        }
+        void copy_mark_range(std::uint32_t src_column,
+                             std::uint32_t src_local,
+                             std::uint32_t count,
+                             const MarkStorage& src_storage,
+                             Chunk& dst,
+                             std::uint32_t dst_column,
+                             std::uint32_t dst_local,
+                             MarkStorage& dst_storage,
+                             EColumnMark mark) const;
+        void move_mark_row(std::uint32_t from, std::uint32_t to, MarkStorage& storage)
+        {
+            if (from == to)
+            {
+                return;
+            }
+
+            const std::uint32_t columns = static_cast<std::uint32_t>(columns_.size());
+
+            for (std::uint32_t column = 0; column < columns; ++column)
+            {
+                if (storage.changed_live[column] != 0)
+                {
+                    relocate_bit(storage.changed_bits.data() +
+                                     static_cast<std::size_t>(column) * storage.flag_bytes,
+                                 from,
+                                 to);
+                    storage.changed_filled[column] = 0;
+                }
+
+                if (storage.added_live[column] != 0)
+                {
+                    relocate_bit(storage.added_bits.data() +
+                                     static_cast<std::size_t>(column) * storage.flag_bytes,
+                                 from,
+                                 to);
+                }
+            }
+        }
+        void copy_live_bits(std::uint32_t src_column,
+                            std::uint32_t src_local,
+                            MarkStorage& src_storage,
+                            Chunk& dst,
+                            std::uint32_t dst_column,
+                            std::uint32_t dst_local,
+                            MarkStorage& dst_storage) const
+        {
+            if (src_column >= columns_.size() || dst_column >= dst.columns_.size())
+            {
+                return;
+            }
+
+            if (column_live(src_storage, EColumnMark::Changed, src_column) &&
+                read_bit(column_bits(src_storage, EColumnMark::Changed, src_column), src_local))
+            {
+                dst.set_mark(dst_column, dst_local, EColumnMark::Changed, true, dst_storage);
+            }
+
+            if (column_live(src_storage, EColumnMark::Added, src_column) &&
+                read_bit(column_bits(src_storage, EColumnMark::Added, src_column), src_local))
+            {
+                dst.set_mark(dst_column, dst_local, EColumnMark::Added, true, dst_storage);
+            }
+        }
+        void clear_mark_row(std::uint32_t local, MarkStorage& storage);
+        void clear_marks(MarkStorage& storage);
+        [[nodiscard]] static bool column_live(const MarkStorage& storage,
+                                              EColumnMark mark,
+                                              std::uint32_t column)
+        {
+            const std::vector<std::uint8_t>& live = live_flags(storage, mark);
+            return column < live.size() && live[column] != 0;
+        }
+        [[nodiscard]] bool shares_live_type(ComponentTypeId type, const MarkStorage& storage) const
+        {
+            for (std::uint32_t column = 0; column < types_.size(); ++column)
+            {
+                if (types_[column] == type && (column_live(storage, EColumnMark::Changed, column) ||
+                                               column_live(storage, EColumnMark::Added, column)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
     private:
         struct AlignedDeleter
         {
@@ -80,5 +312,62 @@ namespace ecs::detail
         std::vector<void*> columns_;
         std::vector<ComponentTypeId> types_;
         std::vector<std::uint32_t> sizes_;
+        [[nodiscard]] static std::vector<std::uint8_t>& live_flags(MarkStorage& storage,
+                                                                   EColumnMark mark)
+        {
+            return mark == EColumnMark::Added ? storage.added_live : storage.changed_live;
+        }
+        [[nodiscard]] static const std::vector<std::uint8_t>& live_flags(const MarkStorage& storage,
+                                                                         EColumnMark mark)
+        {
+            return mark == EColumnMark::Added ? storage.added_live : storage.changed_live;
+        }
+        [[nodiscard]] static std::uint8_t* column_bits(MarkStorage& storage,
+                                                       EColumnMark mark,
+                                                       std::uint32_t column)
+        {
+            std::vector<std::uint8_t>& store =
+                mark == EColumnMark::Added ? storage.added_bits : storage.changed_bits;
+            return store.data() + static_cast<std::size_t>(column) * storage.flag_bytes;
+        }
+        [[nodiscard]] static const std::uint8_t* column_bits(const MarkStorage& storage,
+                                                             EColumnMark mark,
+                                                             std::uint32_t column)
+        {
+            const std::vector<std::uint8_t>& store =
+                mark == EColumnMark::Added ? storage.added_bits : storage.changed_bits;
+            return store.data() + static_cast<std::size_t>(column) * storage.flag_bytes;
+        }
+        [[nodiscard]] static bool read_bit(const std::uint8_t* bits, std::uint32_t local)
+        {
+            const std::uint8_t mask = static_cast<std::uint8_t>(1u << (local & 7u));
+            return (bits[local >> 3u] & mask) != 0;
+        }
+        static void write_bit(std::uint8_t* bits, std::uint32_t local, bool value)
+        {
+            const std::uint32_t byte_index = local >> 3u;
+            const std::uint8_t mask = static_cast<std::uint8_t>(1u << (local & 7u));
+
+            if (value)
+            {
+                bits[byte_index] = static_cast<std::uint8_t>(bits[byte_index] | mask);
+            }
+            else
+            {
+                bits[byte_index] =
+                    static_cast<std::uint8_t>(bits[byte_index] & static_cast<std::uint8_t>(~mask));
+            }
+        }
+        static void relocate_bit(std::uint8_t* bits, std::uint32_t from, std::uint32_t to)
+        {
+            const bool on = read_bit(bits, from);
+            write_bit(bits, to, on);
+
+            if (from != to)
+            {
+                write_bit(bits, from, false);
+            }
+        }
+        void clear_mark_span(std::uint32_t begin, std::uint32_t end, MarkStorage& storage);
     };
 } // namespace ecs::detail

@@ -751,20 +751,22 @@ TEST(Systems, ThreadStateIsBoundToWorld)
 
         int b_mods = 0;
         EXPECT_EQ(b.observer<ecs::OnModified<Position>>(
-                      [&](ecs::Entity, const Position&)
-                      {
-                          ++b_mods;
-                      }),
+                       [&](ecs::Entity, const Position&)
+                       {
+                           ++b_mods;
+                       })
+                      .status(),
                   ecs::EStatus::Ok);
         int a_foreign = 0;
         EXPECT_EQ(a.observer<ecs::OnModified<Position>>(
-                      [&](ecs::Entity e, const Position&)
-                      {
-                          if (e != self)
-                          {
-                              ++a_foreign;
-                          }
-                      }),
+                       [&](ecs::Entity e, const Position&)
+                       {
+                           if (e != self)
+                           {
+                               ++a_foreign;
+                           }
+                       })
+                      .status(),
                   ecs::EStatus::Ok);
 
         CrossWorldSys::other = &b;

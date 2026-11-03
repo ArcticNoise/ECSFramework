@@ -26,6 +26,11 @@ add_executable(ecs_tests
     test_parallel.cpp
     test_cross_world.cpp
     test_observers.cpp
+    test_observer_unsubscribe.cpp
+    test_system_enable.cpp
+    test_query_terms.cpp
+    test_mark_model.cpp
+    test_mark_threads.cpp
     test_macros.cpp
     test_public_headers.cpp
     test_limits.cpp
@@ -39,6 +44,15 @@ target_link_libraries(ecs_tests
 )
 
 target_include_directories(ecs_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+
+if(NOT MSVC)
+    target_sources(ecs_tests PRIVATE test_mark_late.cpp)
+    # TSAN's runtime needs ~258KB static TLS, so a sanitized plugin fails dlopen.
+    add_subdirectory(late_plugin)
+    add_dependencies(ecs_tests ecs_mark_late_plugin)
+    target_link_options(ecs_tests PRIVATE -rdynamic)
+    target_compile_definitions(ecs_tests PRIVATE ECS_MARK_LATE_PLUGIN="$<TARGET_FILE:ecs_mark_late_plugin>")
+endif()
 
 if(MSVC)
     target_compile_options(ecs_tests PRIVATE /W4 /WX /permissive- /Zc:preprocessor)
@@ -67,6 +81,8 @@ add_test(
         "-DECS_MULTI_CONFIG=${ECS_CONSUME_MULTI_CONFIG}"
         "-DECS_C_COMPILER=${CMAKE_C_COMPILER}"
         "-DECS_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        "-DECS_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+        "-DECS_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
         "-DECS_GENERATOR=${CMAKE_GENERATOR}"
         "-DECS_GENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
         "-DECS_GENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"

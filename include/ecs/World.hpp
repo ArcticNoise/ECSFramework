@@ -8,6 +8,7 @@
 #include <ecs/Entity.hpp>
 #include <ecs/EntityIndex.hpp>
 #include <ecs/FrameIndex.hpp>
+#include <ecs/ObserverId.hpp>
 #include <ecs/OnAdded.hpp>
 #include <ecs/OnModified.hpp>
 #include <ecs/OnRemoved.hpp>
@@ -236,7 +237,7 @@ namespace ecs
         void query_each(Fn&& fn);
 
         template <typename Event, typename Fn>
-        EStatus observer(Fn&& fn)
+        Result<ObserverId> observer(Fn&& fn)
         {
             using Traits = observer_event_traits<Event>;
             using C = typename Traits::component;
@@ -247,11 +248,34 @@ namespace ecs
             const std::size_t bytes = sizeof(D) == 0 ? 1 : sizeof(D);
             void* storage = ::operator new(bytes, std::align_val_t{align});
             ::new (storage) D(std::forward<Fn>(fn));
-            return observer_impl(Traits::kind,
-                                 component_type_key<C>(),
-                                 storage,
-                                 &observer_invoke<D, C>,
-                                 &observer_destroy<D>);
+            ObserverId id = kNullObserver;
+            const EStatus status = observer_impl(Traits::kind,
+                                                 component_type_key<C>(),
+                                                 storage,
+                                                 &observer_invoke<D, C>,
+                                                 &observer_destroy<D>,
+                                                 &id);
+
+            if (status != EStatus::Ok)
+            {
+                return Result<ObserverId>::err(status);
+            }
+
+            return Result<ObserverId>::ok(id);
+        }
+
+        EStatus remove_observer(ObserverId id);
+
+        template <typename T>
+        EStatus set_system_enabled(bool enabled)
+        {
+            return set_system_enabled_impl(system_type_key<T>(), enabled);
+        }
+
+        template <typename T>
+        [[nodiscard]] bool system_enabled() const
+        {
+            return system_enabled_impl(system_type_key<T>());
         }
 
     private:
@@ -316,6 +340,10 @@ namespace ecs
             std::size_t read_count = 0;
             const ComponentTypeId* excludes = nullptr;
             std::size_t exclude_count = 0;
+            const ComponentTypeId* changed = nullptr;
+            std::size_t changed_count = 0;
+            const ComponentTypeId* added = nullptr;
+            std::size_t added_count = 0;
         };
 
         [[nodiscard]] EStatus query_resolve_type(const void* type_key, ComponentTypeId& id) const;
@@ -324,13 +352,10 @@ namespace ecs
         [[nodiscard]] EStatus check_declared_access(const void* type_key, bool write) const;
         [[nodiscard]] bool begin_query_iteration();
         void end_query_iteration(bool began);
-        // One thread-local load. Null means no system is running. Equal to this
-        // means the running system belongs to this world. Both are the common path.
-        [[nodiscard]] bool foreign_running() const noexcept
-        {
-            const World* running = t_running_world;
-            return running != nullptr && running != this;
-        }
+        // Out of line so a query compiled into a shared library does not reference
+        // t_running_world. A dlopened library that touches an executable thread-local
+        // asks glibc for a static TLS block it may not have.
+        [[nodiscard]] bool foreign_running() const noexcept;
 
         void note_foreign_system() const;
         static thread_local const World* t_running_world;
@@ -342,6 +367,7 @@ namespace ecs
                                 const std::uint8_t* skip,
                                 std::size_t count,
                                 std::uint32_t* columns) const;
+        template <bool Optional, typename... Opt>
         [[nodiscard]] bool query_bind_chunk(std::uint32_t archetype,
                                             std::uint32_t chunk,
                                             const std::uint32_t* columns,
@@ -349,10 +375,17 @@ namespace ecs
                                             std::size_t count,
                                             void** bases,
                                             const Entity** entities,
-                                            std::uint32_t* nrows) const;
+                                            std::uint32_t* nrows,
+                                            Opt... optional) const;
         [[nodiscard]] std::uint32_t query_chunk_count(std::uint32_t archetype) const;
         [[nodiscard]] std::uint32_t query_entity_count(std::uint32_t archetype) const;
         [[nodiscard]] bool query_tracks_modified() const;
+        void query_fill_changed(std::uint32_t archetype, std::uint32_t column);
+        [[nodiscard]] bool query_row_marked(std::uint32_t archetype,
+                                            std::uint32_t chunk,
+                                            std::uint32_t column,
+                                            std::uint32_t local,
+                                            bool added) const;
 
         template <typename... Cs>
         [[nodiscard]] bool collect_query_ids(ComponentTypeId* writes,
@@ -360,7 +393,11 @@ namespace ecs
                                              ComponentTypeId* reads,
                                              std::size_t& read_count,
                                              ComponentTypeId* excludes,
-                                             std::size_t& exclude_count) const;
+                                             std::size_t& exclude_count,
+                                             ComponentTypeId* changed,
+                                             std::size_t& changed_count,
+                                             ComponentTypeId* added,
+                                             std::size_t& added_count) const;
 
         template <typename T>
         static const void* component_type_key()
@@ -374,6 +411,50 @@ namespace ecs
         {
             static const char key{};
             return &key;
+        }
+
+        // Instantiating Changed<T> / Added<T> ODR-uses these flags. Their dynamic
+        // initializers run before main and record the type key for build().
+        static void note_mark_interest(const void* key, bool changed, bool added);
+        void apply_mark_interest();
+        void note_resolved_changed(ComponentTypeId id) const;
+        void note_resolved_added(ComponentTypeId id) const;
+
+        template <typename T>
+        static bool interest_changed_init()
+        {
+            note_mark_interest(component_type_key<T>(), true, false);
+            return true;
+        }
+
+        template <typename T>
+        static bool interest_added_init()
+        {
+            note_mark_interest(component_type_key<T>(), false, true);
+            return true;
+        }
+
+        template <typename T>
+        static inline const bool kInterestChanged = interest_changed_init<T>();
+
+        template <typename T>
+        static inline const bool kInterestAdded = interest_added_init<T>();
+
+        template <typename Term>
+        static void touch_mark_interest()
+        {
+            using Traits = QueryTerm<Term>;
+            using C = typename Traits::component;
+
+            if constexpr (Traits::is_changed)
+            {
+                static_cast<void>(kInterestChanged<C>);
+            }
+
+            if constexpr (Traits::is_added)
+            {
+                static_cast<void>(kInterestAdded<C>);
+            }
         }
 
         template <typename T>
@@ -411,6 +492,9 @@ namespace ecs
         template <typename Fn>
         void for_query_archetypes(const QueryIds& ids, Fn&& fn) const;
 
+        template <typename Fn, typename... Acc>
+        void invoke_each(Fn&& fn, Entity entity, Acc&&... acc);
+
         template <typename Term, typename... Rest, typename Fn, typename... Acc>
         void query_apply_row(Fn&& fn,
                              Entity entity,
@@ -425,7 +509,12 @@ namespace ecs
                               const void* type_key,
                               void* fn,
                               void (*invoke)(void*, Entity, const void*),
-                              void (*destroy)(void*));
+                              void (*destroy)(void*),
+                              ObserverId* out);
+        EStatus remove_observer_now(ObserverId id);
+        EStatus set_system_enabled_impl(const void* key, bool enabled);
+        [[nodiscard]] bool system_enabled_impl(const void* key) const;
+        void apply_system_deferred(std::size_t system_index);
         void mark_modified(Entity entity, ComponentTypeId type);
         void mark_modified_at(std::uint32_t archetype, std::uint32_t row, ComponentTypeId type);
         void after_query_each();
@@ -480,7 +569,17 @@ namespace ecs
                           ComponentTypeId type,
                           const void* bytes,
                           std::uint32_t size);
+        EStatus apply_add_tracked(Entity entity,
+                                  ComponentTypeId type,
+                                  const void* bytes,
+                                  std::uint32_t size);
+        EStatus apply_add_untracked(Entity entity,
+                                    ComponentTypeId type,
+                                    const void* bytes,
+                                    std::uint32_t size);
         EStatus apply_remove(Entity entity, ComponentTypeId type);
+        EStatus apply_remove_tracked(Entity entity, ComponentTypeId type);
+        EStatus apply_remove_untracked(Entity entity, ComponentTypeId type);
         EStatus apply_set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
         EStatus apply_remove_singleton(ComponentTypeId type);
         EStatus bulk_remove_type(ComponentTypeId type);
@@ -511,6 +610,22 @@ namespace ecs
         }
     }
 
+    template <typename Fn, typename... Acc>
+    void World::invoke_each(Fn&& fn, Entity entity, Acc&&... acc)
+    {
+        using FnObj = std::remove_reference_t<Fn>;
+
+        if constexpr (std::is_invocable_v<FnObj&, Entity, Acc...>)
+        {
+            fn(entity, std::forward<Acc>(acc)...);
+        }
+        else
+        {
+            static_cast<void>(entity);
+            fn(std::forward<Acc>(acc)...);
+        }
+    }
+
     template <typename Term, typename... Rest, typename Fn, typename... Acc>
     void World::query_apply_row(Fn&& fn,
                                 Entity entity,
@@ -527,7 +642,7 @@ namespace ecs
         {
             if constexpr (sizeof...(Rest) == 0)
             {
-                fn(entity, std::forward<Acc>(acc)...);
+                invoke_each(std::forward<Fn>(fn), entity, std::forward<Acc>(acc)...);
             }
             else
             {
@@ -541,6 +656,55 @@ namespace ecs
                                          std::forward<Acc>(acc)...);
             }
         }
+        else if constexpr (Traits::is_optional)
+        {
+            using C = typename Traits::component;
+            auto* column = static_cast<C*>(bases[index]);
+            C* ptr = column == nullptr ? nullptr : column + local;
+
+            if (track && ptr != nullptr && !Traits::is_const)
+            {
+                mark_modified(entity, types[index]);
+            }
+
+            if constexpr (Traits::is_const)
+            {
+                const C* view = ptr;
+
+                if constexpr (sizeof...(Rest) == 0)
+                {
+                    invoke_each(std::forward<Fn>(fn), entity, std::forward<Acc>(acc)..., view);
+                }
+                else
+                {
+                    query_apply_row<Rest...>(std::forward<Fn>(fn),
+                                             entity,
+                                             bases,
+                                             types,
+                                             local,
+                                             index + 1,
+                                             track,
+                                             std::forward<Acc>(acc)...,
+                                             view);
+                }
+            }
+            else if constexpr (sizeof...(Rest) == 0)
+            {
+                invoke_each(std::forward<Fn>(fn), entity, std::forward<Acc>(acc)..., ptr);
+            }
+            else
+            {
+                query_apply_row<Rest...>(std::forward<Fn>(fn),
+                                         entity,
+                                         bases,
+                                         types,
+                                         local,
+                                         index + 1,
+                                         track,
+                                         std::forward<Acc>(acc)...,
+                                         ptr);
+            }
+        }
         else
         {
             using C = typename Traits::component;
@@ -552,7 +716,7 @@ namespace ecs
 
                 if constexpr (sizeof...(Rest) == 0)
                 {
-                    fn(entity, std::forward<Acc>(acc)..., ref);
+                    invoke_each(std::forward<Fn>(fn), entity, std::forward<Acc>(acc)..., ref);
                 }
                 else
                 {
@@ -578,7 +742,7 @@ namespace ecs
 
                 if constexpr (sizeof...(Rest) == 0)
                 {
-                    fn(entity, std::forward<Acc>(acc)..., ref);
+                    invoke_each(std::forward<Fn>(fn), entity, std::forward<Acc>(acc)..., ref);
                 }
                 else
                 {
@@ -602,8 +766,13 @@ namespace ecs
                                   ComponentTypeId* reads,
                                   std::size_t& read_count,
                                   ComponentTypeId* excludes,
-                                  std::size_t& exclude_count) const
+                                  std::size_t& exclude_count,
+                                  ComponentTypeId* changed,
+                                  std::size_t& changed_count,
+                                  ComponentTypeId* added,
+                                  std::size_t& added_count) const
     {
+        (touch_mark_interest<Cs>(), ...);
         bool resolved = true;
         auto collect = [&](auto tag)
         {
@@ -618,6 +787,17 @@ namespace ecs
             {
                 note_status(EStatus::IsSingleton, "IsSingleton");
                 resolved = false;
+                return;
+            }
+
+            if constexpr (Traits::is_optional)
+            {
+                if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
+                    EStatus::Ok)
+                {
+                    resolved = false;
+                }
+
                 return;
             }
 
@@ -649,6 +829,18 @@ namespace ecs
             {
                 writes[write_count++] = id;
             }
+
+            if constexpr (Traits::is_changed)
+            {
+                changed[changed_count++] = id;
+                note_resolved_changed(id);
+            }
+
+            if constexpr (Traits::is_added)
+            {
+                added[added_count++] = id;
+                note_resolved_added(id);
+            }
         };
         (collect(std::type_identity<Cs>{}), ...);
         return resolved;
@@ -660,11 +852,16 @@ namespace ecs
         ComponentTypeId writes[sizeof...(Cs) + 1]{};
         ComponentTypeId reads[sizeof...(Cs) + 1]{};
         ComponentTypeId excludes[sizeof...(Cs) + 1]{};
+        ComponentTypeId changed[sizeof...(Cs) + 1]{};
+        ComponentTypeId added[sizeof...(Cs) + 1]{};
         std::size_t nw = 0;
         std::size_t nr = 0;
         std::size_t ne = 0;
+        std::size_t nchanged = 0;
+        std::size_t nadded = 0;
 
-        if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne))
+        if (!collect_query_ids<
+                Cs...>(writes, nw, reads, nr, excludes, ne, changed, nchanged, added, nadded))
         {
             return 0;
         }
@@ -678,12 +875,78 @@ namespace ecs
         ids.read_count = nr;
         ids.excludes = excludes;
         ids.exclude_count = ne;
+        ids.changed = changed;
+        ids.changed_count = nchanged;
+        ids.added = added;
+        ids.added_count = nadded;
         std::size_t total = 0;
-        for_query_archetypes(ids,
-                             [&](std::uint32_t archetype)
-                             {
-                                 total += query_entity_count(archetype);
-                             });
+        for_query_archetypes(
+            ids,
+            [&](std::uint32_t archetype)
+            {
+                if (nchanged == 0 && nadded == 0)
+                {
+                    total += query_entity_count(archetype);
+                    return;
+                }
+
+                std::uint32_t changed_cols[sizeof...(Cs) + 1]{};
+                std::uint32_t added_cols[sizeof...(Cs) + 1]{};
+                query_bind_columns(archetype, changed, nullptr, nchanged, changed_cols);
+                query_bind_columns(archetype, added, nullptr, nadded, added_cols);
+                const std::uint32_t nchunks = query_chunk_count(archetype);
+
+                for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
+                {
+                    const Entity* entities = nullptr;
+                    std::uint32_t nrows = 0;
+
+                    if (!query_bind_chunk<false>(archetype,
+                                                 chunk,
+                                                 nullptr,
+                                                 nullptr,
+                                                 0,
+                                                 nullptr,
+                                                 &entities,
+                                                 &nrows))
+                    {
+                        continue;
+                    }
+
+                    for (std::uint32_t local = 0; local < nrows; ++local)
+                    {
+                        bool keep = true;
+
+                        for (std::size_t i = 0; i < nchanged; ++i)
+                        {
+                            if (!query_row_marked(archetype, chunk, changed_cols[i], local, false))
+                            {
+                                keep = false;
+                                break;
+                            }
+                        }
+
+                        if (!keep)
+                        {
+                            continue;
+                        }
+
+                        for (std::size_t i = 0; i < nadded; ++i)
+                        {
+                            if (!query_row_marked(archetype, chunk, added_cols[i], local, true))
+                            {
+                                keep = false;
+                                break;
+                            }
+                        }
+
+                        if (keep)
+                        {
+                            ++total;
+                        }
+                    }
+                }
+            });
         return total;
     }
 
@@ -694,11 +957,16 @@ namespace ecs
         ComponentTypeId writes[kPack + 1]{};
         ComponentTypeId reads[kPack + 1]{};
         ComponentTypeId excludes[kPack + 1]{};
+        ComponentTypeId changed[kPack + 1]{};
+        ComponentTypeId added[kPack + 1]{};
         std::size_t nw = 0;
         std::size_t nr = 0;
         std::size_t ne = 0;
+        std::size_t nchanged = 0;
+        std::size_t nadded = 0;
 
-        if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne))
+        if (!collect_query_ids<
+                Cs...>(writes, nw, reads, nr, excludes, ne, changed, nchanged, added, nadded))
         {
             return;
         }
@@ -718,8 +986,14 @@ namespace ecs
         ids.read_count = nr;
         ids.excludes = excludes;
         ids.exclude_count = ne;
+        ids.changed = changed;
+        ids.changed_count = nchanged;
+        ids.added = added;
+        ids.added_count = nadded;
         ComponentTypeId term_types[kPack + 1]{};
         std::uint8_t term_skip[kPack + 1]{};
+        std::uint8_t term_optional[kPack + 1]{};
+        std::uint8_t term_mutable[kPack + 1]{};
         std::size_t term_i = 0;
         auto note_term = [&](auto tag)
         {
@@ -727,12 +1001,23 @@ namespace ecs
             using Traits = QueryTerm<Term>;
             using C = typename Traits::component;
             term_skip[term_i] = Traits::is_exclude ? static_cast<std::uint8_t>(1) : 0;
+            term_optional[term_i] = Traits::is_optional ? static_cast<std::uint8_t>(1) : 0;
+            term_mutable[term_i] =
+                (!Traits::is_const && !Traits::is_exclude) ? static_cast<std::uint8_t>(1) : 0;
 
             if constexpr (!Traits::is_exclude)
             {
                 ComponentTypeId id = 0;
-                static_cast<void>(query_resolve_type(component_type_key<C>(), id));
-                term_types[term_i] = id;
+                const EStatus resolved = query_resolve_type(component_type_key<C>(), id);
+
+                if (resolved == EStatus::Ok)
+                {
+                    term_types[term_i] = id;
+                }
+                else if constexpr (Traits::is_optional)
+                {
+                    term_skip[term_i] = 1;
+                }
             }
 
             ++term_i;
@@ -744,6 +1029,28 @@ namespace ecs
         }
 
         const bool track = query_tracks_modified();
+        constexpr bool kHasOptional = []()
+        {
+            if constexpr (sizeof...(Cs) == 0)
+            {
+                return false;
+            }
+            else
+            {
+                return (QueryTerm<Cs>::is_optional || ...);
+            }
+        }();
+        constexpr bool kRowFilter = []()
+        {
+            if constexpr (sizeof...(Cs) == 0)
+            {
+                return false;
+            }
+            else
+            {
+                return ((QueryTerm<Cs>::is_changed || QueryTerm<Cs>::is_added) || ...);
+            }
+        }();
         const bool began = begin_query_iteration();
         for_query_archetypes(
             ids,
@@ -751,41 +1058,170 @@ namespace ecs
             {
                 std::uint32_t columns[kPack + 1]{};
                 query_bind_columns(archetype, term_types, term_skip, kPack, columns);
-                const std::uint32_t nchunks = query_chunk_count(archetype);
 
-                for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
+                if constexpr (!kRowFilter)
                 {
-                    void* bases[kPack + 1]{};
-                    const Entity* entities = nullptr;
-                    std::uint32_t nrows = 0;
-
-                    if (!query_bind_chunk(archetype,
-                                          chunk,
-                                          columns,
-                                          term_skip,
-                                          kPack,
-                                          bases,
-                                          &entities,
-                                          &nrows))
+                    for (std::size_t term = 0; term < kPack; ++term)
                     {
-                        continue;
+                        if (term_mutable[term] != 0 && term_skip[term] == 0)
+                        {
+                            query_fill_changed(archetype, columns[term]);
+                        }
                     }
 
-                    for (std::uint32_t local = 0; local < nrows; ++local)
+                    const std::uint32_t nchunks = query_chunk_count(archetype);
+
+                    for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
                     {
-                        if constexpr (kPack == 0)
+                        void* bases[kPack + 1]{};
+                        const Entity* entities = nullptr;
+                        std::uint32_t nrows = 0;
+
+                        bool bound = false;
+
+                        if constexpr (kHasOptional)
                         {
-                            fn(entities[local]);
+                            bound = query_bind_chunk<true>(archetype,
+                                                           chunk,
+                                                           columns,
+                                                           term_skip,
+                                                           kPack,
+                                                           bases,
+                                                           &entities,
+                                                           &nrows,
+                                                           term_optional);
                         }
                         else
                         {
-                            query_apply_row<Cs...>(std::forward<Fn>(fn),
-                                                   entities[local],
-                                                   bases,
-                                                   term_types,
-                                                   local,
-                                                   0,
-                                                   track);
+                            bound = query_bind_chunk<false>(archetype,
+                                                            chunk,
+                                                            columns,
+                                                            term_skip,
+                                                            kPack,
+                                                            bases,
+                                                            &entities,
+                                                            &nrows);
+                        }
+
+                        if (!bound)
+                        {
+                            continue;
+                        }
+
+                        for (std::uint32_t local = 0; local < nrows; ++local)
+                        {
+                            if constexpr (kPack == 0)
+                            {
+                                invoke_each(std::forward<Fn>(fn), entities[local]);
+                            }
+                            else
+                            {
+                                query_apply_row<Cs...>(std::forward<Fn>(fn),
+                                                       entities[local],
+                                                       bases,
+                                                       term_types,
+                                                       local,
+                                                       0,
+                                                       track);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    std::uint32_t changed_cols[kPack + 1]{};
+                    std::uint32_t added_cols[kPack + 1]{};
+                    query_bind_columns(archetype, changed, nullptr, nchanged, changed_cols);
+                    query_bind_columns(archetype, added, nullptr, nadded, added_cols);
+                    const std::uint32_t nchunks = query_chunk_count(archetype);
+
+                    for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
+                    {
+                        void* bases[kPack + 1]{};
+                        const Entity* entities = nullptr;
+                        std::uint32_t nrows = 0;
+
+                        bool bound = false;
+
+                        if constexpr (kHasOptional)
+                        {
+                            bound = query_bind_chunk<true>(archetype,
+                                                           chunk,
+                                                           columns,
+                                                           term_skip,
+                                                           kPack,
+                                                           bases,
+                                                           &entities,
+                                                           &nrows,
+                                                           term_optional);
+                        }
+                        else
+                        {
+                            bound = query_bind_chunk<false>(archetype,
+                                                            chunk,
+                                                            columns,
+                                                            term_skip,
+                                                            kPack,
+                                                            bases,
+                                                            &entities,
+                                                            &nrows);
+                        }
+
+                        if (!bound)
+                        {
+                            continue;
+                        }
+
+                        for (std::uint32_t local = 0; local < nrows; ++local)
+                        {
+                            bool keep = true;
+
+                            for (std::size_t i = 0; i < nchanged; ++i)
+                            {
+                                if (!query_row_marked(archetype,
+                                                      chunk,
+                                                      changed_cols[i],
+                                                      local,
+                                                      false))
+                                {
+                                    keep = false;
+                                    break;
+                                }
+                            }
+
+                            if (!keep)
+                            {
+                                continue;
+                            }
+
+                            for (std::size_t i = 0; i < nadded; ++i)
+                            {
+                                if (!query_row_marked(archetype, chunk, added_cols[i], local, true))
+                                {
+                                    keep = false;
+                                    break;
+                                }
+                            }
+
+                            if (!keep)
+                            {
+                                continue;
+                            }
+
+                            if constexpr (kPack == 0)
+                            {
+                                invoke_each(std::forward<Fn>(fn), entities[local]);
+                            }
+                            else
+                            {
+                                query_apply_row<Cs...>(std::forward<Fn>(fn),
+                                                       entities[local],
+                                                       bases,
+                                                       term_types,
+                                                       local,
+                                                       0,
+                                                       true);
+                            }
                         }
                     }
                 }

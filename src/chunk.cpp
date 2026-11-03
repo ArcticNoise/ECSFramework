@@ -93,6 +93,79 @@ namespace
 
         return lo;
     }
+
+    void write_bit(std::uint8_t* bits, std::uint32_t local, bool value)
+    {
+        const std::uint32_t byte_index = local >> 3u;
+        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (local & 7u));
+
+        if (value)
+        {
+            bits[byte_index] = static_cast<std::uint8_t>(bits[byte_index] | mask);
+        }
+        else
+        {
+            bits[byte_index] =
+                static_cast<std::uint8_t>(bits[byte_index] & static_cast<std::uint8_t>(~mask));
+        }
+    }
+
+    bool read_bit(const std::uint8_t* bits, std::uint32_t local)
+    {
+        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (local & 7u));
+        return (bits[local >> 3u] & mask) != 0;
+    }
+
+    void clear_bit_span(std::uint8_t* bits, std::uint32_t begin, std::uint32_t end)
+    {
+        while (begin < end && (begin & 7u) != 0u)
+        {
+            write_bit(bits, begin, false);
+            ++begin;
+        }
+
+        const std::uint32_t byte_begin = begin >> 3u;
+        const std::uint32_t byte_end = end >> 3u;
+
+        if (byte_end > byte_begin)
+        {
+            std::memset(bits + byte_begin, 0, static_cast<std::size_t>(byte_end - byte_begin));
+        }
+
+        for (std::uint32_t index = byte_end << 3u; index < end; ++index)
+        {
+            write_bit(bits, index, false);
+        }
+    }
+
+    void copy_bit_span(const std::uint8_t* src,
+                       std::uint32_t src_local,
+                       std::uint8_t* dst,
+                       std::uint32_t dst_local,
+                       std::uint32_t count)
+    {
+        if (((src_local | dst_local) & 7u) == 0u)
+        {
+            const std::uint32_t whole = count >> 3u;
+
+            if (whole != 0u)
+            {
+                std::memcpy(dst + (dst_local >> 3u), src + (src_local >> 3u), whole);
+            }
+
+            for (std::uint32_t bit = whole << 3u; bit < count; ++bit)
+            {
+                write_bit(dst, dst_local + bit, read_bit(src, src_local + bit));
+            }
+
+            return;
+        }
+
+        for (std::uint32_t index = 0; index < count; ++index)
+        {
+            write_bit(dst, dst_local + index, read_bit(src, src_local + index));
+        }
+    }
 } // namespace
 
 namespace ecs::detail
@@ -189,6 +262,55 @@ namespace ecs::detail
         }
 
         --count_;
+    }
+
+    void Chunk::erase_swap_marks(std::uint32_t row, MarkStorage& storage)
+    {
+        if (!mark_storage_live(storage))
+        {
+            erase_swap(row);
+            return;
+        }
+
+        if (row >= count_)
+        {
+            return;
+        }
+
+        const std::uint32_t last = count_ - 1;
+
+        if (row != last)
+        {
+            entities_[row] = entities_[last];
+
+            for (std::size_t i = 0; i < columns_.size(); ++i)
+            {
+                auto* bytes = static_cast<std::byte*>(columns_[i]);
+                const std::uint32_t size = sizes_[i];
+
+                if (size == 0)
+                {
+                    continue;
+                }
+
+                std::memcpy(bytes + static_cast<std::size_t>(row) * size,
+                            bytes + static_cast<std::size_t>(last) * size,
+                            size);
+            }
+
+            move_mark_row(last, row, storage);
+        }
+        else
+        {
+            clear_mark_row(row, storage);
+        }
+
+        --count_;
+
+        if (count_ == 0)
+        {
+            clear_marks(storage);
+        }
     }
 
     Entity Chunk::entity_at(std::uint32_t row) const
@@ -310,5 +432,122 @@ namespace ecs::detail
         }
 
         count_ -= n;
+    }
+
+    void Chunk::discard_suffix_marks(std::uint32_t n, MarkStorage& storage)
+    {
+        if (n > count_)
+        {
+            n = count_;
+        }
+
+        if (n == 0)
+        {
+            return;
+        }
+
+        const std::uint32_t begin = count_ - n;
+
+        if (mark_storage_live(storage))
+        {
+            clear_mark_span(begin, count_, storage);
+        }
+
+        count_ -= n;
+
+        if (count_ == 0)
+        {
+            clear_marks(storage);
+        }
+    }
+
+    void Chunk::clear_mark_span(std::uint32_t begin, std::uint32_t end, MarkStorage& storage)
+    {
+        if (begin >= end)
+        {
+            return;
+        }
+
+        const std::uint32_t columns = static_cast<std::uint32_t>(columns_.size());
+
+        for (std::uint32_t column = 0; column < columns; ++column)
+        {
+            if (storage.changed_live[column] != 0)
+            {
+                clear_bit_span(column_bits(storage, EColumnMark::Changed, column), begin, end);
+            }
+
+            if (storage.added_live[column] != 0)
+            {
+                clear_bit_span(column_bits(storage, EColumnMark::Added, column), begin, end);
+            }
+        }
+    }
+
+    void Chunk::copy_mark_range(std::uint32_t src_column,
+                                std::uint32_t src_local,
+                                std::uint32_t count,
+                                const MarkStorage& src_storage,
+                                Chunk& dst,
+                                std::uint32_t dst_column,
+                                std::uint32_t dst_local,
+                                MarkStorage& dst_storage,
+                                EColumnMark mark) const
+    {
+        if (count == 0 || src_column >= columns_.size() || dst_column >= dst.columns_.size() ||
+            !column_live(src_storage, mark, src_column))
+        {
+            return;
+        }
+
+        copy_bit_span(column_bits(src_storage, mark, src_column),
+                      src_local,
+                      column_bits(dst_storage, mark, dst_column),
+                      dst_local,
+                      count);
+        live_flags(dst_storage, mark)[dst_column] = 1;
+
+        if (mark == EColumnMark::Changed && dst_column < dst_storage.changed_filled.size())
+        {
+            dst_storage.changed_filled[dst_column] = 0;
+        }
+    }
+
+    void Chunk::clear_mark_row(std::uint32_t local, MarkStorage& storage)
+    {
+        for (std::uint32_t column = 0; column < static_cast<std::uint32_t>(columns_.size());
+             ++column)
+        {
+            if (column_live(storage, EColumnMark::Changed, column))
+            {
+                set_mark(column, local, EColumnMark::Changed, false, storage);
+            }
+
+            if (column_live(storage, EColumnMark::Added, column))
+            {
+                set_mark(column, local, EColumnMark::Added, false, storage);
+            }
+        }
+    }
+
+    void Chunk::clear_marks(MarkStorage& storage)
+    {
+        if (!storage.changed_bits.empty())
+        {
+            std::memset(storage.changed_bits.data(), 0, storage.changed_bits.size());
+        }
+
+        if (!storage.added_bits.empty())
+        {
+            std::memset(storage.added_bits.data(), 0, storage.added_bits.size());
+        }
+
+        std::fill(storage.changed_live.begin(),
+                  storage.changed_live.end(),
+                  static_cast<std::uint8_t>(0));
+        std::fill(storage.added_live.begin(),
+                  storage.added_live.end(),
+                  static_cast<std::uint8_t>(0));
+        std::fill(storage.changed_filled.begin(), storage.changed_filled.end(), 0u);
     }
 } // namespace ecs::detail

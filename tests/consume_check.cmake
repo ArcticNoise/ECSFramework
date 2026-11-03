@@ -112,6 +112,13 @@ endif()
 if(ECS_C_COMPILER)
     list(APPEND ecs_configure_cmd "-DCMAKE_C_COMPILER=${ECS_C_COMPILER}")
 endif()
+# A sanitized static library links only when the consumer uses the same runtime.
+if(ECS_CXX_FLAGS)
+    list(APPEND ecs_configure_cmd "-DCMAKE_CXX_FLAGS=${ECS_CXX_FLAGS}")
+endif()
+if(ECS_EXE_LINKER_FLAGS)
+    list(APPEND ecs_configure_cmd "-DCMAKE_EXE_LINKER_FLAGS=${ECS_EXE_LINKER_FLAGS}")
+endif()
 
 # Multi-config consumers select the package config with --build --config.
 # A single-config consumer must use the same CMAKE_BUILD_TYPE as the installed

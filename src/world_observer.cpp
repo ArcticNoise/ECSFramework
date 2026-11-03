@@ -1,13 +1,22 @@
 #include "world_impl.hpp"
 
+#include <algorithm>
+#include <limits>
+
 namespace ecs
 {
     EStatus World::observer_impl(EObserverKind kind,
                                  const void* type_key,
                                  void* fn,
                                  void (*invoke)(void*, Entity, const void*),
-                                 void (*destroy)(void*))
+                                 void (*destroy)(void*),
+                                 ObserverId* out)
     {
+        if (out != nullptr)
+        {
+            *out = kNullObserver;
+        }
+
         if (foreign_running())
         {
             note_foreign_system();
@@ -38,30 +47,254 @@ namespace ecs
             return EStatus::Internal;
         }
 
-        Impl::ObserverFn rec;
-        rec.kind = kind;
-        rec.type_key = type_key;
-        rec.fn = fn;
-        rec.invoke = invoke;
-        rec.destroy = destroy;
-        impl_->observers_.push_back(rec);
+        std::uint32_t index = 0;
+
+        if (!impl_->observer_free_.empty())
+        {
+            index = impl_->observer_free_.back();
+            impl_->observer_free_.pop_back();
+        }
+        else
+        {
+            if (impl_->observer_slots_.empty())
+            {
+                impl_->observer_slots_.emplace_back();
+            }
+
+            if (impl_->observer_slots_.size() >=
+                static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()))
+            {
+                destroy(fn);
+                return EStatus::CapacityExceeded;
+            }
+
+            index = static_cast<std::uint32_t>(impl_->observer_slots_.size());
+            impl_->observer_slots_.emplace_back();
+
+            if (impl_->observer_slots_.back().generation == 0)
+            {
+                impl_->observer_slots_.back().generation = 1;
+            }
+        }
+
+        Impl::ObserverSlot& slot = impl_->observer_slots_[index];
+
+        if (slot.generation == 0)
+        {
+            slot.generation = 1;
+        }
+
+        slot.kind = kind;
+        slot.type_key = type_key;
+        slot.fn = fn;
+        slot.invoke = invoke;
+        slot.destroy = destroy;
+        slot.alive = true;
+        impl_->observer_order_.push_back(index);
         ++impl_->observer_kind_count_[i];
+
+        if (out != nullptr)
+        {
+            *out = ObserverId{index, slot.generation};
+        }
+
         return EStatus::Ok;
     }
 
-    void World::mark_modified(Entity entity, ComponentTypeId type)
+    EStatus World::remove_observer_now(ObserverId id)
     {
-        if (!impl_->has_kind(EObserverKind::Modified))
+        if (!impl_->observer_live(id))
+        {
+            return EStatus::NotFound;
+        }
+
+        Impl::ObserverSlot& slot = impl_->observer_slots_[id.index];
+        const auto kind_index = static_cast<std::uint8_t>(slot.kind);
+        void* fn = slot.fn;
+        void (*destroy)(void*) = slot.destroy;
+        slot.alive = false;
+        slot.fn = nullptr;
+        slot.invoke = nullptr;
+        slot.destroy = nullptr;
+        std::uint32_t generation = slot.generation + 1;
+
+        if (generation == 0)
+        {
+            generation = 1;
+        }
+
+        slot.generation = generation;
+
+        if (kind_index < 3 && impl_->observer_kind_count_[kind_index] > 0)
+        {
+            --impl_->observer_kind_count_[kind_index];
+        }
+
+        const auto order =
+            std::find(impl_->observer_order_.begin(), impl_->observer_order_.end(), id.index);
+
+        if (order != impl_->observer_order_.end())
+        {
+            impl_->observer_order_.erase(order);
+        }
+
+        if (impl_->invoking_observer_)
+        {
+            Impl::DeferredObserverDestroy deferred;
+            deferred.index = id.index;
+            deferred.fn = fn;
+            deferred.destroy = destroy;
+            impl_->observer_deferred_.push_back(deferred);
+        }
+        else
+        {
+            if (destroy != nullptr && fn != nullptr)
+            {
+                destroy(fn);
+            }
+
+            impl_->observer_free_.push_back(id.index);
+        }
+
+        return EStatus::Ok;
+    }
+
+    EStatus World::remove_observer(ObserverId id)
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
+        if (Impl::ThreadFrame* frame = impl_->thread_frame())
+        {
+            if (frame->pending_removes != nullptr)
+            {
+                if (!impl_->observer_live(id))
+                {
+                    return EStatus::NotFound;
+                }
+
+                frame->pending_removes->push_back(id);
+                return EStatus::Ok;
+            }
+        }
+
+        return remove_observer_now(id);
+    }
+
+    EStatus World::set_system_enabled_impl(const void* key, bool enabled)
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
+        Impl::SystemRecord* target = nullptr;
+
+        for (Impl::SystemRecord& rec : impl_->systems_)
+        {
+            if (rec.key == key)
+            {
+                target = &rec;
+                break;
+            }
+        }
+
+        if (target == nullptr)
+        {
+            return EStatus::InvalidSystem;
+        }
+
+        if (Impl::ThreadFrame* frame = impl_->thread_frame())
+        {
+            if (frame->pending_enables != nullptr)
+            {
+                frame->pending_enables->push_back({key, enabled});
+                return EStatus::Ok;
+            }
+        }
+
+        target->enabled = enabled;
+        return EStatus::Ok;
+    }
+
+    bool World::system_enabled_impl(const void* key) const
+    {
+        for (const Impl::SystemRecord& rec : impl_->systems_)
+        {
+            if (rec.key == key)
+            {
+                return rec.enabled;
+            }
+        }
+
+        return false;
+    }
+
+    void World::apply_system_deferred(std::size_t system_index)
+    {
+        if (system_index >= impl_->systems_.size())
         {
             return;
         }
 
+        Impl::SystemRecord& rec = impl_->systems_[system_index];
+
+        for (ObserverId id : rec.pending_removes)
+        {
+            static_cast<void>(remove_observer_now(id));
+        }
+
+        rec.pending_removes.clear();
+
+        for (const std::pair<const void*, bool>& toggle : rec.pending_enables)
+        {
+            for (Impl::SystemRecord& target : impl_->systems_)
+            {
+                if (target.key == toggle.first)
+                {
+                    target.enabled = toggle.second;
+                    break;
+                }
+            }
+        }
+
+        rec.pending_enables.clear();
+    }
+
+    void World::mark_modified(Entity entity, ComponentTypeId type)
+    {
         if (type >= impl_->components_.type_count())
         {
             return;
         }
 
         const auto info = impl_->components_.type_at(type);
+
+        if (!has_flag(info.flags, EComponentFlags::Singleton))
+        {
+            const Entity resolved = resolve_pending(entity);
+
+            if (impl_->tracks_changed(type) && impl_->pool_.alive(resolved) &&
+                resolved.index < impl_->locations_.size())
+            {
+                const Impl::Location& loc = impl_->locations_[resolved.index];
+                impl_->store_.set_mark(loc.archetype,
+                                       loc.row,
+                                       type,
+                                       detail::EColumnMark::Changed,
+                                       true);
+            }
+        }
+
+        if (!impl_->has_kind(EObserverKind::Modified))
+        {
+            return;
+        }
+
         ModifiedMark mark{};
         mark.type = type;
 

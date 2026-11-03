@@ -114,16 +114,18 @@ TEST(OneFrame, BulkStripPreservesOtherComponentsAndOrdersRemoval)
     };
     std::vector<Removal> removals;
     ASSERT_EQ(w.observer<ecs::OnRemoved<Hit>>(
-                  [&](ecs::Entity entity, const Hit& hit)
-                  {
-                      removals.push_back(Removal{0, entity.index, hit.dmg});
-                  }),
+                   [&](ecs::Entity entity, const Hit& hit)
+                   {
+                       removals.push_back(Removal{0, entity.index, hit.dmg});
+                   })
+                  .status(),
               ecs::EStatus::Ok);
     ASSERT_EQ(w.observer<ecs::OnRemoved<Zap>>(
-                  [&](ecs::Entity entity, const Zap& zap)
-                  {
-                      removals.push_back(Removal{1, entity.index, zap.n});
-                  }),
+                   [&](ecs::Entity entity, const Zap& zap)
+                   {
+                       removals.push_back(Removal{1, entity.index, zap.n});
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.update(0.016f), ecs::EStatus::Ok);
