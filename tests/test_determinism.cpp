@@ -259,16 +259,18 @@ TEST(Observers, DestroyOrderMatchesTypeIdThenEntityIndex)
 
     std::vector<std::pair<ecs::ComponentTypeId, ecs::EntityIndex>> order;
     ASSERT_EQ(w.observer<ecs::OnRemoved<DetAlpha>>(
-                  [&](ecs::Entity e, const DetAlpha&)
-                  {
-                      order.push_back({id_a.value(), e.index});
-                  }),
+                   [&](ecs::Entity e, const DetAlpha&)
+                   {
+                       order.push_back({id_a.value(), e.index});
+                   })
+                  .status(),
               ecs::EStatus::Ok);
     ASSERT_EQ(w.observer<ecs::OnRemoved<DetZulu>>(
-                  [&](ecs::Entity e, const DetZulu&)
-                  {
-                      order.push_back({id_z.value(), e.index});
-                  }),
+                   [&](ecs::Entity e, const DetZulu&)
+                   {
+                       order.push_back({id_z.value(), e.index});
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.update(0.016f), ecs::EStatus::Ok);

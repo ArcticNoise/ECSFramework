@@ -139,6 +139,16 @@ namespace ecs::detail
             types_[i] = components[i].id;
             sizes_[i] = components[i].size;
         }
+
+        const std::size_t mark_rows = static_cast<std::size_t>(capacity_) * component_count;
+        changed_bytes_.assign(mark_rows, 0);
+        added_bytes_.assign(mark_rows, 0);
+        changed_live_.assign(component_count, 0);
+        added_live_.assign(component_count, 0);
+        changed_prefix_.assign(component_count, 0);
+        added_prefix_.assign(component_count, 0);
+        changed_sparse_.assign(component_count, 0);
+        added_sparse_.assign(component_count, 0);
     }
 
     std::uint32_t Chunk::capacity() const
@@ -153,6 +163,7 @@ namespace ecs::detail
 
     std::uint32_t Chunk::insert(Entity entity)
     {
+        clamp_prefixes();
         const std::uint32_t row = count_;
         entities_[row] = entity;
         ++count_;
@@ -186,9 +197,29 @@ namespace ecs::detail
                             bytes + static_cast<std::size_t>(last) * size,
                             size);
             }
+
+            if (any_sparse())
+            {
+                move_mark_row(last, row);
+            }
+        }
+
+        if (any_sparse())
+        {
+            scrub_sparse_byte(last);
         }
 
         --count_;
+
+        if (any_sparse())
+        {
+            trim_prefixes();
+        }
+
+        if (count_ == 0 && marks_live())
+        {
+            clear_marks();
+        }
     }
 
     Entity Chunk::entity_at(std::uint32_t row) const
@@ -305,10 +336,200 @@ namespace ecs::detail
     {
         if (n > count_)
         {
-            count_ = 0;
+            n = count_;
+        }
+
+        if (n == 0)
+        {
             return;
         }
 
+        const std::uint32_t begin = count_ - n;
+
+        if (marks_live())
+        {
+            clear_mark_span(begin, count_);
+        }
+
         count_ -= n;
+
+        if (count_ == 0 && marks_live())
+        {
+            clear_marks();
+        }
+    }
+
+    void Chunk::clear_mark_span(std::uint32_t begin, std::uint32_t end)
+    {
+        if (begin >= end)
+        {
+            return;
+        }
+
+        if (!added_prefix_.empty())
+        {
+            added_prefix_[0] = added_prefix0_;
+        }
+
+        const std::uint32_t columns = static_cast<std::uint32_t>(columns_.size());
+        const EColumnMark marks[] = {EColumnMark::Changed, EColumnMark::Added};
+
+        for (EColumnMark mark : marks)
+        {
+            for (std::uint32_t column = 0; column < columns; ++column)
+            {
+                std::uint32_t& prefix = prefixes(mark)[column];
+
+                if (prefix >= end)
+                {
+                    prefix = begin;
+                    continue;
+                }
+
+                if (sparse_flags(mark)[column] != 0 && capacity_ != 0)
+                {
+                    const std::uint32_t byte_begin = begin > prefix ? begin : prefix;
+
+                    if (byte_begin < end)
+                    {
+                        std::memset(column_bytes(mark, column) + byte_begin,
+                                    0,
+                                    static_cast<std::size_t>(end - byte_begin));
+                    }
+                }
+
+                if (prefix > begin)
+                {
+                    prefix = begin;
+                }
+            }
+        }
+
+        if (!added_prefix_.empty())
+        {
+            added_prefix0_ = added_prefix_[0];
+        }
+    }
+
+    void Chunk::fill_mark(std::uint32_t column,
+                          std::uint32_t begin,
+                          std::uint32_t count,
+                          EColumnMark mark)
+    {
+        if (column >= columns_.size() || count == 0)
+        {
+            return;
+        }
+
+        if (begin == 0 || begin == prefixes(mark)[column])
+        {
+            mark_ones(mark, column, begin, count);
+            return;
+        }
+
+        if (capacity_ == 0)
+        {
+            return;
+        }
+
+        std::memset(column_bytes(mark, column) + begin, 1, count);
+        live_flags(mark)[column] = 1;
+        sparse_flags(mark)[column] = 1;
+    }
+
+    void Chunk::copy_mark_range(std::uint32_t src_column,
+                                std::uint32_t src_local,
+                                std::uint32_t count,
+                                Chunk& dst,
+                                std::uint32_t dst_column,
+                                std::uint32_t dst_local,
+                                EColumnMark mark) const
+    {
+        if (count == 0 || src_column >= columns_.size() || dst_column >= dst.columns_.size() ||
+            !column_live(mark, src_column))
+        {
+            return;
+        }
+
+        const std::uint32_t prefix = prefixes(mark)[src_column];
+
+        if (src_local < prefix && prefix - src_local >= count)
+        {
+            dst.mark_ones(mark, dst_column, dst_local, count);
+            return;
+        }
+
+        if (capacity_ == 0 || dst.capacity_ == 0)
+        {
+            return;
+        }
+
+        if (src_local >= prefix && sparse_flags(mark)[src_column] != 0)
+        {
+            std::memcpy(dst.column_bytes(mark, dst_column) + dst_local,
+                        column_bytes(mark, src_column) + src_local,
+                        count);
+            dst.live_flags(mark)[dst_column] = 1;
+            dst.sparse_flags(mark)[dst_column] = 1;
+            return;
+        }
+
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            if (mark_on(mark, src_column, src_local + i))
+            {
+                dst.set_mark(dst_column, dst_local + i, mark, true);
+            }
+        }
+    }
+
+    void Chunk::clear_mark_row(std::uint32_t local)
+    {
+        for (std::uint32_t column = 0; column < static_cast<std::uint32_t>(columns_.size());
+             ++column)
+        {
+            if (column_live(EColumnMark::Changed, column))
+            {
+                set_mark(column, local, EColumnMark::Changed, false);
+            }
+
+            if (column_live(EColumnMark::Added, column))
+            {
+                set_mark(column, local, EColumnMark::Added, false);
+            }
+        }
+    }
+
+    void Chunk::clear_marks()
+    {
+        bool sparse = false;
+
+        for (std::uint8_t flag : changed_sparse_)
+        {
+            sparse = sparse || flag != 0;
+        }
+
+        for (std::uint8_t flag : added_sparse_)
+        {
+            sparse = sparse || flag != 0;
+        }
+
+        if (sparse && !changed_bytes_.empty())
+        {
+            std::memset(changed_bytes_.data(), 0, changed_bytes_.size());
+        }
+
+        if (sparse && !added_bytes_.empty())
+        {
+            std::memset(added_bytes_.data(), 0, added_bytes_.size());
+        }
+
+        std::fill(changed_live_.begin(), changed_live_.end(), static_cast<std::uint8_t>(0));
+        std::fill(added_live_.begin(), added_live_.end(), static_cast<std::uint8_t>(0));
+        std::fill(changed_prefix_.begin(), changed_prefix_.end(), 0u);
+        std::fill(added_prefix_.begin(), added_prefix_.end(), 0u);
+        std::fill(changed_sparse_.begin(), changed_sparse_.end(), static_cast<std::uint8_t>(0));
+        std::fill(added_sparse_.begin(), added_sparse_.end(), static_cast<std::uint8_t>(0));
+        added_prefix0_ = 0;
     }
 } // namespace ecs::detail

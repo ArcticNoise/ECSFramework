@@ -328,8 +328,11 @@ namespace ecs
             std::vector<ComponentTypeId> excludes;
             Commands commands;
             std::vector<ModifiedMark> modified;
+            std::vector<ObserverId> pending_removes;
+            std::vector<std::pair<const void*, bool>> pending_enables;
             EStatus access_status = EStatus::Ok;
             std::string access_error;
+            bool enabled = true;
         };
 
         struct SystemJob
@@ -348,6 +351,8 @@ namespace ecs
             std::size_t read_count = 0;
             EStatus* access_status = nullptr;
             std::string* access_error = nullptr;
+            std::vector<ObserverId>* pending_removes = nullptr;
+            std::vector<std::pair<const void*, bool>>* pending_enables = nullptr;
             float dt = 0.f;
         };
 
@@ -364,6 +369,8 @@ namespace ecs
             const char* system_name = nullptr;
             EStatus* access_status = nullptr;
             std::string* access_error = nullptr;
+            std::vector<ObserverId>* pending_removes = nullptr;
+            std::vector<std::pair<const void*, bool>>* pending_enables = nullptr;
             bool enforce_access = false;
         };
 
@@ -582,12 +589,21 @@ namespace ecs
             return status;
         }
 
-        struct ObserverFn
+        struct ObserverSlot
         {
             EObserverKind kind = EObserverKind::Added;
             const void* type_key = nullptr;
             void* fn = nullptr;
             void (*invoke)(void*, Entity, const void*) = nullptr;
+            void (*destroy)(void*) = nullptr;
+            std::uint32_t generation = 0;
+            bool alive = false;
+        };
+
+        struct DeferredObserverDestroy
+        {
+            std::uint32_t index = 0;
+            void* fn = nullptr;
             void (*destroy)(void*) = nullptr;
         };
 
@@ -602,7 +618,7 @@ namespace ecs
 
         ~Impl()
         {
-            for (ObserverFn& o : observers_)
+            for (ObserverSlot& o : observer_slots_)
             {
                 if (o.destroy != nullptr && o.fn != nullptr)
                 {
@@ -610,6 +626,26 @@ namespace ecs
                     o.fn = nullptr;
                 }
             }
+
+            for (DeferredObserverDestroy& pending : observer_deferred_)
+            {
+                if (pending.destroy != nullptr && pending.fn != nullptr)
+                {
+                    pending.destroy(pending.fn);
+                    pending.fn = nullptr;
+                }
+            }
+        }
+
+        [[nodiscard]] bool observer_live(ObserverId id) const
+        {
+            if (id.index == 0 || id.index >= observer_slots_.size())
+            {
+                return false;
+            }
+
+            const ObserverSlot& slot = observer_slots_[id.index];
+            return slot.alive && slot.generation == id.generation;
         }
 
         [[nodiscard]] bool has_kind(EObserverKind kind) const
@@ -639,7 +675,7 @@ namespace ecs
             return false;
         }
 
-        [[nodiscard]] bool observer_matches(const ObserverFn& o,
+        [[nodiscard]] bool observer_matches(const ObserverSlot& o,
                                             EObserverKind kind,
                                             ComponentTypeId type) const
         {
@@ -667,9 +703,16 @@ namespace ecs
 
             bool any = false;
 
-            for (const ObserverFn& o : observers_)
+            for (std::uint32_t index : observer_order_)
             {
-                if (observer_matches(o, kind, type))
+                if (index >= observer_slots_.size())
+                {
+                    continue;
+                }
+
+                const ObserverSlot& o = observer_slots_[index];
+
+                if (o.alive && observer_matches(o, kind, type))
                 {
                     any = true;
                     break;
@@ -693,20 +736,64 @@ namespace ecs
             events_.push_back(ev);
         }
 
+        void flush_deferred_observers()
+        {
+            std::vector<DeferredObserverDestroy> pending;
+            pending.swap(observer_deferred_);
+
+            for (DeferredObserverDestroy& item : pending)
+            {
+                if (item.destroy != nullptr && item.fn != nullptr)
+                {
+                    item.destroy(item.fn);
+                    item.fn = nullptr;
+                }
+
+                observer_free_.push_back(item.index);
+            }
+        }
+
         void fire(EObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes)
         {
             alignas(64) unsigned char dummy[64]{};
             const void* payload = bytes != nullptr ? bytes : &dummy;
-            const std::vector<ObserverFn> snapshot = observers_;
-
-            for (const ObserverFn& o : snapshot)
+            struct Ident
             {
-                if (o.invoke == nullptr || !observer_matches(o, kind, type))
+                std::uint32_t index = 0;
+                std::uint32_t generation = 0;
+            };
+            std::vector<Ident> snapshot;
+            snapshot.reserve(observer_order_.size());
+
+            for (std::uint32_t index : observer_order_)
+            {
+                if (index >= observer_slots_.size())
                 {
                     continue;
                 }
 
+                snapshot.push_back(Ident{index, observer_slots_[index].generation});
+            }
+
+            for (const Ident& id : snapshot)
+            {
+                if (id.index >= observer_slots_.size())
+                {
+                    continue;
+                }
+
+                ObserverSlot& o = observer_slots_[id.index];
+
+                if (!o.alive || o.generation != id.generation || o.invoke == nullptr ||
+                    !observer_matches(o, kind, type))
+                {
+                    continue;
+                }
+
+                invoking_observer_ = true;
                 o.invoke(o.fn, entity, payload);
+                invoking_observer_ = false;
+                flush_deferred_observers();
             }
         }
 
@@ -743,7 +830,11 @@ namespace ecs
         FrameIndex frame_ = 0;
         float dt_ = 0.f;
         bool built_ = false;
-        std::vector<ObserverFn> observers_;
+        std::vector<ObserverSlot> observer_slots_;
+        std::vector<std::uint32_t> observer_order_;
+        std::vector<std::uint32_t> observer_free_;
+        std::vector<DeferredObserverDestroy> observer_deferred_;
+        bool invoking_observer_ = false;
         std::uint32_t observer_kind_count_[3]{};
         std::vector<QueuedEvent> events_;
         EventBlob event_data_;

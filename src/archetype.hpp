@@ -77,6 +77,100 @@ namespace ecs::detail
                                     std::size_t map_count);
         void discard_suffix(ArchetypeId id, std::uint32_t chunk, std::uint32_t n);
         void trim_empty_chunks(ArchetypeId id);
+        void set_mark(ArchetypeId id,
+                      std::uint32_t row,
+                      ComponentTypeId type,
+                      EColumnMark mark,
+                      bool value)
+        {
+            if (id >= archetypes_.size())
+            {
+                return;
+            }
+
+            Archetype& archetype = archetypes_[id];
+            const std::uint32_t cap = archetype.chunk_capacity;
+
+            if (cap == 0 || archetype.chunks.empty())
+            {
+                return;
+            }
+
+            const std::uint32_t chunk_index = row / cap;
+            const std::uint32_t local = row % cap;
+
+            if (chunk_index >= archetype.chunks.size())
+            {
+                return;
+            }
+
+            const std::vector<ComponentTypeId>& signature = archetype.signature;
+            std::uint32_t column = 0xffffffffu;
+
+            if (signature.size() == 1)
+            {
+                if (signature[0] == type)
+                {
+                    column = 0;
+                }
+            }
+            else if (signature.size() == 2)
+            {
+                if (signature[0] == type)
+                {
+                    column = 0;
+                }
+                else if (signature[1] == type)
+                {
+                    column = 1;
+                }
+            }
+            else
+            {
+                column = component_index(id, type);
+            }
+
+            if (column == 0xffffffffu)
+            {
+                return;
+            }
+
+            Chunk& chunk = archetype.chunks[chunk_index];
+
+            if (value && mark == EColumnMark::Added)
+            {
+                chunk.extend_added(column, local);
+                return;
+            }
+
+            if (value && mark == EColumnMark::Changed)
+            {
+                chunk.extend_changed(column, local);
+                return;
+            }
+
+            chunk.set_mark(column, local, mark, value);
+        }
+        void fill_mark(ArchetypeId id,
+                       std::uint32_t chunk,
+                       std::uint32_t component_index,
+                       std::uint32_t count,
+                       EColumnMark mark);
+        [[nodiscard]] bool test_mark(ArchetypeId id,
+                                     std::uint32_t chunk,
+                                     std::uint32_t component_index,
+                                     std::uint32_t local,
+                                     EColumnMark mark) const;
+        void copy_mark_range(ArchetypeId src,
+                             std::uint32_t src_chunk,
+                             std::uint32_t src_column,
+                             std::uint32_t src_local,
+                             std::uint32_t count,
+                             ArchetypeId dst,
+                             std::uint32_t dst_row,
+                             std::uint32_t dst_column,
+                             EColumnMark mark);
+        void clear_change_marks();
 
     private:
         struct Archetype
@@ -91,6 +185,8 @@ namespace ecs::detail
         };
 
         [[nodiscard]] const ComponentInfo* find_info(ComponentTypeId id) const;
+        [[nodiscard]] Chunk* mutable_chunk(ArchetypeId id, std::uint32_t chunk_index);
+        [[nodiscard]] const Chunk* const_chunk(ArchetypeId id, std::uint32_t chunk_index) const;
         ArchetypeId add_archetype(const ComponentTypeId* sorted_ids,
                                   std::size_t count,
                                   std::uint64_t hash);

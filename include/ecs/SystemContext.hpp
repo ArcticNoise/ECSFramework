@@ -9,6 +9,12 @@
 
 namespace ecs
 {
+    template <typename T>
+    struct Optional;
+}
+
+namespace ecs
+{
     class World;
 
     class SystemContext
@@ -50,49 +56,129 @@ namespace ecs
         }
 
     private:
+        template <typename T>
+        struct EachParam
+        {
+            using query_type = std::remove_reference_t<T>;
+        };
+
+        template <typename T>
+        struct EachParam<T*>
+        {
+            using query_type = Optional<T>;
+        };
+
+        template <typename... Terms>
+        struct EachDispatch
+        {
+            template <typename WorldT, typename Fn>
+            static void run(WorldT* world, Fn&& fn)
+            {
+                world->template query<Terms...>().each(std::forward<Fn>(fn));
+            }
+        };
+
+        template <typename... Args>
+        struct EachLead
+        {
+        };
+
+        template <typename First, typename... Rest>
+        struct EachLead<First, Rest...>
+        {
+            template <typename WorldT, typename Fn>
+            static void run(WorldT* world, Fn&& fn)
+            {
+                if constexpr (std::is_same_v<std::remove_cvref_t<First>, Entity>)
+                {
+                    EachDispatch<typename EachParam<Rest>::query_type...>::run(
+                        world,
+                        std::forward<Fn>(fn));
+                }
+                else
+                {
+                    EachDispatch<typename EachParam<First>::query_type,
+                                 typename EachParam<Rest>::query_type...>::run(world,
+                                                                               std::forward<Fn>(
+                                                                                   fn));
+                }
+            }
+        };
+
+        template <typename Sig>
+        struct EachSig;
+
+        template <typename R, typename C, typename... Args>
+        struct EachSig<R (C::*)(Args...) const>
+        {
+            template <typename WorldT, typename Fn>
+            static void run(WorldT* world, Fn&& fn)
+            {
+                if constexpr (sizeof...(Args) == 0)
+                {
+                    world->template query<>().each(std::forward<Fn>(fn));
+                }
+                else
+                {
+                    EachLead<Args...>::run(world, std::forward<Fn>(fn));
+                }
+            }
+        };
+
+        template <typename R, typename C, typename... Args>
+        struct EachSig<R (C::*)(Args...)>
+        {
+            template <typename WorldT, typename Fn>
+            static void run(WorldT* world, Fn&& fn)
+            {
+                if constexpr (sizeof...(Args) == 0)
+                {
+                    world->template query<>().each(std::forward<Fn>(fn));
+                }
+                else
+                {
+                    EachLead<Args...>::run(world, std::forward<Fn>(fn));
+                }
+            }
+        };
+
+        template <typename R, typename C, typename... Args>
+        struct EachSig<R (C::*)(Args...) const noexcept>
+        {
+            template <typename WorldT, typename Fn>
+            static void run(WorldT* world, Fn&& fn)
+            {
+                if constexpr (sizeof...(Args) == 0)
+                {
+                    world->template query<>().each(std::forward<Fn>(fn));
+                }
+                else
+                {
+                    EachLead<Args...>::run(world, std::forward<Fn>(fn));
+                }
+            }
+        };
+
+        template <typename R, typename C, typename... Args>
+        struct EachSig<R (C::*)(Args...) noexcept>
+        {
+            template <typename WorldT, typename Fn>
+            static void run(WorldT* world, Fn&& fn)
+            {
+                if constexpr (sizeof...(Args) == 0)
+                {
+                    world->template query<>().each(std::forward<Fn>(fn));
+                }
+                else
+                {
+                    EachLead<Args...>::run(world, std::forward<Fn>(fn));
+                }
+            }
+        };
+
         template <typename F>
-        struct each_traits : each_traits<decltype(&std::remove_reference_t<F>::operator())>
+        struct each_traits : EachSig<decltype(&std::remove_reference_t<F>::operator())>
         {
-        };
-
-        template <typename R, typename C, typename EntityT, typename... Cs>
-        struct each_traits<R (C::*)(EntityT, Cs...) const>
-        {
-            template <typename WorldT, typename Fn>
-            static void run(WorldT* world, Fn&& fn)
-            {
-                world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn));
-            }
-        };
-
-        template <typename R, typename C, typename EntityT, typename... Cs>
-        struct each_traits<R (C::*)(EntityT, Cs...)>
-        {
-            template <typename WorldT, typename Fn>
-            static void run(WorldT* world, Fn&& fn)
-            {
-                world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn));
-            }
-        };
-
-        template <typename R, typename C, typename EntityT, typename... Cs>
-        struct each_traits<R (C::*)(EntityT, Cs...) const noexcept>
-        {
-            template <typename WorldT, typename Fn>
-            static void run(WorldT* world, Fn&& fn)
-            {
-                world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn));
-            }
-        };
-
-        template <typename R, typename C, typename EntityT, typename... Cs>
-        struct each_traits<R (C::*)(EntityT, Cs...) noexcept>
-        {
-            template <typename WorldT, typename Fn>
-            static void run(WorldT* world, Fn&& fn)
-            {
-                world->template query<std::remove_reference_t<Cs>...>().each(std::forward<Fn>(fn));
-            }
         };
 
         World* world_ = nullptr;

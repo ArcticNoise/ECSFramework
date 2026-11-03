@@ -135,7 +135,23 @@ world.observer<ecs::OnRemoved<Health>>(...);
 - `OnAdded` / `OnRemoved`: after structural playback, before the next wave. Destroy still has the entity alive for `OnRemoved`; generation bumps after those callbacks.
 - `OnModified`: after the producing wave. Add is `OnAdded` only. Mutable `T&` from `each` / `get_mut` / `set` marks modified; merely matching a write query does not.
 - Lambda observers run in `observer()` call order (part of the API sequence). Must not register systems. Structural commands they enqueue are deferred.
-- **OneFrame**: visible after the adding wave in this `update()`, including Late. Stripped after all Late systems and observers, before `frame++`, by moving whole archetype row ranges (not one entity at a time). `OnRemoved` fires in component-id order, then entity order. Adding OneFrame during cleanup is illegal (`Internal` on that call). A failed strip is `update()`'s status.
+- **OneFrame**: visible after the adding wave in this `update()`, including Late. Stripped after all Late systems and observers, before `frame++`, by moving whole archetype row ranges (not one entity at a time). `OnRemoved` fires in component-id order, then entity order. Adding OneFrame during cleanup is illegal (`Internal` on that call). A failed strip is `update()`'s status. `Changed` / `Added` marks on columns that survive the strip move with those columns.
+
+```cpp
+ecs::Result<ecs::ObserverId> id =
+    world.observer<ecs::OnAdded<Health>>([](ecs::Entity, const Health&) {});
+world.remove_observer(id.value());
+world.set_system_enabled<MovementSystem>(false);
+world.query<Position, ecs::Optional<const Velocity>>().each(
+    [](ecs::Entity, Position& p, const Velocity* v) {
+        if (v != nullptr) {
+            p.x += v->x;
+        }
+    });
+world.query<ecs::Changed<const Position>>().each([](const Position& p) { /* */ });
+```
+
+`observer` returns `Result<ObserverId>` (`kNullObserver` is index 0). `remove_observer` is `NotFound` for a null, unknown, or stale id. During a drain, removal is immediate and the snapshot of `(index, generation)` skips an id removed before its turn. Inside `update`, removal and `set_system_enabled` apply after the wave joins, in `SystemId` order, before playback. A disabled system does not run and does not rebuild the schedule. `Changed` is set by mutable access of an existing component, not by the add. `Added` is set by the structural add. Both clear once after a successful `update`, not per system. `each` may omit `Entity`. `ctx.each` maps `T*` to `Optional<T>`.
 
 ## Determinism
 

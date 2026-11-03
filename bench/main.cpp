@@ -1,3 +1,5 @@
+#include <ecs/Changed.hpp>
+#include <ecs/Optional.hpp>
 #include <ecs/World.hpp>
 #include <ecs/macros.hpp>
 
@@ -6,6 +8,7 @@
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct BenchPosition
@@ -38,29 +41,29 @@ ECS_COMPONENT_ONEFRAME(BenchHit);
 
 namespace
 {
-    constexpr int kRuns = 9;
+    constexpr int kRounds = 8;
     constexpr int kQueryEntities = 1000000;
     constexpr int kStructuralEntities = 100000;
     constexpr int kOneFrameEntities = 250000;
+    constexpr int kPlainEntities = 100000;
 
-    template <typename Fn>
-    [[nodiscard]] long long median_ns(Fn&& fn)
+    struct Sample
     {
-        fn();
-        std::vector<long long> samples;
-        samples.reserve(static_cast<std::size_t>(kRuns));
+        std::vector<long long> ns;
+    };
 
-        for (int i = 0; i < kRuns; ++i)
+    [[nodiscard]] long long median_of(std::vector<long long> values)
+    {
+        std::sort(values.begin(), values.end());
+        const std::size_t n = values.size();
+        const std::size_t mid = n / 2;
+
+        if ((n % 2) == 0)
         {
-            const auto t0 = std::chrono::steady_clock::now();
-            fn();
-            const auto t1 = std::chrono::steady_clock::now();
-            samples.push_back(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+            return (values[mid - 1] + values[mid]) / 2;
         }
 
-        std::sort(samples.begin(), samples.end());
-        return samples[static_cast<std::size_t>(kRuns / 2)];
+        return values[mid];
     }
 
     [[nodiscard]] ecs::World make_world()
@@ -71,135 +74,298 @@ namespace
         return world;
     }
 
-    void bench_query()
+    struct Case
     {
-        ecs::World world = make_world();
-        static_cast<void>(world.register_component<BenchPosition>());
-        static_cast<void>(world.register_component<BenchVelocity>());
-        static_cast<void>(world.register_component<BenchHealth>());
-        static_cast<void>(world.build());
+        const char* name = "";
+        void (*prepare)() = nullptr;
+        void (*run)() = nullptr;
+    };
+
+    ecs::World* g_query = nullptr;
+    ecs::World* g_structural = nullptr;
+    std::vector<ecs::Entity>* g_structural_entities = nullptr;
+    ecs::World* g_oneframe = nullptr;
+    std::vector<ecs::Entity>* g_oneframe_entities = nullptr;
+    ecs::World* g_plain = nullptr;
+    ecs::World* g_pair = nullptr;
+    ecs::World* g_changed = nullptr;
+    ecs::World* g_optional = nullptr;
+
+    void prepare_query()
+    {
+    }
+
+    void run_query()
+    {
+        g_query->query<BenchPosition, const BenchVelocity, const BenchHealth>().each(
+            [](ecs::Entity,
+               BenchPosition& position,
+               const BenchVelocity& velocity,
+               const BenchHealth& health)
+            {
+                position.x += velocity.x;
+                position.y += velocity.y;
+                position.z += static_cast<float>(health.value & 1);
+            });
+    }
+
+    void prepare_structural()
+    {
+    }
+
+    void run_structural()
+    {
+        for (ecs::Entity entity : *g_structural_entities)
+        {
+            static_cast<void>(g_structural->add<BenchVelocity>(entity, {1.f, 0.f, 0.f}));
+        }
+
+        for (ecs::Entity entity : *g_structural_entities)
+        {
+            static_cast<void>(g_structural->remove<BenchVelocity>(entity));
+        }
+    }
+
+    void prepare_oneframe()
+    {
+        for (int i = 0; i < kOneFrameEntities; ++i)
+        {
+            static_cast<void>(
+                g_oneframe->add<BenchHit>((*g_oneframe_entities)[static_cast<std::size_t>(i)],
+                                          {i}));
+        }
+    }
+
+    void run_oneframe()
+    {
+        static_cast<void>(g_oneframe->update(0.016f));
+    }
+
+    void setup()
+    {
+        static ecs::World query = make_world();
+        static_cast<void>(query.register_component<BenchPosition>());
+        static_cast<void>(query.register_component<BenchVelocity>());
+        static_cast<void>(query.register_component<BenchHealth>());
+        static_cast<void>(query.build());
 
         for (int i = 0; i < kQueryEntities; ++i)
         {
-            const ecs::Entity entity = world.create();
-            static_cast<void>(world.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
-            static_cast<void>(world.add<BenchVelocity>(entity, {0.5f, 0.25f, 0.125f}));
-            static_cast<void>(world.add<BenchHealth>(entity, {i}));
+            const ecs::Entity entity = query.create();
+            static_cast<void>(query.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
+            static_cast<void>(query.add<BenchVelocity>(entity, {0.5f, 0.25f, 0.125f}));
+            static_cast<void>(query.add<BenchHealth>(entity, {i}));
         }
 
-        const long long ns = median_ns(
-            [&]()
-            {
-                world.query<BenchPosition, const BenchVelocity, const BenchHealth>().each(
-                    [](ecs::Entity,
-                       BenchPosition& position,
-                       const BenchVelocity& velocity,
-                       const BenchHealth& health)
-                    {
-                        position.x += velocity.x;
-                        position.y += velocity.y;
-                        position.z += static_cast<float>(health.value & 1);
-                    });
-            });
+        g_query = &query;
 
-        const ecs::Entity first{1, 0};
-        const BenchPosition* sample = world.get<BenchPosition>(first);
-        const float checksum = sample != nullptr ? sample->x : 0.f;
-        std::cout << "query_1m_median_ns " << ns << " checksum " << checksum << '\n';
-    }
-
-    void bench_structural()
-    {
-        ecs::World world = make_world();
-        static_cast<void>(world.register_component<BenchPosition>());
-        static_cast<void>(world.register_component<BenchVelocity>());
-        static_cast<void>(world.build());
-        std::vector<ecs::Entity> entities;
-        entities.reserve(static_cast<std::size_t>(kStructuralEntities));
+        static ecs::World structural = make_world();
+        static_cast<void>(structural.register_component<BenchPosition>());
+        static_cast<void>(structural.register_component<BenchVelocity>());
+        static_cast<void>(structural.build());
+        static std::vector<ecs::Entity> structural_entities;
+        structural_entities.reserve(static_cast<std::size_t>(kStructuralEntities));
 
         for (int i = 0; i < kStructuralEntities; ++i)
         {
-            const ecs::Entity entity = world.create();
-            static_cast<void>(world.add<BenchPosition>(entity, {1.f, 2.f, 3.f}));
-            entities.push_back(entity);
+            const ecs::Entity entity = structural.create();
+            static_cast<void>(structural.add<BenchPosition>(entity, {1.f, 2.f, 3.f}));
+            structural_entities.push_back(entity);
         }
 
-        const long long ns = median_ns(
-            [&]()
-            {
-                for (ecs::Entity entity : entities)
-                {
-                    static_cast<void>(world.add<BenchVelocity>(entity, {1.f, 0.f, 0.f}));
-                }
+        g_structural = &structural;
+        g_structural_entities = &structural_entities;
 
-                for (ecs::Entity entity : entities)
-                {
-                    static_cast<void>(world.remove<BenchVelocity>(entity));
-                }
-            });
-
-        std::cout << "structural_100k_median_ns " << ns << " living " << world.living_count()
-                  << '\n';
-    }
-
-    void bench_one_frame()
-    {
-        ecs::World world = make_world();
-        static_cast<void>(world.register_component<BenchPosition>());
-        static_cast<void>(world.register_component<BenchHit>());
-        static_cast<void>(world.build());
-        std::vector<ecs::Entity> entities;
-        entities.reserve(static_cast<std::size_t>(kOneFrameEntities));
+        static ecs::World oneframe = make_world();
+        static_cast<void>(oneframe.register_component<BenchPosition>());
+        static_cast<void>(oneframe.register_component<BenchHit>());
+        static_cast<void>(oneframe.build());
+        static std::vector<ecs::Entity> oneframe_entities;
+        oneframe_entities.reserve(static_cast<std::size_t>(kOneFrameEntities));
 
         for (int i = 0; i < kOneFrameEntities; ++i)
         {
-            const ecs::Entity entity = world.create();
-            static_cast<void>(world.add<BenchPosition>(entity, {static_cast<float>(i), 0.f, 0.f}));
-            static_cast<void>(world.add<BenchHit>(entity, {i}));
-            entities.push_back(entity);
+            const ecs::Entity entity = oneframe.create();
+            static_cast<void>(
+                oneframe.add<BenchPosition>(entity, {static_cast<float>(i), 0.f, 0.f}));
+            oneframe_entities.push_back(entity);
         }
 
-        auto restore = [&]()
+        g_oneframe = &oneframe;
+        g_oneframe_entities = &oneframe_entities;
+
+        static ecs::World plain = make_world();
+        static_cast<void>(plain.register_component<BenchPosition>());
+        static_cast<void>(plain.build());
+
+        for (int i = 0; i < kPlainEntities; ++i)
         {
-            for (int i = 0; i < kOneFrameEntities; ++i)
-            {
-                static_cast<void>(world.add<BenchHit>(entities[static_cast<std::size_t>(i)], {i}));
-            }
-        };
+            const ecs::Entity entity = plain.create();
+            static_cast<void>(plain.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
+        }
 
-        static_cast<void>(world.update(0.016f));
-        restore();
-        std::vector<long long> samples;
-        samples.reserve(static_cast<std::size_t>(kRuns));
+        g_plain = &plain;
 
-        for (int run = 0; run < kRuns; ++run)
+        static ecs::World pair = make_world();
+        static_cast<void>(pair.register_component<BenchPosition>());
+        static_cast<void>(pair.register_component<BenchVelocity>());
+        static_cast<void>(pair.build());
+
+        for (int i = 0; i < kPlainEntities; ++i)
         {
-            const auto t0 = std::chrono::steady_clock::now();
-            const ecs::EStatus status = world.update(0.016f);
-            const auto t1 = std::chrono::steady_clock::now();
-            samples.push_back(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
-            static_cast<void>(status);
+            const ecs::Entity entity = pair.create();
+            static_cast<void>(pair.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
+            static_cast<void>(pair.add<BenchVelocity>(entity, {0.5f, 0.25f, 0.125f}));
+        }
 
-            if (run + 1 < kRuns)
+        g_pair = &pair;
+
+        static ecs::World changed = make_world();
+        static_cast<void>(changed.register_component<BenchPosition>());
+        static_cast<void>(changed.build());
+
+        for (int i = 0; i < kPlainEntities; ++i)
+        {
+            const ecs::Entity entity = changed.create();
+            static_cast<void>(
+                changed.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
+
+            if ((i % 2) == 0)
             {
-                restore();
+                static_cast<void>(
+                    changed.set<BenchPosition>(entity, {static_cast<float>(i) + 1.f, 1.f, 2.f}));
             }
         }
 
-        std::sort(samples.begin(), samples.end());
-        const long long ns = samples[static_cast<std::size_t>(kRuns / 2)];
-        const ecs::Entity first = entities.front();
-        const bool stripped = !world.has<BenchHit>(first) && world.has<BenchPosition>(first);
-        std::cout << "oneframe_250k_median_ns " << ns << " stripped " << (stripped ? 1 : 0) << '\n';
+        g_changed = &changed;
+
+        static ecs::World optional = make_world();
+        static_cast<void>(optional.register_component<BenchPosition>());
+        static_cast<void>(optional.register_component<BenchVelocity>());
+        static_cast<void>(optional.build());
+
+        for (int i = 0; i < kPlainEntities; ++i)
+        {
+            const ecs::Entity entity = optional.create();
+            static_cast<void>(
+                optional.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
+
+            if ((i % 2) == 0)
+            {
+                static_cast<void>(optional.add<BenchVelocity>(entity, {0.5f, 0.25f, 0.125f}));
+            }
+        }
+
+        g_optional = &optional;
+    }
+
+    void prepare_plain()
+    {
+    }
+
+    void run_plain_write()
+    {
+        g_plain->query<BenchPosition>().each(
+            [](ecs::Entity, BenchPosition& position)
+            {
+                position.x += 1.f;
+            });
+    }
+
+    void run_plain_read()
+    {
+        g_plain->query<const BenchPosition>().each(
+            [](ecs::Entity, const BenchPosition&)
+            {
+            });
+    }
+
+    void run_pair()
+    {
+        g_pair->query<BenchPosition, const BenchVelocity>().each(
+            [](ecs::Entity, BenchPosition& position, const BenchVelocity& velocity)
+            {
+                position.x += velocity.x;
+            });
+    }
+
+    void run_changed()
+    {
+        g_changed->query<ecs::Changed<BenchPosition>>().each(
+            [](ecs::Entity, BenchPosition& position)
+            {
+                position.x += 1.f;
+            });
+    }
+
+    void run_optional()
+    {
+        g_optional->query<BenchPosition, ecs::Optional<const BenchVelocity>>().each(
+            [](ecs::Entity, BenchPosition& position, const BenchVelocity* velocity)
+            {
+                if (velocity != nullptr)
+                {
+                    position.x += velocity->x;
+                }
+            });
     }
 } // namespace
 
 int main()
 {
-    std::cout << "runs " << kRuns << '\n';
-    bench_query();
-    bench_structural();
-    bench_one_frame();
+    setup();
+    const Case cases[] = {
+        {"query_1m", &prepare_query, &run_query},
+        {"structural_100k", &prepare_structural, &run_structural},
+        {"oneframe_250k", &prepare_oneframe, &run_oneframe},
+        {"plain_write", &prepare_plain, &run_plain_write},
+        {"plain_read", &prepare_plain, &run_plain_read},
+        {"pair_rw", &prepare_plain, &run_pair},
+        {"changed", &prepare_plain, &run_changed},
+        {"optional", &prepare_plain, &run_optional},
+    };
+
+    for (int warm = 0; warm < 1; ++warm)
+    {
+        for (const Case& item : cases)
+        {
+            item.prepare();
+            item.run();
+        }
+    }
+
+    std::vector<Sample> samples(std::size(cases));
+
+    for (int round = 0; round < kRounds; ++round)
+    {
+        for (std::size_t i = 0; i < std::size(cases); ++i)
+        {
+            cases[i].prepare();
+            const auto t0 = std::chrono::steady_clock::now();
+            cases[i].run();
+            const auto t1 = std::chrono::steady_clock::now();
+            samples[i].ns.push_back(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+        }
+    }
+
+    std::cout << "rounds " << kRounds << " interleaved 1\n";
+
+    for (std::size_t i = 0; i < std::size(cases); ++i)
+    {
+        const long long med = median_of(samples[i].ns);
+        const auto [lo, hi] = std::minmax_element(samples[i].ns.begin(), samples[i].ns.end());
+        std::cout << "case=" << cases[i].name << " median_ns=" << med << " min_ns=" << *lo
+                  << " max_ns=" << *hi << '\n';
+    }
+
+    const ecs::Entity first{1, 0};
+    const BenchPosition* sample = g_query->get<BenchPosition>(first);
+    const float checksum = sample != nullptr ? sample->x : 0.f;
+    const ecs::Entity hit = g_oneframe_entities->front();
+    const int stripped =
+        (!g_oneframe->has<BenchHit>(hit) && g_oneframe->has<BenchPosition>(hit)) ? 1 : 0;
+    std::cout << "checksum " << checksum << " stripped " << stripped << " living "
+              << g_structural->living_count() << '\n';
     return 0;
 }

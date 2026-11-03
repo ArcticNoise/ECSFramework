@@ -346,6 +346,7 @@ namespace ecs
                                  std::uint32_t chunk,
                                  const std::uint32_t* columns,
                                  const std::uint8_t* skip,
+                                 const std::uint8_t* optional,
                                  std::size_t count,
                                  void** bases,
                                  const Entity** entities,
@@ -383,6 +384,16 @@ namespace ecs
 
             if (columns == nullptr || columns[i] == 0xffffffffu)
             {
+                if (optional != nullptr && optional[i] != 0)
+                {
+                    if (bases != nullptr)
+                    {
+                        bases[i] = nullptr;
+                    }
+
+                    continue;
+                }
+
                 return false;
             }
 
@@ -415,5 +426,27 @@ namespace ecs
     bool World::query_tracks_modified() const
     {
         return impl_->has_kind(EObserverKind::Modified);
+    }
+
+    void World::query_fill_changed(std::uint32_t archetype,
+                                   std::uint32_t chunk,
+                                   std::uint32_t column,
+                                   std::uint32_t nrows)
+    {
+        impl_->store_.fill_mark(archetype, chunk, column, nrows, detail::EColumnMark::Changed);
+    }
+
+    bool World::query_row_marked(std::uint32_t archetype,
+                                 std::uint32_t chunk,
+                                 std::uint32_t column,
+                                 std::uint32_t local,
+                                 bool added) const
+    {
+        return impl_->store_.test_mark(archetype,
+                                       chunk,
+                                       column,
+                                       local,
+                                       added ? detail::EColumnMark::Added
+                                             : detail::EColumnMark::Changed);
     }
 } // namespace ecs

@@ -1273,6 +1273,56 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
+### Task 20: Observer unsubscribe
+
+**Files:** `include/ecs/ObserverId.hpp`, `include/ecs/World.hpp`, `src/world_observer.cpp`, `src/world_impl.hpp`, `tests/test_observer_unsubscribe.cpp`
+
+**Contract:** `observer` returns `Result<ObserverId>`. Removal outside a system, including during a drain, is immediate and uses the `(index, generation)` snapshot. Removal inside `update` applies after the wave in `SystemId` order before playback.
+
+- [x] Failing tests, then implementation, then green.
+
+### Task 21: System enable / disable
+
+**Files:** `include/ecs/World.hpp`, `src/world.cpp`, `src/world_impl.hpp`, `tests/test_system_enable.cpp`
+
+**Contract:** `set_system_enabled<T>(bool)` does not rebuild the schedule. Disabled systems do not run. Same-wave targets still run. Later waves see the flag. 1 vs N `state_hash` matches.
+
+- [x] Failing tests, then implementation, then green.
+
+### Task 22: Optional query terms
+
+**Files:** `include/ecs/Optional.hpp`, `include/ecs/QueryTerm.hpp`, `include/ecs/World.hpp`, `tests/test_query_terms.cpp`
+
+**Contract:** `Optional<T>` is not an archetype filter. `each` receives a nullable pointer. Access checks follow Reads/Writes. Null does not mark modified.
+
+- [x] Failing tests, then implementation, then green.
+
+### Task 23: Changed and Added filters
+
+**Files:** `include/ecs/Changed.hpp`, `include/ecs/Added.hpp`, `src/chunk.hpp`, `src/chunk.cpp`, `src/archetype.hpp`, `src/archetype.cpp`, `src/world_query.cpp`, `tests/test_query_terms.cpp`
+
+**Contract:** per-column marks outside `chunk_bytes` (one byte per row), set on add vs mutable access, copied with column ranges on archetype moves and OneFrame range strips, cleared once at the end of a successful `update`. 1 vs N `state_hash` matches.
+
+- [x] Failing tests, then implementation, then green.
+
+### Task 24: each without a leading Entity
+
+**Files:** `include/ecs/SystemContext.hpp`, `include/ecs/World.hpp`, `tests/test_query_terms.cpp`
+
+**Contract:** `Entity` is the leading parameter only when its decayed type is `Entity`. `ctx.each` maps `T*` to `Optional<T>`.
+
+- [x] Failing tests, then implementation, then green.
+
+### Task 25: Iteration benchmark
+
+**Files:** `bench/main.cpp`, `CMakeLists.txt`
+
+**Contract:** Release benchmark keeps main's `query_1m`, `structural_100k`, and `oneframe_250k`, and adds `plain_write`, `plain_read`, `pair_rw`, `changed`, and `optional`. Interleaved rounds, median and min/max. Main's task 1–19 checkboxes stay checked.
+
+- [x] Measured against main on the same harness.
+
+---
+
 ## Self-review
 
 | Spec section | Task |
@@ -1288,7 +1338,10 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Systems, phases | 11, 15 |
 | Deps + cycles | 12 |
 | Parallel + determinism | 13, 18 |
-| Observers | 14 |
+| Observers | 14, 20 |
+| System enable | 21 |
+| Optional / Changed / Added / each | 22, 23, 24 |
+| Benchmark | 25 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |

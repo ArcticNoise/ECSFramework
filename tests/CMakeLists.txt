@@ -26,6 +26,9 @@ add_executable(ecs_tests
     test_parallel.cpp
     test_cross_world.cpp
     test_observers.cpp
+    test_observer_unsubscribe.cpp
+    test_system_enable.cpp
+    test_query_terms.cpp
     test_macros.cpp
     test_public_headers.cpp
     test_limits.cpp
@@ -67,6 +70,8 @@ add_test(
         "-DECS_MULTI_CONFIG=${ECS_CONSUME_MULTI_CONFIG}"
         "-DECS_C_COMPILER=${CMAKE_C_COMPILER}"
         "-DECS_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        "-DECS_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+        "-DECS_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
         "-DECS_GENERATOR=${CMAKE_GENERATOR}"
         "-DECS_GENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
         "-DECS_GENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
