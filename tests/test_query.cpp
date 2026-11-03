@@ -424,3 +424,43 @@ TEST(Query, NestedEachDefersStructuralChangesUntilOutermostReturns)
         EXPECT_FALSE(w.has<Position>(e));
     }
 }
+
+TEST(Query, DeferredDestroyThenAddReportsPlaybackStatus)
+{
+    auto w = make();
+    const auto e = w.create();
+    ASSERT_EQ(w.add<Position>(e, {1.f, 2.f, 3.f}), ecs::EStatus::Ok);
+
+    ecs::EStatus destroy_status = ecs::EStatus::Internal;
+    ecs::EStatus add_status = ecs::EStatus::Internal;
+    bool alive_during = false;
+    bool has_velocity_during = true;
+    bool saw_position = false;
+
+    w.query<Position>().each(
+        [&](ecs::Entity ent, const Position& p)
+        {
+            (void)p;
+            alive_during = w.alive(ent);
+            saw_position = w.get<Position>(ent) != nullptr;
+            has_velocity_during = w.has<Velocity>(ent);
+            destroy_status = w.destroy(ent);
+            add_status = w.add<Velocity>(ent, {4.f, 5.f, 6.f});
+            EXPECT_TRUE(w.alive(ent));
+            EXPECT_TRUE(w.has<Position>(ent));
+            EXPECT_NE(w.get<Position>(ent), nullptr);
+            EXPECT_FALSE(w.has<Velocity>(ent));
+            EXPECT_EQ(w.get<Velocity>(ent), nullptr);
+        });
+
+    EXPECT_TRUE(alive_during);
+    EXPECT_TRUE(saw_position);
+    EXPECT_FALSE(has_velocity_during);
+    EXPECT_EQ(destroy_status, ecs::EStatus::Ok);
+    EXPECT_EQ(add_status, ecs::EStatus::Ok);
+    EXPECT_FALSE(w.alive(e));
+    EXPECT_FALSE(w.has<Velocity>(e));
+    EXPECT_EQ(w.get<Velocity>(e), nullptr);
+    EXPECT_EQ(w.last_status(), ecs::EStatus::InvalidEntity);
+    EXPECT_STREQ(w.last_error(), "InvalidEntity");
+}

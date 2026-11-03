@@ -164,7 +164,7 @@ class Result { /* ok + value, or status + optional message/cycle path */ };
 
 Debug builds: `ECS_ASSERT` on contract violations (null deref of `get`, use after destroy). Release: documented as undefined if the caller ignored a failed `EStatus`. Tests cover both the `EStatus` paths and the asserts (death tests only where Google Test + MSVC make them reliable; otherwise return-status tests).
 
-`last_status()` is the `EStatus` for operations whose return type is not `EStatus` (`query` / `count` / `each`). `last_error()` is the message for that status, a cycle path, or a conflict message, or `""`. A successful query outside `update()` sets `last_status()` back to `Ok`.
+`last_status()` is the `EStatus` for operations whose return type is not `EStatus` (`query` / `count` / `each`, and the flush of a deferred iteration). `last_error()` is the message for that status, a cycle path, or a conflict message, or `""`. A successful query outside `update()` sets `last_status()` back to `Ok` before iteration; the flush may replace that if command playback fails. Worker threads never write `last_status()` or `last_error()`. A failure discovered while a system is running is stored on that system's slot and published on the main thread when the wave finishes.
 
 ## Determinism contract
 
@@ -278,7 +278,7 @@ public:
     EStatus build();                       // assign ids, bake schedule, freeze name→id
     EStatus update(float dt);              // first update calls build() if needed; does not rebuild after a successful bake
     const char* last_error() const;       // cycle path, conflict message, query/access message, or ""
-    EStatus last_status() const;          // IsSingleton from a query, AccessConflict from update(), or Ok
+    EStatus last_status() const;          // query/flush status, or the status update() published from a system slot
 
     Entity create();
     EStatus destroy(Entity);
@@ -328,7 +328,7 @@ std::size_t n = q.count();
 Rules:
 
 - `T` → write, `const T` → read, `Exclude<T>` → archetype must not contain T.
-- Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`. `count()` is 0, `each` does not run, `last_status()` is `IsSingleton`, and `last_error()` is `"IsSingleton"`. This includes `const T` and `Exclude<T>`. An unregistered term still matches nothing and does not report `IsSingleton`.
+- Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`. `count()` is 0 and `each` does not run. This includes `const T` and `Exclude<T>`. Outside a system, `last_status()` is `IsSingleton` and `last_error()` is `"IsSingleton"`. Inside a running system the same status is stored on that system's slot (not on the shared world fields). After the wave, `update()` returns `IsSingleton`, `last_status()` is `IsSingleton`, and `last_error()` is `"<SystemName> IsSingleton"`. If several systems in the wave fail, the one earliest in that wave is reported (wave order is `SystemId` ascending). Later waves, OneFrame strip, and the frame increment are skipped, same as `AccessConflict`. An unregistered term still matches nothing and does not report `IsSingleton`.
 - Empty match (0 archetypes, or 0 entities): `each` is a no-op, `count()==0`. Tested.
 - Queries cached by signature; invalidated on new archetype creation.
 
@@ -350,7 +350,9 @@ struct MovementSystem {
 
 `SystemContext` gives `dt`, `world` (restricted), and `each<...>()` matching the declared access. Structural changes go through `ctx.create/destroy/add/remove` and are deferred.
 
-Declared access is enforced while that system runs, on that `World` only. `const T` (and `get` / `singleton`) is allowed when `T` is in `Reads` or `Writes`. Mutable `T`, `get_mut`, `singleton_mut`, and `add` / `set` / `remove` (including singletons) require `Writes`. `Excludes` apply to `ctx.each` and to `ctx.world().query` / `count`. A violation does not perform the access. `update()` returns `EStatus::AccessConflict`, `last_status()` is the same, and `last_error()` is `"<SystemName> write <Component>"` or `"<SystemName> read <Component>"`. The check is runtime: `void update(SystemContext&)` type-erases the system, so the declared sets are not visible as a `static_assert` at the `each` call. `Excludes` is a filter, not an access, and is not by itself a conflict.
+Declared access is enforced while that system runs, on that `World` only. `const T` (and `get` / `singleton`) is allowed when `T` is in `Reads` or `Writes`. Mutable `T`, `get_mut`, `singleton_mut`, and `add` / `set` / `remove` (including singletons) require `Writes`. `Excludes` apply to `ctx.each` and to `ctx.world().query` / `count`. A violation does not perform the access. The failure is stored on that system's slot. After the wave, `update()` returns `EStatus::AccessConflict`, `last_status()` is the same, and `last_error()` is `"<SystemName> write <Component>"` or `"<SystemName> read <Component>"`. The check is runtime: `void update(SystemContext&)` type-erases the system, so the declared sets are not visible as a `static_assert` at the `each` call. `Excludes` is a filter, not an access, and is not by itself a conflict.
+
+`AccessConflict` stops the frame after the violating wave. Systems in that wave have already run, including siblings in the same wave. Their in-place writes are visible, their command buffers have been played, and that wave's observers have run. The rejected access itself did not happen. Later waves (later in the same phase and every later phase), OneFrame strip, and `frame++` are skipped.
 
 Registration:
 
@@ -452,7 +454,9 @@ During `update()`, `create` / `destroy` / `add` / `remove` / singleton set-remov
 
 Playback order: system `SystemId` ascending, then recorded order within that system. Tests cover: add+remove same component same frame; destroy then use; double-add.
 
-Outside `update()`, structural ops apply immediately and fire observers immediately, except during `Query::each` / `query_each`. Changes recorded there (including from a nested `each` on the same `World`) flush when the outermost iteration returns, in recorded order, and observers drain after that flush. `count()`, `has`, and reads during the iteration do not see those deferred commands. In-place `set` of an existing component still applies immediately and is not structural. The buffer belongs to that `World`; it is not a process-wide thread-local slot.
+Outside `update()`, structural ops apply immediately and fire observers immediately, except during `Query::each` / `query_each`. Changes recorded there (including from a nested `each` on the same `World`) flush when the outermost iteration returns, in recorded order, and observers drain after that flush. `count()`, `has`, `get`, and other reads during the iteration see the world from before those deferred commands. In-place `set` of an existing component still applies immediately and is not structural. The buffer belongs to that `World`; it is not a process-wide thread-local slot.
+
+Playback still runs every recorded command. `last_status()` / `last_error()` report the first command that did not return `Ok`. `last_error()` is the enumerator name (`"InvalidEntity"`). Example: `destroy(e)` then `add<Q>(e)` inside `each` both return `Ok` while deferred; after the flush `e` is dead, `Q` was not added, and `last_status()` is `InvalidEntity`.
 
 ## Registration ergonomics
 

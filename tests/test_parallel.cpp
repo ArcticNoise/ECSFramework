@@ -1,3 +1,5 @@
+#include <ecs/EPhase.hpp>
+#include <ecs/Reads.hpp>
 #include <ecs/SystemContext.hpp>
 #include <ecs/World.hpp>
 #include <ecs/WorldConfig.hpp>
@@ -308,4 +310,111 @@ TEST(StateHash, ComponentBytesChangeHash)
 
     EXPECT_EQ(a.state_hash(), b.state_hash());
     EXPECT_NE(a.state_hash(), c.state_hash());
+}
+
+struct ParClock
+{
+    float t;
+};
+ECS_COMPONENT_SINGLETON(ParClock);
+
+struct ParP
+{
+    int v;
+};
+ECS_COMPONENT(ParP);
+
+struct ParQ
+{
+    int v;
+};
+ECS_COMPONENT(ParQ);
+
+namespace
+{
+    struct AQueryTimeP
+    {
+        static constexpr const char* ecs_name = "AQueryTimeP";
+        using Reads = ecs::Reads<ParClock, ParP>;
+        void update(ecs::SystemContext& ctx)
+        {
+            static_cast<void>(ctx.world().query<ParClock>().count());
+        }
+    };
+
+    struct BQueryTimeQ
+    {
+        static constexpr const char* ecs_name = "BQueryTimeQ";
+        using Reads = ecs::Reads<ParClock, ParQ>;
+        void update(ecs::SystemContext& ctx)
+        {
+            static_cast<void>(ctx.world().query<ParClock>().count());
+        }
+    };
+
+    struct ZLateAfterSingletonQuery
+    {
+        static constexpr const char* ecs_name = "ZLateAfterSingletonQuery";
+        static constexpr ecs::EPhase phase = ecs::EPhase::Late;
+        inline static int runs = 0;
+        void update(ecs::SystemContext&)
+        {
+            ++runs;
+        }
+    };
+
+    struct SingletonQueryResult
+    {
+        ecs::EStatus update = ecs::EStatus::Internal;
+        ecs::EStatus status = ecs::EStatus::Internal;
+        std::string error;
+        int late_runs = -1;
+        ecs::FrameIndex frame = 1;
+    };
+
+    SingletonQueryResult run_parallel_singleton_query(std::uint32_t threads)
+    {
+        ZLateAfterSingletonQuery::runs = 0;
+        ecs::WorldConfig cfg{};
+        cfg.thread_count = threads;
+        ecs::World w(cfg);
+        static_cast<void>(w.register_component<ParClock>());
+        static_cast<void>(w.register_component<ParP>());
+        static_cast<void>(w.register_component<ParQ>());
+        static_cast<void>(w.register_system<BQueryTimeQ>());
+        static_cast<void>(w.register_system<ZLateAfterSingletonQuery>());
+        static_cast<void>(w.register_system<AQueryTimeP>());
+        static_cast<void>(w.build());
+        static_cast<void>(w.set_singleton<ParClock>({1.f}));
+        const ecs::Entity p = w.create();
+        const ecs::Entity q = w.create();
+        static_cast<void>(w.add<ParP>(p, {1}));
+        static_cast<void>(w.add<ParQ>(q, {2}));
+
+        SingletonQueryResult out;
+        out.update = w.update(0.016f);
+        out.status = w.last_status();
+        out.error = w.last_error() != nullptr ? w.last_error() : "";
+        out.late_runs = ZLateAfterSingletonQuery::runs;
+        out.frame = w.frame();
+        return out;
+    }
+} // namespace
+
+TEST(Parallel, SingletonQueryTermIsReportedWithoutSharedStatus)
+{
+    const SingletonQueryResult one = run_parallel_singleton_query(1);
+    const SingletonQueryResult many = run_parallel_singleton_query(4);
+
+    EXPECT_EQ(one.update, ecs::EStatus::IsSingleton);
+    EXPECT_EQ(one.status, ecs::EStatus::IsSingleton);
+    EXPECT_EQ(one.error, "AQueryTimeP IsSingleton");
+    EXPECT_EQ(one.late_runs, 0);
+    EXPECT_EQ(one.frame, 0u);
+
+    EXPECT_EQ(many.update, one.update);
+    EXPECT_EQ(many.status, one.status);
+    EXPECT_EQ(many.error, one.error);
+    EXPECT_EQ(many.late_runs, one.late_runs);
+    EXPECT_EQ(many.frame, one.frame);
 }

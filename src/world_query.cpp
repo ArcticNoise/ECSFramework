@@ -1,5 +1,45 @@
 #include "world_impl.hpp"
 
+namespace
+{
+    const char* status_name(ecs::EStatus status)
+    {
+        switch (status)
+        {
+        case ecs::EStatus::Ok:
+            return "Ok";
+        case ecs::EStatus::InvalidEntity:
+            return "InvalidEntity";
+        case ecs::EStatus::InvalidComponent:
+            return "InvalidComponent";
+        case ecs::EStatus::InvalidSystem:
+            return "InvalidSystem";
+        case ecs::EStatus::AlreadyExists:
+            return "AlreadyExists";
+        case ecs::EStatus::NotFound:
+            return "NotFound";
+        case ecs::EStatus::CapacityExceeded:
+            return "CapacityExceeded";
+        case ecs::EStatus::CycleDetected:
+            return "CycleDetected";
+        case ecs::EStatus::AccessConflict:
+            return "AccessConflict";
+        case ecs::EStatus::DuplicateRegistration:
+            return "DuplicateRegistration";
+        case ecs::EStatus::NotSingleton:
+            return "NotSingleton";
+        case ecs::EStatus::IsSingleton:
+            return "IsSingleton";
+        case ecs::EStatus::WorldNotBuilt:
+            return "WorldNotBuilt";
+        case ecs::EStatus::Internal:
+            return "Internal";
+        }
+
+        return "Internal";
+    }
+} // namespace
+
 namespace ecs
 {
     EStatus World::query_resolve_type(const void* type_key, ComponentTypeId& id) const
@@ -22,6 +62,24 @@ namespace ecs
 
     void World::note_status(EStatus status, const char* message) const
     {
+        if (Impl::ThreadFrame* frame = impl_->thread_frame())
+        {
+            if (frame->access_status != nullptr && *frame->access_status == EStatus::Ok)
+            {
+                *frame->access_status = status;
+
+                if (frame->access_error != nullptr)
+                {
+                    const char* system_name =
+                        frame->system_name != nullptr ? frame->system_name : "system";
+                    const char* detail = message != nullptr ? message : "";
+                    *frame->access_error = std::string(system_name) + " " + detail;
+                }
+            }
+
+            return;
+        }
+
         impl_->last_status_ = status;
 
         if (message != nullptr)
@@ -135,9 +193,14 @@ namespace ecs
             }
 
             ++impl_->defer_observer_drain_;
-            static_cast<void>(play_commands(&impl_->iteration_commands_));
+            const EStatus played = play_commands(&impl_->iteration_commands_);
             impl_->iteration_commands_.clear();
             --impl_->defer_observer_drain_;
+
+            if (played != EStatus::Ok)
+            {
+                note_status(played, status_name(played));
+            }
         }
 
         after_query_each();
