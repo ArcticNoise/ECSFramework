@@ -1,0 +1,243 @@
+#include "world_impl.hpp"
+
+namespace ecs {
+
+namespace {
+
+constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
+constexpr std::uint64_t kFnvPrime = 1099511628211ull;
+
+void fnv1a_feed(std::uint64_t& hash, const void* data, std::size_t size) {
+    const auto* bytes = static_cast<const std::uint8_t*>(data);
+    for (std::size_t i = 0; i < size; ++i) {
+        hash ^= bytes[i];
+        hash *= kFnvPrime;
+    }
+}
+
+} // namespace
+
+Entity World::reserve_entity() {
+    std::lock_guard<std::mutex> lock(impl_->entity_mutex_);
+    return impl_->pool_.reserve();
+}
+
+Status World::commit_reserved(Entity entity) {
+    if (entity.is_null()) {
+        return Status::CapacityExceeded;
+    }
+    const Status s = impl_->pool_.commit(entity);
+    if (s != Status::Ok) {
+        return s;
+    }
+    const std::uint32_t row = impl_->store_.insert(0, entity);
+    impl_->locations_[entity.index] = Impl::Location{0, row};
+    return Status::Ok;
+}
+
+void World::note_pending(Entity pending, Entity real) {
+    impl_->pending_realized_.push_back({pending, real});
+}
+
+void World::forget_pending_for(Entity real) {
+    auto& table = impl_->pending_realized_;
+    table.erase(
+        std::remove_if(table.begin(),
+                       table.end(),
+                       [&](const std::pair<Entity, Entity>& pair) { return pair.second == real; }),
+        table.end());
+}
+
+Entity World::resolve_pending(Entity entity) const {
+    if (!detail::is_pending(entity)) {
+        return entity;
+    }
+    for (const auto& pair : impl_->pending_realized_) {
+        if (pair.first == entity) {
+            return pair.second;
+        }
+    }
+    return entity;
+}
+
+Status World::context_add(void* commands,
+                          Entity entity,
+                          const void* type_key,
+                          const void* bytes,
+                          std::uint32_t size) {
+    auto* buf = static_cast<detail::CommandBuffer*>(commands);
+    if (buf == nullptr) {
+        return Status::Internal;
+    }
+    if (entity.is_null()) {
+        return Status::InvalidEntity;
+    }
+    ComponentTypeId id = 0;
+    Status status = Status::Ok;
+    if (!impl_->resolve_regular(type_key, id, status)) {
+        return status;
+    }
+    if (impl_->stripping_ && impl_->is_one_frame(id)) {
+        return Status::Internal;
+    }
+    buf->add(entity, id, bytes, size);
+    return Status::Ok;
+}
+
+Status World::context_remove(void* commands, Entity entity, const void* type_key) {
+    auto* buf = static_cast<detail::CommandBuffer*>(commands);
+    if (buf == nullptr) {
+        return Status::Internal;
+    }
+    if (entity.is_null()) {
+        return Status::InvalidEntity;
+    }
+    ComponentTypeId id = 0;
+    Status status = Status::Ok;
+    if (!impl_->resolve_regular(type_key, id, status)) {
+        return status;
+    }
+    buf->remove(entity, id);
+    return Status::Ok;
+}
+
+Entity World::CommandSink::create() {
+    return world_->create();
+}
+
+Status World::CommandSink::destroy(Entity entity) {
+    return world_->destroy(entity);
+}
+
+Status World::CommandSink::add(Entity entity,
+                               ComponentTypeId type,
+                               const void* bytes,
+                               std::uint32_t size) {
+    return world_->apply_add(entity, type, bytes, size);
+}
+
+Status World::CommandSink::remove(Entity entity, ComponentTypeId type) {
+    return world_->apply_remove(entity, type);
+}
+
+Status World::CommandSink::set_singleton(ComponentTypeId type,
+                                         const void* bytes,
+                                         std::uint32_t size) {
+    return world_->apply_set_singleton(type, bytes, size);
+}
+
+Status World::CommandSink::remove_singleton(ComponentTypeId type) {
+    return world_->apply_remove_singleton(type);
+}
+
+void World::CommandSink::note_pending(Entity pending, Entity real) {
+    world_->note_pending(pending, real);
+}
+
+Status World::play_commands(void* commands) {
+    auto* buf = static_cast<detail::CommandBuffer*>(commands);
+    if (buf == nullptr) {
+        return Status::Internal;
+    }
+    CommandSink sink{*this};
+    return buf->playback(sink);
+}
+
+Entity World::create() {
+    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+        return buf->create(*this);
+    }
+    const Entity e = impl_->pool_.create();
+    if (e.is_null()) {
+        return e;
+    }
+    const std::uint32_t row = impl_->store_.insert(0, e);
+    impl_->locations_[e.index] = Impl::Location{0, row};
+    return e;
+}
+
+Status World::destroy(Entity entity) {
+    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+        if (entity.is_null()) {
+            return Status::InvalidEntity;
+        }
+        buf->destroy(entity);
+        return Status::Ok;
+    }
+    entity = resolve_pending(entity);
+    if (!impl_->pool_.alive(entity) || impl_->doomed(entity)) {
+        return Status::InvalidEntity;
+    }
+    if (!impl_->has_kind(ObserverKind::Removed)) {
+        impl_->detach(entity);
+        const Status s = impl_->pool_.destroy(entity);
+        forget_pending_for(entity);
+        return s;
+    }
+    const Impl::Location loc = impl_->locations_[entity.index];
+    const std::vector<ComponentTypeId> sig = impl_->store_.signature(loc.archetype);
+    for (ComponentTypeId type : sig) {
+        const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
+        impl_->queue_event(ObserverKind::Removed, entity, type, ptr);
+    }
+    impl_->detach(entity);
+    impl_->pending_destroy_.push_back(entity);
+    if (!impl_->in_update_ && impl_->defer_observer_drain_ == 0 && !impl_->draining_) {
+        return drain_observers();
+    }
+    return Status::Ok;
+}
+
+bool World::alive(Entity entity) const {
+    return impl_->pool_.alive(resolve_pending(entity));
+}
+
+const WorldConfig& World::config() const {
+    return impl_->config_;
+}
+
+EntityIndex World::living_count() const {
+    return impl_->pool_.living_count();
+}
+
+std::uint64_t World::state_hash() const {
+    std::uint64_t hash = kFnvOffset;
+    const EntityIndex hi = impl_->pool_.high_water();
+    for (EntityIndex i = 1; i < hi; ++i) {
+        if (!impl_->pool_.slot_alive(i) || i >= impl_->locations_.size()) {
+            continue;
+        }
+        const EntityGeneration gen = impl_->pool_.generation_at(i);
+        fnv1a_feed(hash, &i, sizeof(i));
+        fnv1a_feed(hash, &gen, sizeof(gen));
+        const Impl::Location& loc = impl_->locations_[i];
+        const std::vector<ComponentTypeId>& sig = impl_->store_.signature(loc.archetype);
+        for (ComponentTypeId type : sig) {
+            fnv1a_feed(hash, &type, sizeof(type));
+            const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
+            const auto info = impl_->components_.type_at(type);
+            if (ptr != nullptr && info.size != 0) {
+                fnv1a_feed(hash, ptr, info.size);
+            }
+        }
+    }
+
+    const std::size_t n = impl_->components_.type_count();
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto t = impl_->components_.type_at(i);
+        if (!has_flag(t.flags, ComponentFlags::Singleton) || t.id >= impl_->singletons_.size()) {
+            continue;
+        }
+        const Impl::SingletonSlot& slot = impl_->singletons_[t.id];
+        if (!slot.present) {
+            continue;
+        }
+        fnv1a_feed(hash, &t.id, sizeof(t.id));
+        if (slot.data && slot.size != 0) {
+            fnv1a_feed(hash, slot.data.get(), slot.size);
+        }
+    }
+    return hash;
+}
+
+} // namespace ecs

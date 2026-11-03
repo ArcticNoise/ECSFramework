@@ -1,0 +1,569 @@
+#pragma once
+
+#include "archetype.hpp"
+#include "command_buffer.hpp"
+#include "component_registry.hpp"
+#include "entity_pool.hpp"
+#include "scheduler.hpp"
+#include "thread_pool.hpp"
+
+#include <ecs/world.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace ecs {
+
+struct ModifiedMark {
+    Entity entity{};
+    ComponentTypeId type = 0;
+};
+
+extern thread_local detail::CommandBuffer* t_commands;
+extern thread_local const ComponentTypeId* t_query_excludes;
+extern thread_local std::size_t t_query_exclude_count;
+extern thread_local std::vector<ModifiedMark>* t_modified;
+
+inline detail::CommandBuffer* active_commands(detail::CommandBuffer* fallback) {
+    return t_commands != nullptr ? t_commands : fallback;
+}
+
+class World::Impl {
+public:
+    struct Location {
+        detail::ArchetypeId archetype = 0;
+        std::uint32_t row = 0;
+    };
+
+    explicit Impl(WorldConfig config)
+        : config_(config),
+          pool_(config.max_entities),
+          store_(config.chunk_bytes, nullptr, 0),
+          locations_(config.max_entities) {}
+
+    [[nodiscard]] bool resolve_regular(const void* type_key,
+                                       ComponentTypeId& id,
+                                       Status& status) const {
+        const auto info = components_.type_info(type_key);
+        if (!info.has_value()) {
+            status = Status::InvalidComponent;
+            return false;
+        }
+        if (has_flag(info.value().flags, ComponentFlags::Singleton)) {
+            status = Status::IsSingleton;
+            return false;
+        }
+        id = info.value().id;
+        status = Status::Ok;
+        return true;
+    }
+
+    [[nodiscard]] bool resolve_singleton(const void* type_key,
+                                         ComponentTypeId& id,
+                                         Status& status) const {
+        const auto info = components_.type_info(type_key);
+        if (!info.has_value()) {
+            status = Status::InvalidComponent;
+            return false;
+        }
+        if (!has_flag(info.value().flags, ComponentFlags::Singleton)) {
+            status = Status::NotSingleton;
+            return false;
+        }
+        id = info.value().id;
+        status = Status::Ok;
+        return true;
+    }
+
+    [[nodiscard]] bool validate_regular_id(ComponentTypeId id, Status& status) const {
+        if (id >= components_.type_count()) {
+            status = Status::InvalidComponent;
+            return false;
+        }
+        const auto t = components_.type_at(id);
+        if (has_flag(t.flags, ComponentFlags::Singleton)) {
+            status = Status::IsSingleton;
+            return false;
+        }
+        status = Status::Ok;
+        return true;
+    }
+
+    [[nodiscard]] bool validate_singleton_id(ComponentTypeId id, Status& status) const {
+        if (id >= components_.type_count()) {
+            status = Status::InvalidComponent;
+            return false;
+        }
+        const auto t = components_.type_at(id);
+        if (!has_flag(t.flags, ComponentFlags::Singleton)) {
+            status = Status::NotSingleton;
+            return false;
+        }
+        status = Status::Ok;
+        return true;
+    }
+
+    void apply_swap(Entity moved, detail::ArchetypeId archetype, std::uint32_t row) {
+        if (moved.is_null()) {
+            return;
+        }
+        locations_[moved.index].archetype = archetype;
+        locations_[moved.index].row = row;
+    }
+
+    void detach(Entity entity) {
+        Location& loc = locations_[entity.index];
+        const Entity moved = store_.erase_swap(loc.archetype, loc.row);
+        apply_swap(moved, loc.archetype, loc.row);
+        loc = Location{};
+    }
+
+    void move_to(Entity entity, detail::ArchetypeId dst) {
+        Location& loc = locations_[entity.index];
+        const detail::ArchetypeId src = loc.archetype;
+        const std::uint32_t src_row = loc.row;
+        const std::uint32_t dst_row = store_.insert(dst, entity);
+        store_.copy_row(src, src_row, dst, dst_row);
+        const Entity moved = store_.erase_swap(src, src_row);
+        apply_swap(moved, src, src_row);
+        loc.archetype = dst;
+        loc.row = dst_row;
+    }
+
+    struct AlignedDeleter {
+        std::size_t alignment = 16;
+
+        void operator()(std::byte* ptr) const noexcept {
+            if (ptr != nullptr) {
+                ::operator delete(ptr, std::align_val_t{alignment});
+            }
+        }
+    };
+
+    struct SingletonSlot {
+        // See Chunk::data_: nested deleters need an explicit unique_ptr constructor.
+        std::unique_ptr<std::byte, AlignedDeleter> data{nullptr, AlignedDeleter{}};
+        std::uint32_t size = 0;
+        bool present = false;
+    };
+
+    struct EventBlob {
+        std::unique_ptr<std::byte, AlignedDeleter> storage{nullptr, AlignedDeleter{64}};
+        std::size_t size = 0;
+        std::size_t cap = 0;
+        std::size_t alignment = 64;
+
+        [[nodiscard]] std::byte* data() { return storage.get(); }
+        [[nodiscard]] const std::byte* data() const { return storage.get(); }
+        [[nodiscard]] std::size_t byte_size() const { return size; }
+
+        void clear() { size = 0; }
+
+        void swap(EventBlob& other) noexcept {
+            storage.swap(other.storage);
+            std::swap(size, other.size);
+            std::swap(cap, other.cap);
+            std::swap(alignment, other.alignment);
+        }
+
+        std::size_t append(const void* bytes, std::size_t nbytes, std::size_t align) {
+            if (align < 1) {
+                align = 1;
+            }
+            if (align > alignment) {
+                reallocate(std::max(cap, size + nbytes + align), align);
+            }
+            std::size_t offset = size;
+            const std::size_t rem = offset % align;
+            if (rem != 0) {
+                offset += align - rem;
+            }
+            const std::size_t need = offset + nbytes;
+            if (need > cap) {
+                std::size_t ncap = cap == 0 ? 256 : cap;
+                while (ncap < need) {
+                    ncap *= 2;
+                }
+                reallocate(ncap, alignment);
+            }
+            if (bytes != nullptr && nbytes != 0 && storage) {
+                std::memcpy(storage.get() + offset, bytes, nbytes);
+            }
+            size = need;
+            return offset;
+        }
+
+    private:
+        void reallocate(std::size_t ncap, std::size_t nalign) {
+            if (nalign < 16) {
+                nalign = 16;
+            }
+            void* p = ::operator new(ncap, std::align_val_t{nalign});
+            auto next = std::unique_ptr<std::byte, AlignedDeleter>(static_cast<std::byte*>(p),
+                                                                   AlignedDeleter{nalign});
+            if (storage && size > 0) {
+                std::memcpy(next.get(), storage.get(), size);
+            }
+            storage = std::move(next);
+            cap = ncap;
+            alignment = nalign;
+        }
+    };
+
+    struct SystemInstanceDeleter {
+        void (*destruct)(void*) = nullptr;
+        std::size_t alignment = 1;
+
+        void operator()(std::byte* ptr) const noexcept {
+            if (ptr == nullptr) {
+                return;
+            }
+            if (destruct != nullptr) {
+                destruct(ptr);
+            }
+            ::operator delete(ptr, std::align_val_t{alignment});
+        }
+    };
+
+    struct SystemRecord {
+        const void* key = nullptr;
+        const char* name = "";
+        Phase phase = Phase::Update;
+        SystemId id = 0;
+        void (*update)(void*, SystemContext&) = nullptr;
+        // See Chunk::data_: nested deleters need an explicit unique_ptr constructor.
+        std::unique_ptr<std::byte, SystemInstanceDeleter> instance{nullptr,
+                                                                   SystemInstanceDeleter{}};
+        std::vector<const void*> write_keys;
+        std::vector<const void*> read_keys;
+        std::vector<const void*> exclude_keys;
+        std::vector<const void*> depends_on_keys;
+        std::vector<ComponentTypeId> writes;
+        std::vector<ComponentTypeId> reads;
+        std::vector<ComponentTypeId> excludes;
+        detail::CommandBuffer commands;
+        std::vector<ModifiedMark> modified;
+    };
+
+    void refresh_store_infos() {
+        std::vector<detail::ComponentInfo> infos;
+        const std::size_t n = components_.type_count();
+        infos.reserve(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto t = components_.type_at(i);
+            if (has_flag(t.flags, ComponentFlags::Singleton)) {
+                continue;
+            }
+            infos.push_back(detail::ComponentInfo{t.id, t.size, t.align});
+        }
+        store_.set_component_infos(infos.empty() ? nullptr : infos.data(), infos.size());
+    }
+
+    void refresh_singletons() {
+        std::vector<SingletonSlot> previous = std::move(singletons_);
+        singletons_.clear();
+        const std::size_t n = components_.type_count();
+        singletons_.resize(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto t = components_.type_at(i);
+            SingletonSlot& slot = singletons_[t.id];
+            slot.size = t.size;
+            slot.present = false;
+            if (!has_flag(t.flags, ComponentFlags::Singleton) || t.size == 0) {
+                continue;
+            }
+            std::size_t align = t.align == 0 ? 16 : static_cast<std::size_t>(t.align);
+            if (align < 16) {
+                align = 16;
+            }
+            void* p = ::operator new(t.size, std::align_val_t{align});
+            slot.data = std::unique_ptr<std::byte, AlignedDeleter>(static_cast<std::byte*>(p),
+                                                                   AlignedDeleter{align});
+            if (t.id < previous.size()) {
+                SingletonSlot& old = previous[t.id];
+                if (old.present && old.data && old.size == t.size) {
+                    std::memcpy(p, old.data.get(), t.size);
+                    slot.present = true;
+                }
+            }
+        }
+    }
+
+    struct QueryCacheEntry {
+        std::vector<ComponentTypeId> writes;
+        std::vector<ComponentTypeId> reads;
+        std::vector<ComponentTypeId> excludes;
+        std::vector<detail::ArchetypeId> matches;
+        std::size_t archetype_gen = 0;
+    };
+
+    static void sort_unique(std::vector<ComponentTypeId>& ids) {
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    }
+
+    static std::vector<ComponentTypeId> copy_sorted(const ComponentTypeId* ids, std::size_t count) {
+        std::vector<ComponentTypeId> out;
+        if (ids != nullptr && count > 0) {
+            out.assign(ids, ids + count);
+        }
+        sort_unique(out);
+        return out;
+    }
+
+    void rebuild_query(QueryCacheEntry& entry) const {
+        entry.matches.clear();
+        const std::size_t n = store_.archetype_count();
+        for (std::size_t id = 0; id < n; ++id) {
+            const auto arch = static_cast<detail::ArchetypeId>(id);
+            bool ok = true;
+            for (ComponentTypeId t : entry.writes) {
+                if (!store_.has_type(arch, t)) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                for (ComponentTypeId t : entry.reads) {
+                    if (!store_.has_type(arch, t)) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if (ok) {
+                for (ComponentTypeId t : entry.excludes) {
+                    if (store_.has_type(arch, t)) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if (ok) {
+                entry.matches.push_back(arch);
+            }
+        }
+        entry.archetype_gen = n;
+    }
+
+    std::vector<detail::ArchetypeId> snapshot_matches(const World::QueryIds& ids) const {
+        std::lock_guard<std::mutex> lock(query_cache_mutex_);
+        auto writes = copy_sorted(ids.writes, ids.write_count);
+        auto reads = copy_sorted(ids.reads, ids.read_count);
+        auto excludes = copy_sorted(ids.excludes, ids.exclude_count);
+        for (QueryCacheEntry& entry : query_cache_) {
+            if (entry.writes == writes && entry.reads == reads && entry.excludes == excludes) {
+                if (entry.archetype_gen != store_.archetype_count()) {
+                    rebuild_query(entry);
+                }
+                return entry.matches;
+            }
+        }
+        QueryCacheEntry entry;
+        entry.writes = std::move(writes);
+        entry.reads = std::move(reads);
+        entry.excludes = std::move(excludes);
+        rebuild_query(entry);
+        query_cache_.push_back(std::move(entry));
+        return query_cache_.back().matches;
+    }
+
+    void strip_one_frame(World& world) {
+        const std::size_t n = components_.type_count();
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto t = components_.type_at(i);
+            if (!has_flag(t.flags, ComponentFlags::OneFrame)) {
+                continue;
+            }
+            if (has_flag(t.flags, ComponentFlags::Singleton)) {
+                if (t.id < singletons_.size() && singletons_[t.id].present) {
+                    static_cast<void>(world.apply_remove_singleton(t.id));
+                }
+                continue;
+            }
+
+            std::vector<Entity> victims;
+            const std::size_t narch = store_.archetype_count();
+            for (std::size_t a = 0; a < narch; ++a) {
+                const auto arch = static_cast<detail::ArchetypeId>(a);
+                if (!store_.has_type(arch, t.id)) {
+                    continue;
+                }
+                const std::uint32_t cap = store_.chunk_capacity(arch);
+                const std::uint32_t nchunks = store_.chunk_count(arch);
+                if (cap == 0) {
+                    continue;
+                }
+                for (std::uint32_t c = 0; c < nchunks; ++c) {
+                    const std::uint32_t rows = store_.chunk_row_count(arch, c);
+                    for (std::uint32_t local = 0; local < rows; ++local) {
+                        const std::uint32_t row = c * cap + local;
+                        victims.push_back(store_.entity_at(arch, row));
+                    }
+                }
+            }
+            std::sort(victims.begin(), victims.end());
+            for (Entity e : victims) {
+                static_cast<void>(world.apply_remove(e, t.id));
+            }
+        }
+    }
+
+    struct ObserverFn {
+        ObserverKind kind = ObserverKind::Added;
+        const void* type_key = nullptr;
+        void* fn = nullptr;
+        void (*invoke)(void*, Entity, const void*) = nullptr;
+        void (*destroy)(void*) = nullptr;
+    };
+
+    struct QueuedEvent {
+        ObserverKind kind = ObserverKind::Added;
+        Entity entity{};
+        ComponentTypeId type = 0;
+        std::uint32_t size = 0;
+        std::uint32_t offset = 0;
+    };
+
+    ~Impl() {
+        for (ObserverFn& o : observers_) {
+            if (o.destroy != nullptr && o.fn != nullptr) {
+                o.destroy(o.fn);
+                o.fn = nullptr;
+            }
+        }
+    }
+
+    [[nodiscard]] bool has_kind(ObserverKind kind) const {
+        const auto i = static_cast<std::uint8_t>(kind);
+        return i < 3 && observer_kind_count_[i] > 0;
+    }
+
+    [[nodiscard]] bool doomed(Entity entity) const {
+        for (Entity d : pending_destroy_) {
+            if (d == entity) {
+                return true;
+            }
+        }
+        for (Entity d : destroy_batch_) {
+            if (d == entity) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool observer_matches(const ObserverFn& o,
+                                        ObserverKind kind,
+                                        ComponentTypeId type) const {
+        if (o.kind != kind) {
+            return false;
+        }
+        const auto info = components_.type_info(o.type_key);
+        if (!info.has_value()) {
+            return false;
+        }
+        return info.value().id == type;
+    }
+
+    void queue_event(ObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes) {
+        if (!has_kind(kind)) {
+            return;
+        }
+        bool any = false;
+        for (const ObserverFn& o : observers_) {
+            if (observer_matches(o, kind, type)) {
+                any = true;
+                break;
+            }
+        }
+        if (!any) {
+            return;
+        }
+        const auto info = components_.type_at(type);
+        std::size_t align = info.align == 0 ? 1 : static_cast<std::size_t>(info.align);
+        const std::size_t offset = event_data_.append(bytes, info.size, align);
+        QueuedEvent ev;
+        ev.kind = kind;
+        ev.entity = entity;
+        ev.type = type;
+        ev.size = info.size;
+        ev.offset = static_cast<std::uint32_t>(offset);
+        events_.push_back(ev);
+    }
+
+    void fire(ObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes) {
+        alignas(64) unsigned char dummy[64]{};
+        const void* payload = bytes != nullptr ? bytes : &dummy;
+        const std::vector<ObserverFn> snapshot = observers_;
+        for (const ObserverFn& o : snapshot) {
+            if (o.invoke == nullptr || !observer_matches(o, kind, type)) {
+                continue;
+            }
+            o.invoke(o.fn, entity, payload);
+        }
+    }
+
+    [[nodiscard]] bool is_one_frame(ComponentTypeId type) const {
+        if (type >= components_.type_count()) {
+            return false;
+        }
+        return has_flag(components_.type_at(type).flags, ComponentFlags::OneFrame);
+    }
+
+    WorldConfig config_;
+    detail::EntityPool pool_;
+    detail::ComponentRegistry components_;
+    std::vector<std::unique_ptr<char[]>> interned_names_;
+    detail::ArchetypeStore store_;
+    std::vector<Location> locations_;
+    mutable std::vector<QueryCacheEntry> query_cache_;
+    std::vector<SingletonSlot> singletons_;
+    std::vector<SystemRecord> systems_;
+    detail::Scheduler scheduler_;
+    detail::CommandBuffer commands_;
+    detail::CommandBuffer* current_commands_ = nullptr;
+    std::unique_ptr<detail::ThreadPool> thread_pool_;
+    mutable std::mutex query_cache_mutex_;
+    std::mutex entity_mutex_;
+    std::vector<std::pair<Entity, Entity>> pending_realized_;
+    std::string last_error_;
+    FrameIndex frame_ = 0;
+    float dt_ = 0.f;
+    bool built_ = false;
+    std::vector<ObserverFn> observers_;
+    std::uint32_t observer_kind_count_[3]{};
+    std::vector<QueuedEvent> events_;
+    EventBlob event_data_;
+    std::vector<ModifiedMark> modified_;
+    std::vector<Entity> pending_destroy_;
+    std::vector<Entity> destroy_batch_;
+    detail::CommandBuffer observer_commands_;
+    int defer_observer_drain_ = 0;
+    bool in_update_ = false;
+    bool draining_ = false;
+    bool stripping_ = false;
+
+    [[nodiscard]] std::uint32_t resolved_threads() const {
+        std::uint32_t n = config_.thread_count;
+        if (n == 0) {
+            n = std::thread::hardware_concurrency();
+        }
+        if (n < 1) {
+            n = 1;
+        }
+        return n;
+    }
+};
+
+} // namespace ecs
