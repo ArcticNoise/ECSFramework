@@ -186,11 +186,23 @@ public:
         std::size_t cap = 0;
         std::size_t alignment = 64;
 
-        [[nodiscard]] std::byte* data() { return storage.get(); }
-        [[nodiscard]] const std::byte* data() const { return storage.get(); }
-        [[nodiscard]] std::size_t byte_size() const { return size; }
+        [[nodiscard]] std::byte* data()
+        {
+            return storage.get();
+        }
+        [[nodiscard]] const std::byte* data() const
+        {
+            return storage.get();
+        }
+        [[nodiscard]] std::size_t byte_size() const
+        {
+            return size;
+        }
 
-        void clear() { size = 0; }
+        void clear()
+        {
+            size = 0;
+        }
 
         void swap(EventBlob& other) noexcept
         {

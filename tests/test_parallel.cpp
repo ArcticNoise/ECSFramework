@@ -31,7 +31,11 @@ struct PosWriter
     using Writes = ecs::Writes<ParPosition>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity, ParPosition& p) { p.x += 1.f; });
+        ctx.each(
+            [&](ecs::Entity, ParPosition& p)
+            {
+                p.x += 1.f;
+            });
     }
 };
 
@@ -41,7 +45,11 @@ struct VelWriter
     using Writes = ecs::Writes<ParVelocity>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity, ParVelocity& v) { v.x += 2.f; });
+        ctx.each(
+            [&](ecs::Entity, ParVelocity& v)
+            {
+                v.x += 2.f;
+            });
     }
 };
 
@@ -72,7 +80,11 @@ struct WriterA
     void update(ecs::SystemContext& ctx)
     {
         g_writer_log.push_back(0);
-        ctx.each([&](ecs::Entity, ParPosition& p) { p.x += 1.f; });
+        ctx.each(
+            [&](ecs::Entity, ParPosition& p)
+            {
+                p.x += 1.f;
+            });
     }
 };
 
@@ -83,7 +95,11 @@ struct WriterB
     void update(ecs::SystemContext& ctx)
     {
         g_writer_log.push_back(1);
-        ctx.each([&](ecs::Entity, ParPosition& p) { p.x *= 10.f; });
+        ctx.each(
+            [&](ecs::Entity, ParPosition& p)
+            {
+                p.x *= 10.f;
+            });
     }
 };
 
@@ -194,8 +210,16 @@ WaveSpawnResult run_wave_spawns(std::uint32_t thread_count)
     static_cast<void>(w.update(0.016f));
     WaveSpawnResult out;
     out.hash = w.state_hash();
-    w.query<ParPosition>().each([&](ecs::Entity e, ParPosition&) { out.pos_index = e.index; });
-    w.query<ParVelocity>().each([&](ecs::Entity e, ParVelocity&) { out.vel_index = e.index; });
+    w.query<ParPosition>().each(
+        [&](ecs::Entity e, ParPosition&)
+        {
+            out.pos_index = e.index;
+        });
+    w.query<ParVelocity>().each(
+        [&](ecs::Entity e, ParVelocity&)
+        {
+            out.vel_index = e.index;
+        });
     return out;
 }
 

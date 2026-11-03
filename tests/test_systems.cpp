@@ -72,20 +72,30 @@ struct MoveSys
     using Writes = ecs::Writes<Position>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity, Position& p) { p.x += ctx.dt(); });
+        ctx.each(
+            [&](ecs::Entity, Position& p)
+            {
+                p.x += ctx.dt();
+            });
     }
 };
 
 struct AlphaSys
 {
     static constexpr const char* ecs_name = "AlphaSys";
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 struct ZebraSys
 {
     static constexpr const char* ecs_name = "ZebraSys";
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 struct SpawnSys
@@ -335,7 +345,10 @@ struct FullSpawnSys
     static constexpr const char* ecs_name = "FullSpawnSys";
     inline static ecs::Entity spawned{};
 
-    void update(ecs::SystemContext& ctx) { spawned = ctx.create(); }
+    void update(ecs::SystemContext& ctx)
+    {
+        spawned = ctx.create();
+    }
 };
 
 TEST(Systems, CreateReturnsNullWhenWorldFull)

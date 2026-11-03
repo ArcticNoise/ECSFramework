@@ -44,7 +44,9 @@ EStatus ComponentRegistry::build()
     std::sort(entries_.begin(),
               entries_.end(),
               [](const Entry& a, const Entry& b)
-              { return std::string_view(a.name) < std::string_view(b.name); });
+              {
+                  return std::string_view(a.name) < std::string_view(b.name);
+              });
     for (std::size_t i = 0; i < entries_.size(); ++i)
     {
         entries_[i].id = static_cast<ComponentTypeId>(i);

@@ -36,7 +36,7 @@ Until `PLAN.md` is done, implement only from it. Do not invent a parallel archit
 16. **Header name matches the type.** `World` is `World.hpp`. `EPhase` is `EPhase.hpp`. The umbrella is `include/ecs/ecs.hpp`. Macros stay in `include/ecs/macros.hpp`.
 17. **Enumerations start with `E`.** Public enums are `EPhase`, `EStatus`, and `EComponentFlags`. Private enums use the same prefix.
 18. **Forward-declare.** A header includes another header only when it needs a complete type. When a declaration is enough, forward-declare and include from the `.cpp`.
-19. **Allman braces.** `.clang-format` sets `BreakBeforeBraces: Allman`. Format C++ only. Do not run clang-format on Markdown.
+19. **Allman braces.** `.clang-format` sets `BreakBeforeBraces: Allman`. Short functions, lambdas, blocks, `if`s, and loops keep the brace on the next line (`AllowShortFunctionsOnASingleLine: None`, `AllowShortLambdasOnASingleLine: None`, `AllowShortBlocksOnASingleLine: Never`, `AllowShortIfStatementsOnASingleLine: Never`, `AllowShortLoopsOnASingleLine: false`). Format C++ only. Do not run clang-format on Markdown.
 
 ## Stack
 

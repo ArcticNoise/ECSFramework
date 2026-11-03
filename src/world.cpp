@@ -34,7 +34,8 @@ EStatus World::build()
     }
     std::sort(order.begin(),
               order.end(),
-              [&](std::size_t a, std::size_t b) {
+              [&](std::size_t a, std::size_t b)
+              {
                   return std::string_view(impl_->systems_[a].name) <
                          std::string_view(impl_->systems_[b].name);
               });

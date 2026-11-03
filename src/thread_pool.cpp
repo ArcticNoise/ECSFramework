@@ -8,7 +8,11 @@ ThreadPool::ThreadPool(std::uint32_t worker_count)
     workers_.reserve(worker_count);
     for (std::uint32_t i = 0; i < worker_count; ++i)
     {
-        workers_.emplace_back([this]() { worker_loop(); });
+        workers_.emplace_back(
+            [this]()
+            {
+                worker_loop();
+            });
     }
 }
 
@@ -56,7 +60,11 @@ void ThreadPool::run(Task* tasks, std::size_t count)
     cv_work_.notify_all();
     {
         std::unique_lock<std::mutex> lock(mutex_);
-        cv_done_.wait(lock, [this]() { return remaining_.load() == 0; });
+        cv_done_.wait(lock,
+                      [this]()
+                      {
+                          return remaining_.load() == 0;
+                      });
         tasks_ = nullptr;
         task_count_ = 0;
     }
@@ -71,7 +79,9 @@ void ThreadPool::worker_loop()
             std::unique_lock<std::mutex> lock(mutex_);
             cv_work_.wait(lock,
                           [this]()
-                          { return stop_ || (tasks_ != nullptr && next_.load() < task_count_); });
+                          {
+                              return stop_ || (tasks_ != nullptr && next_.load() < task_count_);
+                          });
             if (stop_ && (tasks_ == nullptr || next_.load() >= task_count_))
             {
                 return;

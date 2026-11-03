@@ -88,14 +88,20 @@ struct CycleA
 {
     static constexpr const char* ecs_name = "A";
     using DependsOn = ecs::DependsOn<CycleB>;
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 struct CycleB
 {
     static constexpr const char* ecs_name = "B";
     using DependsOn = ecs::DependsOn<CycleA>;
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 struct ThreeC;
@@ -104,28 +110,40 @@ struct ThreeA
 {
     static constexpr const char* ecs_name = "A";
     using DependsOn = ecs::DependsOn<ThreeC>;
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 struct ThreeB
 {
     static constexpr const char* ecs_name = "B";
     using DependsOn = ecs::DependsOn<ThreeA>;
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 struct ThreeC
 {
     static constexpr const char* ecs_name = "C";
     using DependsOn = ecs::DependsOn<ThreeB>;
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 struct Loop
 {
     static constexpr const char* ecs_name = "Loop";
     using DependsOn = ecs::DependsOn<Loop>;
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 struct LateTarget
@@ -182,7 +200,10 @@ struct NeedsGhost
 {
     static constexpr const char* ecs_name = "NeedsGhost";
     using DependsOn = ecs::DependsOn<Ghost>;
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 } // namespace

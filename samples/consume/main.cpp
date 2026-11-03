@@ -13,7 +13,11 @@ struct Bounce
     using Writes = ecs::Writes<Position>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity, Position& p) { p.x += ctx.dt(); });
+        ctx.each(
+            [&](ecs::Entity, Position& p)
+            {
+                p.x += ctx.dt();
+            });
     }
 };
 

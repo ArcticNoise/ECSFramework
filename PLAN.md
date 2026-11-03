@@ -25,7 +25,7 @@
 
 ## File map
 
-Created as tasks need them (not as empty placeholders ahead of time). Task steps below still name the original grouped headers (`status.hpp`, `entity.hpp`, and the rest). This table and `docs/design.md` are the current layout.
+Created as tasks need them (not as empty placeholders ahead of time). Header names below match `docs/design.md`.
 
 | Path | Responsibility |
 |------|----------------|
@@ -180,9 +180,9 @@ git commit -m "build: CMake library skeleton and Google Test smoke"
 ### Task 2: EStatus, Entity, WorldConfig
 
 **Files:**
-- Create: `include/ecs/status.hpp`
-- Create: `include/ecs/entity.hpp`
-- Create: `include/ecs/config.hpp`
+- Create: `include/ecs/EStatus.hpp`, `include/ecs/Result.hpp`
+- Create: `include/ecs/Entity.hpp`, `include/ecs/EntityIndex.hpp`, `include/ecs/EntityGeneration.hpp`, `include/ecs/ComponentTypeId.hpp`, `include/ecs/SystemId.hpp`, `include/ecs/FrameIndex.hpp`, `include/ecs/TickIndex.hpp`
+- Create: `include/ecs/EPhase.hpp`, `include/ecs/WorldConfig.hpp`
 - Create: `tests/test_entity.cpp`
 - Modify: `include/ecs/ecs.hpp` (include the new headers)
 - Modify: `tests/CMakeLists.txt` if sources are globbed; otherwise add `test_entity.cpp`
@@ -195,9 +195,11 @@ git commit -m "build: CMake library skeleton and Google Test smoke"
 
 ```cpp
 #include <gtest/gtest.h>
-#include <ecs/entity.hpp>
-#include <ecs/status.hpp>
-#include <ecs/config.hpp>
+#include <ecs/Entity.hpp>
+#include <ecs/EPhase.hpp>
+#include <ecs/EStatus.hpp>
+#include <ecs/Result.hpp>
+#include <ecs/WorldConfig.hpp>
 
 TEST(Entity, NullIsIndexZero) {
     EXPECT_TRUE(ecs::kNullEntity.is_null());
@@ -264,7 +266,7 @@ Implement the types **literally** from "Core types" and "Error policy" in `docs/
 ### Task 3: Entity pool (create / destroy / generation)
 
 **Files:**
-- Create: `include/ecs/world.hpp` (entity API only at this step)
+- Create: `include/ecs/World.hpp` (entity API only at this step)
 - Create: `src/entity_pool.hpp`, `src/entity_pool.cpp`
 - Modify: `src/world.cpp`
 - Create: `tests/test_entity_pool.cpp`
@@ -360,7 +362,7 @@ TEST(EntityPool, DestroyNullIsInvalid) {
 ### Task 4: Component type registry
 
 **Files:**
-- Create: `include/ecs/component.hpp`
+- Create: `include/ecs/EComponentFlags.hpp`, `include/ecs/ComponentTraits.hpp`
 - Create: `src/component_registry.hpp`, `src/component_registry.cpp`
 - Create: `tests/test_component_registry.cpp`
 - Modify: `World` — `register_component<T>()`, `build()` starts assigning ids
@@ -552,7 +554,7 @@ Write the exact test bodies against the real `detail` API, which the agent fixes
 ### Task 6: World component CRUD
 
 **Files:**
-- Modify: `include/ecs/world.hpp`, `src/world.cpp`
+- Modify: `include/ecs/World.hpp`, `src/world.cpp`
 - Create: `tests/test_world_components.cpp`
 
 **Interfaces:**
@@ -642,10 +644,10 @@ TEST(WorldComponents, DestroyRemovesComponents) {
 ### Task 7: Queries
 
 **Files:**
-- Create: `include/ecs/query.hpp`
+- Create: `include/ecs/Query.hpp`, `include/ecs/QueryTerm.hpp`, `include/ecs/Exclude.hpp`
 - Create: `src/query.cpp` if needed
 - Create: `tests/test_query.cpp`
-- Modify: `world.hpp` — `query<Cs...>()`
+- Modify: `World.hpp` — `query<Cs...>()`
 
 **Interfaces:**
 
@@ -706,7 +708,7 @@ TEST(Query, ConstDoesNotNeedMut) {
 ### Task 8: Singletons
 
 **Files:**
-- Modify: `world.hpp` / `world.cpp`
+- Modify: `World.hpp` / `world.cpp`
 - Create: `tests/test_singleton.cpp`
 
 **Interfaces:** `set_singleton` / `remove_singleton` / `has_singleton` / `singleton` / `singleton_mut` from the spec.
@@ -766,7 +768,7 @@ TEST(Singleton, QueryIgnoresSingletonType) {
 Systems do not exist yet. Introduce `World::begin_frame()` / `end_frame()` as the inside of `update`. A public test hook is unnecessary if an empty `update(float)` exists immediately.
 
 **Files:**
-- Modify: `world.hpp` — `EStatus update(float dt); FrameIndex frame() const;`
+- Modify: `World.hpp` — `EStatus update(float dt); FrameIndex frame() const;`
 - Create: `src/command_buffer.hpp`, `src/command_buffer.cpp`
 - Create: `tests/test_command_buffer.cpp`
 
@@ -862,8 +864,8 @@ Observers for OneFrame are Task 14; this task only strips.
 ### Task 11: Systems + phases
 
 **Files:**
-- Create: `include/ecs/system.hpp`
-- Modify: `world.hpp` — `register_system<T>()`, `system_id<T>()`
+- Create: `include/ecs/Reads.hpp`, `include/ecs/Writes.hpp`, `include/ecs/Excludes.hpp`, `include/ecs/DependsOn.hpp`, `include/ecs/SystemReads.hpp`, `include/ecs/SystemWrites.hpp`, `include/ecs/SystemExcludes.hpp`, `include/ecs/SystemDependsOn.hpp`, `include/ecs/SystemForEachType.hpp`, `include/ecs/SystemTraits.hpp`, `include/ecs/SystemContext.hpp`
+- Modify: `World.hpp` — `register_system<T>()`, `system_id<T>()`
 - Create: `src/scheduler.hpp` (stub waves: serial per phase)
 - Create: `tests/test_systems.cpp`
 
@@ -1046,7 +1048,7 @@ TEST(StateHash, ComponentBytesChangeHash) {
 }
 ```
 
-Add `EStatus::AccessConflict` to `status.hpp` and to the spec table.
+Add `EStatus::AccessConflict` to `EStatus.hpp` and to the spec table.
 
 - [ ] **Step 2: FAIL**
 - [ ] **Step 3: Implement greedy waves (spec scheduler algorithm step 5). Thread pool with packed task array, join after wave. TLS command buffers merged by SystemId.** No `rand`. Hash: FNV-1a 64 as in the spec.
@@ -1058,8 +1060,8 @@ Add `EStatus::AccessConflict` to `status.hpp` and to the spec table.
 ### Task 14: Observers OnAdded / OnModified / OnRemoved
 
 **Files:**
-- Create: `include/ecs/observer.hpp`
-- Modify: `world.hpp` — `observer<Event, Fn>`
+- Create: `include/ecs/OnAdded.hpp`, `include/ecs/OnModified.hpp`, `include/ecs/OnRemoved.hpp`
+- Modify: `World.hpp` — `observer<Event, Fn>`
 - Create: `tests/test_observers.cpp`
 
 **Interfaces:** as in the spec. Destroy: the entity is alive during every OnRemoved, and the generation bumps after. OnModified does not fire on add. OneFrame strip fires OnRemoved.

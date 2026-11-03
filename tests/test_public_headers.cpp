@@ -21,7 +21,11 @@ struct PublicMoveSys
     using Writes = ecs::Writes<PublicPos>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity, PublicPos& p) { p.x += 1.0f; });
+        ctx.each(
+            [&](ecs::Entity, PublicPos& p)
+            {
+                p.x += 1.0f;
+            });
     }
 };
 

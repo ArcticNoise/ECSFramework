@@ -8,7 +8,10 @@ namespace ecs
 template <typename T>
 struct SystemTraits
 {
-    static constexpr const char* name() { return T::ecs_name; }
+    static constexpr const char* name()
+    {
+        return T::ecs_name;
+    }
     static constexpr EPhase phase()
     {
         if constexpr (requires { T::phase; })

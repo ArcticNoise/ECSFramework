@@ -21,9 +21,15 @@ public:
     {
     }
 
-    [[nodiscard]] float dt() const { return dt_; }
+    [[nodiscard]] float dt() const
+    {
+        return dt_;
+    }
     [[nodiscard]] FrameIndex frame() const;
-    [[nodiscard]] World& world() { return *world_; }
+    [[nodiscard]] World& world()
+    {
+        return *world_;
+    }
     Entity create();
     EStatus destroy(Entity entity);
 

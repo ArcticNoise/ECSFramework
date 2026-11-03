@@ -56,7 +56,9 @@ void World::forget_pending_for(Entity real)
     table.erase(std::remove_if(table.begin(),
                                table.end(),
                                [&](const std::pair<Entity, Entity>& pair)
-                               { return pair.second == real; }),
+                               {
+                                   return pair.second == real;
+                               }),
                 table.end());
 }
 

@@ -87,7 +87,10 @@ private:
     std::size_t i_ = 0;
     std::string last_struct_;
 
-    [[nodiscard]] bool eof() const { return i_ >= src_.size(); }
+    [[nodiscard]] bool eof() const
+    {
+        return i_ >= src_.size();
+    }
 
     [[nodiscard]] char peek(std::size_t off = 0) const
     {

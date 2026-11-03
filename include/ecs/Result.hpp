@@ -22,15 +22,30 @@ public:
         return Result{std::nullopt, status, message};
     }
 
-    [[nodiscard]] bool has_value() const { return value_.has_value(); }
+    [[nodiscard]] bool has_value() const
+    {
+        return value_.has_value();
+    }
 
-    [[nodiscard]] T& value() { return *value_; }
+    [[nodiscard]] T& value()
+    {
+        return *value_;
+    }
 
-    [[nodiscard]] const T& value() const { return *value_; }
+    [[nodiscard]] const T& value() const
+    {
+        return *value_;
+    }
 
-    [[nodiscard]] EStatus status() const { return status_; }
+    [[nodiscard]] EStatus status() const
+    {
+        return status_;
+    }
 
-    [[nodiscard]] const char* message() const { return message_; }
+    [[nodiscard]] const char* message() const
+    {
+        return message_;
+    }
 
 private:
     Result(std::optional<T> value, EStatus status, const char* message)

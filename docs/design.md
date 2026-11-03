@@ -113,8 +113,6 @@ enum class EComponentFlags : std::uint8_t {
 
 [[nodiscard]] constexpr bool has_flag(EComponentFlags value, EComponentFlags flag);
 
-enum class EAccess : std::uint8_t { Read, Write, Exclude };
-
 struct WorldConfig {
     EntityIndex max_entities     = 1'048'576;  // including index 0 hole
     std::uint32_t chunk_bytes    = 16 * 1024;
@@ -122,6 +120,8 @@ struct WorldConfig {
     bool strict_unspecified_conflicts = false; // see scheduler
 };
 ```
+
+A query encodes access as `T` (write), `const T` (read), and `Exclude<T>`.
 
 Limits (hard, tested):
 

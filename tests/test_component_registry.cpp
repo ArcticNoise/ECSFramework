@@ -50,15 +50,27 @@ struct AliasB
 template <>
 struct ecs::ComponentTraits<AliasA>
 {
-    static constexpr const char* name() { return "Alias"; }
-    static constexpr ecs::EComponentFlags flags() { return ecs::EComponentFlags::None; }
+    static constexpr const char* name()
+    {
+        return "Alias";
+    }
+    static constexpr ecs::EComponentFlags flags()
+    {
+        return ecs::EComponentFlags::None;
+    }
 };
 
 template <>
 struct ecs::ComponentTraits<AliasB>
 {
-    static constexpr const char* name() { return "Alias"; }
-    static constexpr ecs::EComponentFlags flags() { return ecs::EComponentFlags::None; }
+    static constexpr const char* name()
+    {
+        return "Alias";
+    }
+    static constexpr ecs::EComponentFlags flags()
+    {
+        return ecs::EComponentFlags::None;
+    }
 };
 
 TEST(ComponentRegistry, BuildAssignsIdsBySortedName)

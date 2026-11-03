@@ -37,9 +37,18 @@ public:
     EStatus bake(std::vector<ScheduleEntry> entries,
                  bool strict_unspecified_conflicts = false,
                  const std::vector<const char*>& component_names = {});
-    [[nodiscard]] const std::vector<ScheduleEntry>& order() const { return order_; }
-    [[nodiscard]] const std::vector<ScheduleWave>& waves() const { return waves_; }
-    [[nodiscard]] const char* last_error() const { return last_error_.c_str(); }
+    [[nodiscard]] const std::vector<ScheduleEntry>& order() const
+    {
+        return order_;
+    }
+    [[nodiscard]] const std::vector<ScheduleWave>& waves() const
+    {
+        return waves_;
+    }
+    [[nodiscard]] const char* last_error() const
+    {
+        return last_error_.c_str();
+    }
     void clear();
 
 private:

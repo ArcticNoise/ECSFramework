@@ -100,7 +100,10 @@ TEST(Singleton, BeforeBuildIsInvalidComponent)
 struct AfterBuildSys
 {
     static constexpr const char* ecs_name = "AfterBuildSys";
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 TEST(Singleton, SecondBuildKeepsValue)

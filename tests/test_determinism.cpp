@@ -52,14 +52,20 @@ struct CycleX
 {
     static constexpr const char* ecs_name = "A";
     using DependsOn = ecs::DependsOn<CycleY>;
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 struct CycleY
 {
     static constexpr const char* ecs_name = "B";
     using DependsOn = ecs::DependsOn<CycleX>;
-    void update(ecs::SystemContext& ctx) { (void)ctx; }
+    void update(ecs::SystemContext& ctx)
+    {
+        (void)ctx;
+    }
 };
 
 struct DetPosWriter
@@ -68,7 +74,11 @@ struct DetPosWriter
     using Writes = ecs::Writes<DetPos>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity, DetPos& p) { p.x += 1.f; });
+        ctx.each(
+            [&](ecs::Entity, DetPos& p)
+            {
+                p.x += 1.f;
+            });
     }
 };
 
@@ -78,7 +88,11 @@ struct DetVelWriter
     using Writes = ecs::Writes<DetVel>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity, DetVel& v) { v.x += 2.f; });
+        ctx.each(
+            [&](ecs::Entity, DetVel& v)
+            {
+                v.x += 2.f;
+            });
     }
 };
 
@@ -88,7 +102,11 @@ struct DetPosConflictA
     using Writes = ecs::Writes<DetPos>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity, DetPos& p) { p.y += 1.f; });
+        ctx.each(
+            [&](ecs::Entity, DetPos& p)
+            {
+                p.y += 1.f;
+            });
     }
 };
 
@@ -98,7 +116,11 @@ struct DetPosConflictB
     using Writes = ecs::Writes<DetPos>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity, DetPos& p) { p.y *= 2.f; });
+        ctx.each(
+            [&](ecs::Entity, DetPos& p)
+            {
+                p.y *= 2.f;
+            });
     }
 };
 
@@ -131,7 +153,11 @@ struct DetKillSys
     using Writes = ecs::Writes<DetAlpha>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity e, DetAlpha&) { static_cast<void>(ctx.destroy(e)); });
+        ctx.each(
+            [&](ecs::Entity e, DetAlpha&)
+            {
+                static_cast<void>(ctx.destroy(e));
+            });
     }
 };
 
@@ -226,11 +252,17 @@ TEST(Observers, DestroyOrderMatchesTypeIdThenEntityIndex)
     }
 
     std::vector<std::pair<ecs::ComponentTypeId, ecs::EntityIndex>> order;
-    ASSERT_EQ(w.observer<ecs::OnRemoved<DetAlpha>>([&](ecs::Entity e, const DetAlpha&)
-                                                   { order.push_back({id_a.value(), e.index}); }),
+    ASSERT_EQ(w.observer<ecs::OnRemoved<DetAlpha>>(
+                  [&](ecs::Entity e, const DetAlpha&)
+                  {
+                      order.push_back({id_a.value(), e.index});
+                  }),
               ecs::EStatus::Ok);
-    ASSERT_EQ(w.observer<ecs::OnRemoved<DetZulu>>([&](ecs::Entity e, const DetZulu&)
-                                                  { order.push_back({id_z.value(), e.index}); }),
+    ASSERT_EQ(w.observer<ecs::OnRemoved<DetZulu>>(
+                  [&](ecs::Entity e, const DetZulu&)
+                  {
+                      order.push_back({id_z.value(), e.index});
+                  }),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.update(0.016f), ecs::EStatus::Ok);

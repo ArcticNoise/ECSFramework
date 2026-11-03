@@ -40,7 +40,11 @@ struct LimMove
     using Writes = ecs::Writes<LimPos>;
     void update(ecs::SystemContext& ctx)
     {
-        ctx.each([&](ecs::Entity, LimPos& p) { p.x += ctx.dt(); });
+        ctx.each(
+            [&](ecs::Entity, LimPos& p)
+            {
+                p.x += ctx.dt();
+            });
     }
 };
 
@@ -63,8 +67,14 @@ struct LimCName
 template <int N>
 struct ecs::ComponentTraits<LimC<N>>
 {
-    static constexpr const char* name() { return LimCName<N>::value; }
-    static constexpr ecs::EComponentFlags flags() { return ecs::EComponentFlags::None; }
+    static constexpr const char* name()
+    {
+        return LimCName<N>::value;
+    }
+    static constexpr ecs::EComponentFlags flags()
+    {
+        return ecs::EComponentFlags::None;
+    }
 };
 
 template <int... Ns>
@@ -230,13 +240,21 @@ TEST(Limits, EmptyQueryAndEmptyEach)
     auto q = w.query<LimQ>();
     EXPECT_EQ(q.count(), 0u);
     int n = 0;
-    q.each([&](ecs::Entity, LimQ&) { ++n; });
+    q.each(
+        [&](ecs::Entity, LimQ&)
+        {
+            ++n;
+        });
     EXPECT_EQ(n, 0);
 
     const ecs::Entity e = w.create();
     ASSERT_EQ(w.add<LimOther>(e, {1}), ecs::EStatus::Ok);
     EXPECT_EQ(q.count(), 0u);
     n = 0;
-    q.each([&](ecs::Entity, LimQ&) { ++n; });
+    q.each(
+        [&](ecs::Entity, LimQ&)
+        {
+            ++n;
+        });
     EXPECT_EQ(n, 0);
 }

@@ -33,7 +33,7 @@ Enumerations are `EPhase`, `EStatus`, and `EComponentFlags`. Each public class, 
 
 `#include <ecs/ecs.hpp>` includes every public header. `ECS_COMPONENT` / `ECS_SYSTEM` / `ECS_SYSTEM_NAME` live in `macros.hpp`, which the umbrella includes.
 
-A header includes another header only when it needs a complete type; otherwise it forward-declares. Library sources use Allman braces (`BreakBeforeBraces: Allman`). One public type per header. Private helpers under `src/` may stay grouped.
+A header includes another header only when it needs a complete type; otherwise it forward-declares. Library sources use Allman braces (`BreakBeforeBraces: Allman`). Short functions, lambdas, blocks, `if`s, and loops put the brace on the next line. One public type per header. Private helpers under `src/` may stay grouped. Query access is `T` (write), `const T` (read), and `Exclude<T>`.
 
 ## Components
 

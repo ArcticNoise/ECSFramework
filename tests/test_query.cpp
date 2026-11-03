@@ -58,7 +58,11 @@ TEST(Query, EmptyWorld)
     auto q = w.query<Position>();
     EXPECT_EQ(q.count(), 0u);
     int n = 0;
-    q.each([&](ecs::Entity, Position&) { ++n; });
+    q.each(
+        [&](ecs::Entity, Position&)
+        {
+            ++n;
+        });
     EXPECT_EQ(n, 0);
 }
 
@@ -115,7 +119,11 @@ TEST(Query, IterationOrderByArchetypeThenRow)
     EXPECT_EQ(q.count(), 3u);
 
     std::vector<ecs::EntityIndex> order;
-    q.each([&](ecs::Entity e, Position&) { order.push_back(e.index); });
+    q.each(
+        [&](ecs::Entity e, Position&)
+        {
+            order.push_back(e.index);
+        });
     const std::vector<ecs::EntityIndex> expected{e3.index, e1.index, e4.index};
     EXPECT_EQ(order, expected);
 
@@ -124,7 +132,11 @@ TEST(Query, IterationOrderByArchetypeThenRow)
     ASSERT_EQ(w.add<Disabled>(e5, {1}), ecs::EStatus::Ok);
     EXPECT_EQ(q.count(), 4u);
     order.clear();
-    q.each([&](ecs::Entity e, Position&) { order.push_back(e.index); });
+    q.each(
+        [&](ecs::Entity e, Position&)
+        {
+            order.push_back(e.index);
+        });
     const std::vector<ecs::EntityIndex> expected_after{e3.index, e1.index, e4.index, e5.index};
     EXPECT_EQ(order, expected_after);
 }
@@ -145,7 +157,11 @@ TEST(Query, MutableEachWrites)
 
     auto q = w.query<Position>();
     EXPECT_EQ(q.count(), 2u);
-    q.each([](ecs::Entity, Position& p) { p.x = 42; });
+    q.each(
+        [](ecs::Entity, Position& p)
+        {
+            p.x = 42;
+        });
 
     ASSERT_NE(w.get<Position>(a), nullptr);
     ASSERT_NE(w.get<Position>(b), nullptr);
@@ -210,7 +226,11 @@ TEST(Query, NestedQueryOtherSignatureIsStable)
             auto qd = w.query<Disabled>();
             EXPECT_EQ(qd.count(), 0u);
             int dn = 0;
-            qd.each([&](ecs::Entity, Disabled&) { ++dn; });
+            qd.each(
+                [&](ecs::Entity, Disabled&)
+                {
+                    ++dn;
+                });
             EXPECT_EQ(dn, 0);
 
             auto qp = w.query<const Position>();
@@ -241,7 +261,11 @@ TEST(Query, NestedSameQueryAfterNewArchetypeIsStable)
                 ASSERT_EQ(w.add<Position>(extra, {9, 0, 0}), ecs::EStatus::Ok);
                 EXPECT_EQ(q.count(), 3u);
                 std::vector<ecs::EntityIndex> inner;
-                q.each([&](ecs::Entity ie, Position&) { inner.push_back(ie.index); });
+                q.each(
+                    [&](ecs::Entity ie, Position&)
+                    {
+                        inner.push_back(ie.index);
+                    });
                 EXPECT_EQ(inner.size(), 3u);
             }
         });

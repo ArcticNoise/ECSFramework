@@ -189,7 +189,9 @@ EStatus World::drain_observers()
             modified.erase(std::unique(modified.begin(),
                                        modified.end(),
                                        [](const ModifiedMark& a, const ModifiedMark& b)
-                                       { return a.type == b.type && a.entity == b.entity; }),
+                                       {
+                                           return a.type == b.type && a.entity == b.entity;
+                                       }),
                            modified.end());
 
             impl_->current_commands_ = &impl_->observer_commands_;
