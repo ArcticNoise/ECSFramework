@@ -571,7 +571,17 @@ namespace ecs
                           ComponentTypeId type,
                           const void* bytes,
                           std::uint32_t size);
+        [[gnu::cold]] EStatus apply_add_tracked(Entity entity,
+                                                ComponentTypeId type,
+                                                const void* bytes,
+                                                std::uint32_t size);
+        EStatus apply_add_untracked(Entity entity,
+                                    ComponentTypeId type,
+                                    const void* bytes,
+                                    std::uint32_t size);
         EStatus apply_remove(Entity entity, ComponentTypeId type);
+        [[gnu::cold]] EStatus apply_remove_tracked(Entity entity, ComponentTypeId type);
+        EStatus apply_remove_untracked(Entity entity, ComponentTypeId type);
         EStatus apply_set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
         EStatus apply_remove_singleton(ComponentTypeId type);
         EStatus bulk_remove_type(ComponentTypeId type);

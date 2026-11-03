@@ -38,7 +38,8 @@ namespace ecs
             return status;
         }
 
-        const EStatus s = apply_add(entity, id, bytes, size);
+        const EStatus s = impl_->any_track() ? apply_add_tracked(entity, id, bytes, size)
+                                             : apply_add_untracked(entity, id, bytes, size);
 
         if (s == EStatus::Ok && !impl_->in_update_ && impl_->defer_observer_drain_ == 0 &&
             !impl_->draining_)
@@ -50,10 +51,89 @@ namespace ecs
         return s;
     }
 
-    EStatus World::apply_add(Entity entity,
-                             ComponentTypeId type,
-                             const void* bytes,
-                             std::uint32_t size)
+    void World::Impl::move_to_tracked(Entity entity, detail::ArchetypeId dst)
+    {
+        Location& loc = locations_[entity.index];
+        const detail::ArchetypeId src = loc.archetype;
+        const std::uint32_t src_row = loc.row;
+        const std::uint32_t chunks_before = store_.chunk_count(dst);
+        const std::uint32_t dst_row = store_.insert(dst, entity);
+
+        if (store_.chunk_count(dst) != chunks_before)
+        {
+            store_.note_chunk_added(dst);
+        }
+
+        store_.copy_row(src, src_row, dst, dst_row);
+        store_.copy_row_marks(src, src_row, dst, dst_row);
+        const Entity moved = store_.erase_swap_tracked(src, src_row);
+        apply_swap(moved, src, src_row);
+        loc.archetype = dst;
+        loc.row = dst_row;
+    }
+
+    void World::Impl::detach_tracked(Entity entity)
+    {
+        Location& loc = locations_[entity.index];
+        const Entity moved = store_.erase_swap_tracked(loc.archetype, loc.row);
+        apply_swap(moved, loc.archetype, loc.row);
+        loc = Location{};
+    }
+
+    EStatus World::apply_add_tracked(Entity entity,
+                                     ComponentTypeId type,
+                                     const void* bytes,
+                                     std::uint32_t size)
+    {
+        entity = resolve_pending(entity);
+
+        if (!impl_->pool_.alive(entity) || impl_->doomed(entity))
+        {
+            return EStatus::InvalidEntity;
+        }
+
+        EStatus status = EStatus::Ok;
+
+        if (!impl_->validate_regular_id(type, status))
+        {
+            return status;
+        }
+
+        if (impl_->stripping_ && impl_->is_one_frame(type))
+        {
+            return EStatus::Internal;
+        }
+
+        Impl::Location& loc = impl_->locations_[entity.index];
+
+        if (impl_->store_.has_type(loc.archetype, type))
+        {
+            return EStatus::AlreadyExists;
+        }
+
+        const detail::ArchetypeId dst = impl_->store_.edge_add(loc.archetype, type);
+        impl_->move_to_tracked(entity, dst);
+
+        if (impl_->tracks_added(type))
+        {
+            impl_->store_.set_mark(loc.archetype, loc.row, type, detail::EColumnMark::Added, true);
+        }
+
+        void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
+
+        if (ptr != nullptr && bytes != nullptr && size != 0)
+        {
+            std::memcpy(ptr, bytes, size);
+        }
+
+        impl_->queue_event(EObserverKind::Added, entity, type, ptr != nullptr ? ptr : bytes);
+        return EStatus::Ok;
+    }
+
+    EStatus World::apply_add_untracked(Entity entity,
+                                       ComponentTypeId type,
+                                       const void* bytes,
+                                       std::uint32_t size)
     {
         entity = resolve_pending(entity);
 
@@ -84,11 +164,6 @@ namespace ecs
         const detail::ArchetypeId dst = impl_->store_.edge_add(loc.archetype, type);
         impl_->move_to(entity, dst);
 
-        if (impl_->tracks_added(type))
-        {
-            impl_->store_.set_mark(loc.archetype, loc.row, type, detail::EColumnMark::Added, true);
-        }
-
         void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
 
         if (ptr != nullptr && bytes != nullptr && size != 0)
@@ -98,6 +173,19 @@ namespace ecs
 
         impl_->queue_event(EObserverKind::Added, entity, type, ptr != nullptr ? ptr : bytes);
         return EStatus::Ok;
+    }
+
+    EStatus World::apply_add(Entity entity,
+                             ComponentTypeId type,
+                             const void* bytes,
+                             std::uint32_t size)
+    {
+        if (impl_->any_track())
+        {
+            return apply_add_tracked(entity, type, bytes, size);
+        }
+
+        return apply_add_untracked(entity, type, bytes, size);
     }
 
     EStatus World::set_impl(Entity entity,
@@ -225,7 +313,8 @@ namespace ecs
             return status;
         }
 
-        const EStatus s = apply_remove(entity, id);
+        const EStatus s = impl_->any_track() ? apply_remove_tracked(entity, id)
+                                             : apply_remove_untracked(entity, id);
 
         if (s == EStatus::Ok && !impl_->in_update_ && impl_->defer_observer_drain_ == 0 &&
             !impl_->draining_)
@@ -237,7 +326,37 @@ namespace ecs
         return s;
     }
 
-    EStatus World::apply_remove(Entity entity, ComponentTypeId type)
+    EStatus World::apply_remove_tracked(Entity entity, ComponentTypeId type)
+    {
+        entity = resolve_pending(entity);
+
+        if (!impl_->pool_.alive(entity) || impl_->doomed(entity))
+        {
+            return EStatus::InvalidEntity;
+        }
+
+        EStatus status = EStatus::Ok;
+
+        if (!impl_->validate_regular_id(type, status))
+        {
+            return status;
+        }
+
+        Impl::Location& loc = impl_->locations_[entity.index];
+
+        if (!impl_->store_.has_type(loc.archetype, type))
+        {
+            return EStatus::NotFound;
+        }
+
+        const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
+        impl_->queue_event(EObserverKind::Removed, entity, type, ptr);
+        const detail::ArchetypeId dst = impl_->store_.edge_remove(loc.archetype, type);
+        impl_->move_to_tracked(entity, dst);
+        return EStatus::Ok;
+    }
+
+    EStatus World::apply_remove_untracked(Entity entity, ComponentTypeId type)
     {
         entity = resolve_pending(entity);
 
@@ -265,6 +384,16 @@ namespace ecs
         const detail::ArchetypeId dst = impl_->store_.edge_remove(loc.archetype, type);
         impl_->move_to(entity, dst);
         return EStatus::Ok;
+    }
+
+    EStatus World::apply_remove(Entity entity, ComponentTypeId type)
+    {
+        if (impl_->any_track())
+        {
+            return apply_remove_tracked(entity, type);
+        }
+
+        return apply_remove_untracked(entity, type);
     }
 
     bool World::has_impl(Entity entity, const void* type_key) const

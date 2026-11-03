@@ -149,6 +149,12 @@ namespace ecs
 
         void detach(Entity entity)
         {
+            if (any_track())
+            {
+                detach_tracked(entity);
+                return;
+            }
+
             Location& loc = locations_[entity.index];
             const Entity moved = store_.erase_swap(loc.archetype, loc.row);
             apply_swap(moved, loc.archetype, loc.row);
@@ -875,6 +881,12 @@ namespace ecs
         {
             return any_track_added_ && id < track_added_.size() && track_added_[id] != 0;
         }
+        [[nodiscard]] bool any_track() const
+        {
+            return store_.tracks();
+        }
+        [[gnu::cold]] void move_to_tracked(Entity entity, detail::ArchetypeId dst);
+        [[gnu::cold]] void detach_tracked(Entity entity);
         FrameIndex frame_ = 0;
         float dt_ = 0.f;
         bool built_ = false;

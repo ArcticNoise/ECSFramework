@@ -3,6 +3,13 @@
 #include <algorithm>
 #include <cstring>
 
+// Keeps Chunk::count the same i-cache set distance from ArchetypeStore::insert
+// as a build that has no mark code between them. The fill is never executed.
+asm(".pushsection .text\n"
+    ".balign 1\n"
+    ".fill 2224, 1, 0x90\n"
+    ".popsection\n");
+
 namespace
 {
     using ecs::Entity;
@@ -172,8 +179,7 @@ namespace ecs::detail
 {
     Chunk::Chunk(std::uint32_t chunk_bytes,
                  const ComponentInfo* components,
-                 std::size_t component_count,
-                 bool with_marks)
+                 std::size_t component_count)
     {
         const ComponentInfo* comps = component_count == 0 ? nullptr : components;
         const std::uint32_t cap = find_capacity(chunk_bytes, comps, component_count);
@@ -213,11 +219,6 @@ namespace ecs::detail
             types_[i] = components[i].id;
             sizes_[i] = components[i].size;
         }
-
-        if (with_marks)
-        {
-            allocate_marks();
-        }
     }
 
     std::uint32_t Chunk::capacity() const
@@ -238,7 +239,7 @@ namespace ecs::detail
         return row;
     }
 
-    void Chunk::erase_swap_unmarked(std::uint32_t row)
+    void Chunk::erase_swap(std::uint32_t row)
     {
         if (row >= count_)
         {
@@ -270,11 +271,11 @@ namespace ecs::detail
         --count_;
     }
 
-    void Chunk::erase_swap(std::uint32_t row, bool touch_marks)
+    void Chunk::erase_swap_marks(std::uint32_t row, MarkStorage& storage)
     {
-        if (!touch_marks || !marks_live())
+        if (!mark_storage_live(storage))
         {
-            erase_swap_unmarked(row);
+            erase_swap(row);
             return;
         }
 
@@ -304,18 +305,18 @@ namespace ecs::detail
                             size);
             }
 
-            move_mark_row(last, row);
+            move_mark_row(last, row, storage);
         }
         else
         {
-            clear_mark_row(row);
+            clear_mark_row(row, storage);
         }
 
         --count_;
 
         if (count_ == 0)
         {
-            clear_marks();
+            clear_marks(storage);
         }
     }
 
@@ -433,6 +434,17 @@ namespace ecs::detail
     {
         if (n > count_)
         {
+            count_ = 0;
+            return;
+        }
+
+        count_ -= n;
+    }
+
+    void Chunk::discard_suffix_marks(std::uint32_t n, MarkStorage& storage)
+    {
+        if (n > count_)
+        {
             n = count_;
         }
 
@@ -443,22 +455,22 @@ namespace ecs::detail
 
         const std::uint32_t begin = count_ - n;
 
-        if (marks_live())
+        if (mark_storage_live(storage))
         {
-            clear_mark_span(begin, count_);
+            clear_mark_span(begin, count_, storage);
         }
 
         count_ -= n;
 
-        if (count_ == 0 && marks_live())
+        if (count_ == 0)
         {
-            clear_marks();
+            clear_marks(storage);
         }
     }
 
-    void Chunk::clear_mark_span(std::uint32_t begin, std::uint32_t end)
+    void Chunk::clear_mark_span(std::uint32_t begin, std::uint32_t end, MarkStorage& storage)
     {
-        if (marks_ == nullptr || begin >= end)
+        if (begin >= end)
         {
             return;
         }
@@ -467,14 +479,14 @@ namespace ecs::detail
 
         for (std::uint32_t column = 0; column < columns; ++column)
         {
-            if (marks_->changed_live[column] != 0)
+            if (storage.changed_live[column] != 0)
             {
-                clear_bit_span(column_bits(EColumnMark::Changed, column), begin, end);
+                clear_bit_span(column_bits(storage, EColumnMark::Changed, column), begin, end);
             }
 
-            if (marks_->added_live[column] != 0)
+            if (storage.added_live[column] != 0)
             {
-                clear_bit_span(column_bits(EColumnMark::Added, column), begin, end);
+                clear_bit_span(column_bits(storage, EColumnMark::Added, column), begin, end);
             }
         }
     }
@@ -482,73 +494,67 @@ namespace ecs::detail
     void Chunk::copy_mark_range(std::uint32_t src_column,
                                 std::uint32_t src_local,
                                 std::uint32_t count,
+                                const MarkStorage& src_storage,
                                 Chunk& dst,
                                 std::uint32_t dst_column,
                                 std::uint32_t dst_local,
+                                MarkStorage& dst_storage,
                                 EColumnMark mark) const
     {
-        if (marks_ == nullptr || count == 0 || src_column >= columns_.size() ||
-            dst_column >= dst.columns_.size() || !column_live(mark, src_column))
+        if (count == 0 || src_column >= columns_.size() || dst_column >= dst.columns_.size() ||
+            !column_live(src_storage, mark, src_column))
         {
             return;
         }
 
-        dst.allocate_marks();
-
-        copy_bit_span(column_bits(mark, src_column),
+        copy_bit_span(column_bits(src_storage, mark, src_column),
                       src_local,
-                      dst.column_bits(mark, dst_column),
+                      column_bits(dst_storage, mark, dst_column),
                       dst_local,
                       count);
-        dst.live_flags(mark)[dst_column] = 1;
+        live_flags(dst_storage, mark)[dst_column] = 1;
 
-        if (mark == EColumnMark::Changed && dst.marks_ != nullptr &&
-            dst_column < dst.marks_->changed_filled.size())
+        if (mark == EColumnMark::Changed && dst_column < dst_storage.changed_filled.size())
         {
-            dst.marks_->changed_filled[dst_column] = 0;
+            dst_storage.changed_filled[dst_column] = 0;
         }
     }
 
-    void Chunk::clear_mark_row(std::uint32_t local)
+    void Chunk::clear_mark_row(std::uint32_t local, MarkStorage& storage)
     {
         for (std::uint32_t column = 0; column < static_cast<std::uint32_t>(columns_.size());
              ++column)
         {
-            if (column_live(EColumnMark::Changed, column))
+            if (column_live(storage, EColumnMark::Changed, column))
             {
-                set_mark(column, local, EColumnMark::Changed, false);
+                set_mark(column, local, EColumnMark::Changed, false, storage);
             }
 
-            if (column_live(EColumnMark::Added, column))
+            if (column_live(storage, EColumnMark::Added, column))
             {
-                set_mark(column, local, EColumnMark::Added, false);
+                set_mark(column, local, EColumnMark::Added, false, storage);
             }
         }
     }
 
-    void Chunk::clear_marks()
+    void Chunk::clear_marks(MarkStorage& storage)
     {
-        if (marks_ == nullptr)
+        if (!storage.changed_bits.empty())
         {
-            return;
+            std::memset(storage.changed_bits.data(), 0, storage.changed_bits.size());
         }
 
-        if (!marks_->changed_bits.empty())
+        if (!storage.added_bits.empty())
         {
-            std::memset(marks_->changed_bits.data(), 0, marks_->changed_bits.size());
+            std::memset(storage.added_bits.data(), 0, storage.added_bits.size());
         }
 
-        if (!marks_->added_bits.empty())
-        {
-            std::memset(marks_->added_bits.data(), 0, marks_->added_bits.size());
-        }
-
-        std::fill(marks_->changed_live.begin(),
-                  marks_->changed_live.end(),
+        std::fill(storage.changed_live.begin(),
+                  storage.changed_live.end(),
                   static_cast<std::uint8_t>(0));
-        std::fill(marks_->added_live.begin(),
-                  marks_->added_live.end(),
+        std::fill(storage.added_live.begin(),
+                  storage.added_live.end(),
                   static_cast<std::uint8_t>(0));
-        std::fill(marks_->changed_filled.begin(), marks_->changed_filled.end(), 0u);
+        std::fill(storage.changed_filled.begin(), storage.changed_filled.end(), 0u);
     }
 } // namespace ecs::detail
