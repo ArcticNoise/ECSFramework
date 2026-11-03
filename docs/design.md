@@ -156,6 +156,7 @@ enum class EStatus : std::uint8_t {
     IsSingleton,
     WorldNotBuilt,   // update() before bake, or register_* after the first successful build()
     Internal,
+    CorruptData, // blob magic, version, length, or encoding is not a readable world
 };
 
 template <typename T>
@@ -557,6 +558,53 @@ Relation pairs are not archetype rows, so `query<Added<R>>` / `query<Changed<R>>
 - `each_relation_changed<R>` walks exclusive replaces the same way (the new pair). The insert path sets `Added` only. The replace path sets `Changed` only.
 - Both clear once at the end of a successful `update`, on the caller, after the OneFrame strip, and only when a relation store exists. A failed `update` leaves the marks, same as column marks. The clear is a null check on the store; it is not inside the OneFrame strip or the row loop.
 
+## Serialization
+
+`save` / `load` copy a built world to a host-endian byte blob. No third-party format library. Worlds that never save or load do not touch `each` / `add` / `remove` / OneFrame. `save` and `load` during `update` or `query().each`, and `load` from a running system on another world, return `AccessConflict` and do not mutate.
+
+```cpp
+struct ComponentSerializer {
+    EStatus (*write)(const void* src, std::byte* dst, std::uint32_t capacity,
+                     std::uint32_t* written, void* user) = nullptr;
+    EStatus (*read)(const std::byte* src, std::uint32_t size, void* dst,
+                    std::uint32_t* consumed, void* user) = nullptr;
+    void* user = nullptr;
+};
+
+struct SaveSelection {
+    const Entity* entities = nullptr;          // null = every live entity
+    std::uint32_t entity_count = 0;
+    const char* const* components = nullptr;   // null = every registered component
+    std::uint32_t component_count = 0;
+    bool singletons = true;
+    bool relations = true;
+};
+
+Result<std::vector<std::byte>> save(const SaveSelection& selection = {}) const;
+EStatus load(std::span<const std::byte> bytes, ELoadMode mode = ELoadMode::RestoreIds);
+template <typename T>
+EStatus set_serializer(const ComponentSerializer& serializer);
+```
+
+`set_serializer<T>` binds a pair of callbacks to that component. A null `write` / `read` means raw `sizeof(T)` bytes. A custom `write` that needs a larger buffer returns `CapacityExceeded` and sets `*written` to the size required; `save` retries once. `read` must set `*consumed` to the field size. The callbacks are not part of `state_hash`.
+
+Blob layout, version 1, little-endian integers packed with `memcpy` (no unaligned typed loads):
+
+- `u32` magic `0x31534345` (`'ECS1'`), `u32` version `1`, `u32` flags (bit 0 = full pool image).
+- Counts: component directory, pool slots, free-list entries, live entities, singletons, relations, prefab graphs.
+- Directory, sorted by component name: `u16` name length, name bytes, `u32` size, `u32` align, `u8` flags.
+- Pool image when bit 0 is set: `u32` next index, then each slot `u32` index, `u32` generation, `u8` alive, then the free list from bottom to top.
+- Live entities in index order: index, generation, component count, then directory index, byte count, bytes. Components are in `ComponentTypeId` order.
+- Singletons in component-id order, same byte framing.
+- Relations in relation-id order, then source, then target: name, source index, source generation, target index, target generation.
+- `prefab_count` is `0` when no prefab is stored. A non-zero count that this build cannot decode returns `CorruptData`.
+
+`ELoadMode::RestoreIds` places saved entities at their index and generation. The destination slots must be free; overlap is `AlreadyExists` and the world is unchanged. A full save into an empty world with the same `max_entities` and the same registered names restores the pool, including the free-list order, so `state_hash()` matches and later `create()` recycles in the same order. `ELoadMode::Append` allocates fresh entities in saved index order and remaps relation targets. Component bytes are not scanned for `Entity` fields; a custom serializer that wants that calls its own map. Relation targets are remapped by the loader.
+
+Unknown component or relation names return `InvalidComponent`. A short buffer, bad magic, unknown version, inconsistent count, or a default serializer whose byte count is not `sizeof(T)` returns `CorruptData`. Every read checks the remaining length before copying. A failed parse does not mutate the world.
+
+`save` with a non-null `entities` pointer is a subset: no pool image, entities written in index order, relations kept only when both ends are in the subset. A null `entities` pointer is the full save even when `entity_count` is 0.
+
 ## Registration ergonomics
 
 Layer 1 — always available, used by all unit tests:
@@ -671,6 +719,9 @@ ecs/RelationTraits.hpp       RelationTraits
 ecs/OnRelationAdded.hpp      OnRelationAdded
 ecs/OnRelationRemoved.hpp    OnRelationRemoved
 ecs/OnRelationModified.hpp   OnRelationModified
+ecs/ELoadMode.hpp            ELoadMode
+ecs/SaveSelection.hpp        SaveSelection
+ecs/ComponentSerializer.hpp  ComponentSerializer
 ecs/World.hpp                World
 ecs/CommandSink.hpp          World::CommandSink
 ```
@@ -703,6 +754,7 @@ Every public API has tests. Required boundary classes:
 - Observers: add, modify, remove, destroy-with-many-components, no false OnModified on add.
 - Deferred: add+remove same frame; destroy entity then add in same buffer (invalid).
 - Relations: query by target; `RemoveLink` drops pairs when the target dies; `DestroySource` destroys sources and does not leave a dangling id; exclusive replace; deferred `add_relation` then `destroy` in one buffer; 1 vs N `state_hash`.
+- Serialization: full save/load restores `state_hash`; `Append` remaps relation targets; truncated, bad magic, unknown version, and unknown component names return `CorruptData` or `InvalidComponent` without mutating the world.
 - Determinism: 100 repeated runs, same hash; hash independent of thread count.
 - `query.each` on empty world; exclude-only; write marks modified; read does not.
 

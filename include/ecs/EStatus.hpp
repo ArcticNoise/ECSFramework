@@ -21,5 +21,6 @@ namespace ecs
         IsSingleton,
         WorldNotBuilt, // update() before bake, or register_* after the first successful build()
         Internal,
+        CorruptData, // blob magic, version, length, or encoding is not a readable world
     };
 } // namespace ecs

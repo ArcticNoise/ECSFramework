@@ -1343,6 +1343,17 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Optional / Changed / Added / each | 22, 23, 24 |
 | Benchmark | 25 |
 | Relationships | 26 |
+| Serialization | 27 |
+
+---
+
+### Task 27: World serialization
+
+**Files:** `include/ecs/ELoadMode.hpp`, `include/ecs/SaveSelection.hpp`, `include/ecs/ComponentSerializer.hpp`, `include/ecs/EStatus.hpp`, `src/world_serialize.cpp`, `src/entity_pool.hpp`, `src/entity_pool.cpp`, `tests/test_serialize.cpp`, `tests/test_serialize_model.cpp`
+
+**Contract:** `docs/design.md` Serialization. Versioned host-endian blob, optional per-component callbacks, `RestoreIds` round-trip keeps `state_hash`, `Append` remaps relation targets, corrupt input returns `CorruptData` or `InvalidComponent` and does not mutate. No third-party library.
+
+- [ ] Failing tests, then implementation, then green. The model test round-trips many seeds at 1 and N threads.
 
 ---
 
