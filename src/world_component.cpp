@@ -7,6 +7,12 @@ namespace ecs
                             const void* bytes,
                             std::uint32_t size)
     {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
         if (check_declared_access(type_key, true) != EStatus::Ok)
         {
             return EStatus::AccessConflict;
@@ -93,6 +99,12 @@ namespace ecs
                             const void* bytes,
                             std::uint32_t size)
     {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
         if (check_declared_access(type_key, true) != EStatus::Ok)
         {
             return EStatus::AccessConflict;
@@ -176,6 +188,12 @@ namespace ecs
 
     EStatus World::remove_impl(Entity entity, const void* type_key)
     {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
         if (check_declared_access(type_key, true) != EStatus::Ok)
         {
             return EStatus::AccessConflict;
@@ -292,6 +310,12 @@ namespace ecs
 
     void* World::get_mut_impl(Entity entity, const void* type_key)
     {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return nullptr;
+        }
+
         if (check_declared_access(type_key, true) != EStatus::Ok)
         {
             return nullptr;
@@ -317,6 +341,12 @@ namespace ecs
 
     EStatus World::set_singleton_impl(const void* type_key, const void* bytes, std::uint32_t size)
     {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
         if (check_declared_access(type_key, true) != EStatus::Ok)
         {
             return EStatus::AccessConflict;
@@ -398,6 +428,12 @@ namespace ecs
 
     EStatus World::remove_singleton_impl(const void* type_key)
     {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
         if (check_declared_access(type_key, true) != EStatus::Ok)
         {
             return EStatus::AccessConflict;
@@ -506,6 +542,12 @@ namespace ecs
 
     void* World::singleton_mut_impl(const void* type_key)
     {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return nullptr;
+        }
+
         if (check_declared_access(type_key, true) != EStatus::Ok)
         {
             return nullptr;
@@ -527,5 +569,187 @@ namespace ecs
         }
 
         return ptr;
+    }
+
+    EStatus World::Impl::transfer_component_rows(detail::ArchetypeId src,
+                                                 detail::ArchetypeId dst,
+                                                 ComponentTypeId removed)
+    {
+        const std::vector<ComponentTypeId> signature = store_.signature(src);
+        std::vector<std::uint32_t> src_indices;
+        std::vector<std::uint32_t> dst_indices;
+        std::vector<std::uint32_t> sizes;
+        src_indices.reserve(signature.size());
+        dst_indices.reserve(signature.size());
+        sizes.reserve(signature.size());
+
+        for (ComponentTypeId id : signature)
+        {
+            if (id == removed)
+            {
+                continue;
+            }
+
+            const std::uint32_t src_index = store_.component_index(src, id);
+            const std::uint32_t dst_index = store_.component_index(dst, id);
+
+            if (src_index == 0xffffffffu || dst_index == 0xffffffffu)
+            {
+                continue;
+            }
+
+            src_indices.push_back(src_index);
+            dst_indices.push_back(dst_index);
+            sizes.push_back(store_.component_size(src, src_index));
+        }
+
+        std::vector<const void*> bases(src_indices.size());
+        const std::uint32_t nchunks = store_.chunk_count(src);
+
+        for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
+        {
+            for (;;)
+            {
+                std::uint32_t rows = 0;
+                const Entity* entities = store_.chunk_entities(src, chunk, rows);
+
+                if (entities == nullptr || rows == 0)
+                {
+                    break;
+                }
+
+                const std::uint32_t space = store_.prepare_append_space(dst);
+
+                if (space == 0)
+                {
+                    return EStatus::Internal;
+                }
+
+                std::uint32_t n = rows;
+
+                if (n > space)
+                {
+                    n = space;
+                }
+
+                const std::uint32_t begin = rows - n;
+
+                for (std::size_t i = 0; i < src_indices.size(); ++i)
+                {
+                    void* column = store_.chunk_column(src, chunk, src_indices[i]);
+
+                    if (column == nullptr || sizes[i] == 0)
+                    {
+                        bases[i] = nullptr;
+                        continue;
+                    }
+
+                    bases[i] = static_cast<const std::byte*>(column) +
+                               static_cast<std::size_t>(begin) * sizes[i];
+                }
+
+                const std::uint32_t row0 =
+                    store_.append_copied(dst,
+                                         entities + begin,
+                                         n,
+                                         dst_indices.empty() ? nullptr : dst_indices.data(),
+                                         bases.empty() ? nullptr : bases.data(),
+                                         sizes.empty() ? nullptr : sizes.data(),
+                                         dst_indices.size());
+
+                for (std::uint32_t i = 0; i < n; ++i)
+                {
+                    const Entity entity = entities[begin + i];
+
+                    if (entity.index == 0 || entity.index >= locations_.size())
+                    {
+                        return EStatus::InvalidEntity;
+                    }
+
+                    locations_[entity.index].archetype = dst;
+                    locations_[entity.index].row = row0 + i;
+                }
+
+                store_.discard_suffix(src, chunk, n);
+            }
+        }
+
+        store_.trim_empty_chunks(src);
+        return EStatus::Ok;
+    }
+
+    EStatus World::bulk_remove_type(ComponentTypeId type)
+    {
+        std::vector<detail::ArchetypeId> sources;
+        const std::size_t narch = impl_->store_.archetype_count();
+        sources.reserve(narch);
+
+        for (std::size_t arch = 0; arch < narch; ++arch)
+        {
+            const auto id = static_cast<detail::ArchetypeId>(arch);
+
+            if (impl_->store_.has_type(id, type))
+            {
+                sources.push_back(id);
+            }
+        }
+
+        const bool record = impl_->has_kind(EObserverKind::Removed);
+
+        for (detail::ArchetypeId src : sources)
+        {
+            if (impl_->store_.entity_count(src) == 0)
+            {
+                continue;
+            }
+
+            const std::uint32_t removed_index = impl_->store_.component_index(src, type);
+
+            if (removed_index == 0xffffffffu)
+            {
+                continue;
+            }
+
+            if (record)
+            {
+                const std::uint32_t removed_size = impl_->store_.component_size(src, removed_index);
+                const std::uint32_t nchunks = impl_->store_.chunk_count(src);
+
+                for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
+                {
+                    std::uint32_t rows = 0;
+                    const Entity* entities = impl_->store_.chunk_entities(src, chunk, rows);
+                    void* column = impl_->store_.chunk_column(src, chunk, removed_index);
+
+                    if (entities == nullptr || rows == 0)
+                    {
+                        continue;
+                    }
+
+                    for (std::uint32_t local = 0; local < rows; ++local)
+                    {
+                        const void* bytes = nullptr;
+
+                        if (column != nullptr && removed_size != 0)
+                        {
+                            bytes = static_cast<const std::byte*>(column) +
+                                    static_cast<std::size_t>(local) * removed_size;
+                        }
+
+                        impl_->queue_event(EObserverKind::Removed, entities[local], type, bytes);
+                    }
+                }
+            }
+
+            const detail::ArchetypeId dst = impl_->store_.edge_remove(src, type);
+            const EStatus moved = impl_->transfer_component_rows(src, dst, type);
+
+            if (moved != EStatus::Ok)
+            {
+                return moved;
+            }
+        }
+
+        return EStatus::Ok;
     }
 } // namespace ecs

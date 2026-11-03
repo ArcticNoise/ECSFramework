@@ -191,6 +191,12 @@ namespace ecs
 
     Entity World::create()
     {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return kNullEntity;
+        }
+
         if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
             return buf->create(*this);
@@ -210,6 +216,12 @@ namespace ecs
 
     EStatus World::destroy(Entity entity)
     {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
         if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
             if (entity.is_null())

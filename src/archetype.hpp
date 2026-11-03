@@ -58,8 +58,25 @@ namespace ecs::detail
         [[nodiscard]] std::uint32_t chunk_count(ArchetypeId id) const;
         [[nodiscard]] std::uint32_t chunk_row_count(ArchetypeId id,
                                                     std::uint32_t chunk_index) const;
-        void set_dirty(ArchetypeId id, std::uint32_t row, bool value);
-        void clear_all_dirty();
+        [[nodiscard]] std::uint32_t component_index(ArchetypeId id, ComponentTypeId type) const;
+        [[nodiscard]] std::uint32_t component_size(ArchetypeId id,
+                                                   std::uint32_t component_index) const;
+        [[nodiscard]] const Entity* chunk_entities(ArchetypeId id,
+                                                   std::uint32_t chunk,
+                                                   std::uint32_t& count) const;
+        [[nodiscard]] void* chunk_column(ArchetypeId id,
+                                         std::uint32_t chunk,
+                                         std::uint32_t component_index);
+        [[nodiscard]] std::uint32_t prepare_append_space(ArchetypeId id);
+        std::uint32_t append_copied(ArchetypeId id,
+                                    const Entity* entities,
+                                    std::uint32_t n,
+                                    const std::uint32_t* dst_indices,
+                                    const void* const* src_columns,
+                                    const std::uint32_t* sizes,
+                                    std::size_t map_count);
+        void discard_suffix(ArchetypeId id, std::uint32_t chunk, std::uint32_t n);
+        void trim_empty_chunks(ArchetypeId id);
 
     private:
         struct Archetype

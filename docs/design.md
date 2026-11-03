@@ -150,7 +150,7 @@ enum class EStatus : std::uint8_t {
     NotFound,
     CapacityExceeded,
     CycleDetected,
-    AccessConflict,  // strict_unspecified_conflicts, or a system access outside Reads/Writes
+    AccessConflict,  // strict conflicts, undeclared access, or a system each/mutation on another World
     DuplicateRegistration,
     NotSingleton,
     IsSingleton,
@@ -200,8 +200,9 @@ A singleton may also be OneFrame.
 
 Exists from the moment it is added until the end of the **current** `update()` (after all Late systems and their observers, before the frame index increments). Then it is removed:
 
-- Regular OneFrame: stripped from all entities, `OnRemoved` fires, deterministic order: `ComponentTypeId` ascending, then entity index ascending.
+- Regular OneFrame: every archetype that contains the component moves its rows, a chunk range at a time, onto the archetype without that component. Shared columns are copied as contiguous ranges. `OnRemoved` payloads are copied before the move. Callback order stays `ComponentTypeId` ascending, then entity index ascending, because the drain sorts the queued events.
 - Singleton OneFrame: destroyed, `OnRemoved` fires in the same component-id order among OneFrame singletons.
+- `update()` returns the first status other than `Ok` from that strip. An `OnRemoved` callback that adds a OneFrame component still observes `EStatus::Internal`; that callback status does not replace a successful strip.
 
 OneFrame components added **during** OneFrame cleanup are illegal (`EStatus::Internal` / assert): cleanup is not a user phase. Systems in Late may still add OneFrame components; they live until the end of **this** `update()`, not the next.
 
@@ -225,11 +226,11 @@ Alignment: each column aligned to `max(alignof(T), 16)`.
 
 A component is "modified" when a `Write` accessor returns a mutable reference for that entity in a system/query, or when `world.set<T>(e, ...)` / `singleton` set is called.
 
-- Merely matching a `Write<T>` query does not mark all rows dirty; only rows actually obtained via mutable access.
+- Merely matching a `Write<T>` query does not mark every matched row modified; only rows actually obtained via mutable access.
 - `each` with a mutable `T&` marks every visited entity (the visitor obtained a mutable ref).
 - `OnModified` does not fire for the add that created the component (that is `OnAdded` only), nor for the remove.
 
-Implementation: per-chunk dirty bitset, one bit per row, cleared after observers of that type in the current wave drain.
+Implementation: a list of `(entity, ComponentTypeId)` marks. While a system runs, marks are appended to that system's buffer and merged in `SystemId` order after the wave. `OnModified` drains the merged list. There is no per-chunk dirty bitset, and chunk capacity is not spent on one.
 
 ## Storage: archetypes
 
@@ -237,7 +238,7 @@ Not sparse-set. Large component-type counts make a per-type sparse set plus rand
 
 - **Signature**: sorted vector of `ComponentTypeId` (non-singleton only). Hash of the sorted id list for lookup (FNV-1a 64, deterministic).
 - **Archetype graph**: edge `+C` / `-C` cached. Missing edge creates a new archetype.
-- **Chunks**: fixed `chunk_bytes` (default 16 KiB) minus header. Capacity = max entities that fit all columns + entity column + dirty bits.
+- **Chunks**: fixed `chunk_bytes` (default 16 KiB) minus header. Capacity = max entities that fit the entity column and every component column.
 - **Entity column**: `Entity` per row.
 - **Row swap-remove** on structural change; iteration order is then compacted. After each structural playback, a query sees entities sorted by `(archetype_id, row)` which is **not** global entity-index order across archetypes. **Public guarantee:** `Query::each` visits archetypes by increasing archetype id, and rows in row order. To keep this stable, archetype ids are assigned in creation order, and creation order is determined by the sequence of structural changes (deterministic). Tests lock this.
 - Empty archetypes are kept (graph edges stay valid). Tests include 0-entity archetypes.
@@ -330,7 +331,7 @@ Rules:
 - `T` → write, `const T` → read, `Exclude<T>` → archetype must not contain T.
 - Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`. `count()` is 0 and `each` does not run. This includes `const T` and `Exclude<T>`. Outside a system, `last_status()` is `IsSingleton` and `last_error()` is `"IsSingleton"`. If any system is running on the calling thread, the status is stored on that innermost system's slot instead, even when the query targets another `World`. The queried world's `last_status()` / `last_error()` stay unchanged. After the wave, `update()` returns `IsSingleton`, `last_status()` is `IsSingleton`, and `last_error()` is `"<SystemName> IsSingleton"`. If several systems in the wave fail, the one earliest in that wave is reported (wave order is `SystemId` ascending). Later waves, OneFrame strip, and the frame increment are skipped, same as `AccessConflict`. An unregistered term still matches nothing and does not report `IsSingleton`.
 - Empty match (0 archetypes, or 0 entities): `each` is a no-op, `count()==0`. Tested.
-- Queries cached by signature; invalidated on new archetype creation.
+- Queries cached by the sorted write/read/exclude id lists. Each entry stores the archetype ids that match and how many archetypes have already been considered. A later lookup appends only archetypes created since that count (ids are append-only). A steady-state lookup — the signature is cached and no archetype has been created — copies the match ids into caller storage and does not allocate. That copy is the iteration snapshot. The cache lock allows concurrent readers in one wave; structural changes wait until the wave's workers join.
 
 ## Systems
 
@@ -353,6 +354,8 @@ struct MovementSystem {
 Declared access is enforced while that system runs, on that `World` only. `const T` (and `get` / `singleton`) is allowed when `T` is in `Reads` or `Writes`. Mutable `T`, `get_mut`, `singleton_mut`, and `add` / `set` / `remove` (including singletons) require `Writes`. `Excludes` apply to `ctx.each` and to `ctx.world().query` / `count`. A violation does not perform the access. The failure is stored on that system's slot. After the wave, `update()` returns `EStatus::AccessConflict`, `last_status()` is the same, and `last_error()` is `"<SystemName> write <Component>"` or `"<SystemName> read <Component>"`. The check is runtime: `void update(SystemContext&)` type-erases the system, so the declared sets are not visible as a `static_assert` at the `each` call. `Excludes` is a filter, not an access, and is not by itself a conflict.
 
 `AccessConflict` stops the frame after the violating wave. Systems in that wave have already run, including siblings in the same wave. Their in-place writes are visible, their command buffers have been played, and that wave's observers have run. The rejected access itself did not happen. Later waves (later in the same phase and every later phase), OneFrame strip, and `frame++` are skipped.
+
+A running system may not `each` or mutate another `World`, on the update thread or on a pool worker. `thread_count` does not change that. `each`, `get_mut`, `singleton_mut`, `create` / `destroy`, `add` / `set` / `remove`, singleton set/remove, `observer`, and `update` on another `World` do not write that world's command buffer, query-iteration counters (`query_depth_`), component storage, or observer queues. The failure is `EStatus::AccessConflict` on the running system's slot. `last_error()` is `"<SystemName> cross-world"`. `each` does not invoke the visitor. `get_mut` and `singleton_mut` return null. `create` returns `kNullEntity`. Read-only `count`, `get`, `has`, and `singleton` may still read. A singleton query still reports `IsSingleton` on that same slot and does not write the other world's `last_status()`. Deferring the foreign call is not used: a buffer on the other world races with that world's `update`, and a buffer on the caller would replay the other world's entities.
 
 Registration:
 
@@ -518,7 +521,7 @@ Static constructors in headers are forbidden as the only registration path.
      - Run systems in the wave (parallel if `thread_count > 1` and wave size > 1).
      - Merge and playback commands.
      - Fire OnAdded/OnRemoved from that playback.
-     - Fire OnModified from dirty bits of this wave's writes.
+     - Fire OnModified from the modified marks of this wave's writes.
 3. Strip OneFrame (commands + observers).
 4. `frame++`.
 

@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -459,10 +460,27 @@ namespace ecs
             ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
         }
 
-        static std::vector<ComponentTypeId> copy_sorted(const ComponentTypeId* ids,
-                                                        std::size_t count)
+        static bool same_ids(const std::vector<ComponentTypeId>& cached,
+                             const ComponentTypeId* ids,
+                             std::size_t count,
+                             std::vector<ComponentTypeId>& scratch)
         {
-            std::vector<ComponentTypeId> out;
+            scratch.clear();
+
+            if (ids != nullptr && count > 0)
+            {
+                scratch.assign(ids, ids + count);
+            }
+
+            sort_unique(scratch);
+            return scratch == cached;
+        }
+
+        static void assign_sorted(const ComponentTypeId* ids,
+                                  std::size_t count,
+                                  std::vector<ComponentTypeId>& out)
+        {
+            out.clear();
 
             if (ids != nullptr && count > 0)
             {
@@ -470,53 +488,47 @@ namespace ecs
             }
 
             sort_unique(out);
-            return out;
         }
 
-        void rebuild_query(QueryCacheEntry& entry) const
+        [[nodiscard]] bool query_accepts(const QueryCacheEntry& entry,
+                                         detail::ArchetypeId arch) const
         {
-            entry.matches.clear();
+            for (ComponentTypeId t : entry.writes)
+            {
+                if (!store_.has_type(arch, t))
+                {
+                    return false;
+                }
+            }
+
+            for (ComponentTypeId t : entry.reads)
+            {
+                if (!store_.has_type(arch, t))
+                {
+                    return false;
+                }
+            }
+
+            for (ComponentTypeId t : entry.excludes)
+            {
+                if (store_.has_type(arch, t))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        void extend_query(QueryCacheEntry& entry) const
+        {
             const std::size_t n = store_.archetype_count();
 
-            for (std::size_t id = 0; id < n; ++id)
+            for (std::size_t id = entry.archetype_gen; id < n; ++id)
             {
                 const auto arch = static_cast<detail::ArchetypeId>(id);
-                bool ok = true;
 
-                for (ComponentTypeId t : entry.writes)
-                {
-                    if (!store_.has_type(arch, t))
-                    {
-                        ok = false;
-                        break;
-                    }
-                }
-
-                if (ok)
-                {
-                    for (ComponentTypeId t : entry.reads)
-                    {
-                        if (!store_.has_type(arch, t))
-                        {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-
-                if (ok)
-                {
-                    for (ComponentTypeId t : entry.excludes)
-                    {
-                        if (store_.has_type(arch, t))
-                        {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-
-                if (ok)
+                if (query_accepts(entry, arch))
                 {
                     entry.matches.push_back(arch);
                 }
@@ -525,37 +537,17 @@ namespace ecs
             entry.archetype_gen = n;
         }
 
-        std::vector<detail::ArchetypeId> snapshot_matches(const World::QueryIds& ids) const
+        std::size_t copy_matches(const World::QueryIds& ids,
+                                 std::uint32_t* out,
+                                 std::size_t cap) const;
+
+        EStatus transfer_component_rows(detail::ArchetypeId src,
+                                        detail::ArchetypeId dst,
+                                        ComponentTypeId removed);
+
+        EStatus strip_one_frame(World& world)
         {
-            std::lock_guard<std::mutex> lock(query_cache_mutex_);
-            auto writes = copy_sorted(ids.writes, ids.write_count);
-            auto reads = copy_sorted(ids.reads, ids.read_count);
-            auto excludes = copy_sorted(ids.excludes, ids.exclude_count);
-
-            for (QueryCacheEntry& entry : query_cache_)
-            {
-                if (entry.writes == writes && entry.reads == reads && entry.excludes == excludes)
-                {
-                    if (entry.archetype_gen != store_.archetype_count())
-                    {
-                        rebuild_query(entry);
-                    }
-
-                    return entry.matches;
-                }
-            }
-
-            QueryCacheEntry entry;
-            entry.writes = std::move(writes);
-            entry.reads = std::move(reads);
-            entry.excludes = std::move(excludes);
-            rebuild_query(entry);
-            query_cache_.push_back(std::move(entry));
-            return query_cache_.back().matches;
-        }
-
-        void strip_one_frame(World& world)
-        {
+            EStatus status = EStatus::Ok;
             const std::size_t n = components_.type_count();
 
             for (std::size_t i = 0; i < n; ++i)
@@ -567,55 +559,27 @@ namespace ecs
                     continue;
                 }
 
+                EStatus step = EStatus::Ok;
+
                 if (has_flag(t.flags, EComponentFlags::Singleton))
                 {
                     if (t.id < singletons_.size() && singletons_[t.id].present)
                     {
-                        static_cast<void>(world.apply_remove_singleton(t.id));
-                    }
-
-                    continue;
-                }
-
-                std::vector<Entity> victims;
-                const std::size_t narch = store_.archetype_count();
-
-                for (std::size_t a = 0; a < narch; ++a)
-                {
-                    const auto arch = static_cast<detail::ArchetypeId>(a);
-
-                    if (!store_.has_type(arch, t.id))
-                    {
-                        continue;
-                    }
-
-                    const std::uint32_t cap = store_.chunk_capacity(arch);
-                    const std::uint32_t nchunks = store_.chunk_count(arch);
-
-                    if (cap == 0)
-                    {
-                        continue;
-                    }
-
-                    for (std::uint32_t c = 0; c < nchunks; ++c)
-                    {
-                        const std::uint32_t rows = store_.chunk_row_count(arch, c);
-
-                        for (std::uint32_t local = 0; local < rows; ++local)
-                        {
-                            const std::uint32_t row = c * cap + local;
-                            victims.push_back(store_.entity_at(arch, row));
-                        }
+                        step = world.apply_remove_singleton(t.id);
                     }
                 }
-
-                std::sort(victims.begin(), victims.end());
-
-                for (Entity e : victims)
+                else
                 {
-                    static_cast<void>(world.apply_remove(e, t.id));
+                    step = world.bulk_remove_type(t.id);
+                }
+
+                if (step != EStatus::Ok && status == EStatus::Ok)
+                {
+                    status = step;
                 }
             }
+
+            return status;
         }
 
         struct ObserverFn
@@ -771,7 +735,7 @@ namespace ecs
         Commands* current_commands_ = nullptr;
         int query_depth_ = 0;
         std::unique_ptr<detail::ThreadPool> thread_pool_;
-        mutable std::mutex query_cache_mutex_;
+        mutable std::shared_mutex query_cache_mutex_;
         std::mutex entity_mutex_;
         std::vector<std::pair<Entity, Entity>> pending_realized_;
         mutable std::string last_error_;

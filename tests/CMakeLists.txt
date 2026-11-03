@@ -24,6 +24,7 @@ add_executable(ecs_tests
     test_systems.cpp
     test_dependencies.cpp
     test_parallel.cpp
+    test_cross_world.cpp
     test_observers.cpp
     test_macros.cpp
     test_public_headers.cpp

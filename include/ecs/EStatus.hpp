@@ -14,7 +14,8 @@ namespace ecs
         NotFound,
         CapacityExceeded,
         CycleDetected,
-        AccessConflict, // unspecified system conflict, or access outside Reads/Writes
+        AccessConflict, // unspecified conflict, undeclared access, or a system each/mutation on
+                        // another World
         DuplicateRegistration,
         NotSingleton,
         IsSingleton,

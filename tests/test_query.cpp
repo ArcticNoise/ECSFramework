@@ -52,6 +52,19 @@ TEST(Query, ConstructFromWorldPointer)
     EXPECT_FLOAT_EQ(w.get<Position>(e)->x, 2.f);
 }
 
+TEST(Query, CacheSeesArchetypesCreatedAfterFirstLookup)
+{
+    auto w = make();
+    EXPECT_EQ(w.query<Position>().count(), 0u);
+    const auto entity = w.create();
+    ASSERT_EQ(w.add<Position>(entity, {1.f, 2.f, 3.f}), ecs::EStatus::Ok);
+    EXPECT_EQ(w.query<Position>().count(), 1u);
+    ASSERT_EQ(w.add<Velocity>(entity, {4.f, 5.f, 6.f}), ecs::EStatus::Ok);
+    EXPECT_EQ((w.query<Position, const Velocity>().count()), 1u);
+    EXPECT_EQ(w.query<Position>().count(), 1u);
+    EXPECT_EQ(w.query<Velocity>().count(), 1u);
+}
+
 TEST(Query, EmptyWorld)
 {
     auto w = make();

@@ -665,6 +665,21 @@ TEST(Systems, AddRejectsUndeclaredWrite)
     EXPECT_FALSE(w.has<Velocity>(e));
 }
 
+struct CrossWorldPartner
+{
+    static constexpr const char* ecs_name = "CrossWorldPartner";
+    using Writes = ecs::Writes<Velocity>;
+
+    void update(ecs::SystemContext& ctx)
+    {
+        ctx.each(
+            [](ecs::Entity, Velocity& velocity)
+            {
+                velocity.x += 1.f;
+            });
+    }
+};
+
 struct CrossWorldSys
 {
     static constexpr const char* ecs_name = "CrossWorldSys";
@@ -672,26 +687,25 @@ struct CrossWorldSys
     using Excludes = ecs::Excludes<Disabled>;
     inline static ecs::World* other = nullptr;
     inline static ecs::Entity other_kept{};
-    inline static ecs::Entity other_disabled{};
     inline static int other_visits = 0;
-    inline static int other_mods_during = 0;
+    inline static ecs::EStatus remove_status = ecs::EStatus::Ok;
+    inline static bool get_mut_null = false;
+    inline static bool read_ok = false;
+    inline static std::size_t read_count = 0;
 
     void update(ecs::SystemContext& ctx)
     {
         other_visits = 0;
+        read_count = other->query<const Position>().count();
+        const Position* read = other->get<Position>(other_kept);
+        read_ok = read != nullptr && read->x == 2.f;
         other->query<const Position>().each(
             [&](ecs::Entity, const Position&)
             {
                 ++other_visits;
             });
-        Position* mutated = other->get_mut<Position>(other_disabled);
-
-        if (mutated != nullptr)
-        {
-            mutated->x = 5.f;
-        }
-
-        EXPECT_EQ(other->remove<Position>(other_kept), ecs::EStatus::Ok);
+        get_mut_null = other->get_mut<Position>(other_kept) == nullptr;
+        remove_status = other->remove<Position>(other_kept);
         ctx.each(
             [&](ecs::Entity, Position& p)
             {
@@ -702,63 +716,99 @@ struct CrossWorldSys
 
 TEST(Systems, ThreadStateIsBoundToWorld)
 {
-    CrossWorldSys::other = nullptr;
-    CrossWorldSys::other_kept = {};
-    CrossWorldSys::other_disabled = {};
-    CrossWorldSys::other_visits = 0;
+    auto run = [](std::uint32_t threads)
+    {
+        CrossWorldSys::other = nullptr;
+        CrossWorldSys::other_kept = {};
+        CrossWorldSys::other_visits = 0;
+        CrossWorldSys::remove_status = ecs::EStatus::Ok;
+        CrossWorldSys::get_mut_null = false;
+        CrossWorldSys::read_ok = false;
+        CrossWorldSys::read_count = 0;
 
-    ecs::World a;
-    ecs::World b;
-    ASSERT_EQ(a.register_component<Position>(), ecs::EStatus::Ok);
-    ASSERT_EQ(a.register_component<Disabled>(), ecs::EStatus::Ok);
-    ASSERT_EQ(b.register_component<Position>(), ecs::EStatus::Ok);
-    ASSERT_EQ(b.register_component<Disabled>(), ecs::EStatus::Ok);
-    ASSERT_EQ(a.register_system<CrossWorldSys>(), ecs::EStatus::Ok);
-    ASSERT_EQ(a.build(), ecs::EStatus::Ok);
-    ASSERT_EQ(b.build(), ecs::EStatus::Ok);
+        ecs::WorldConfig cfg{};
+        cfg.thread_count = threads;
+        ecs::World a{cfg};
+        ecs::World b;
+        EXPECT_EQ(a.register_component<Position>(), ecs::EStatus::Ok);
+        EXPECT_EQ(a.register_component<Velocity>(), ecs::EStatus::Ok);
+        EXPECT_EQ(a.register_component<Disabled>(), ecs::EStatus::Ok);
+        EXPECT_EQ(b.register_component<Position>(), ecs::EStatus::Ok);
+        EXPECT_EQ(b.register_component<Disabled>(), ecs::EStatus::Ok);
+        EXPECT_EQ(a.register_system<CrossWorldPartner>(), ecs::EStatus::Ok);
+        EXPECT_EQ(a.register_system<CrossWorldSys>(), ecs::EStatus::Ok);
+        EXPECT_EQ(a.build(), ecs::EStatus::Ok);
+        EXPECT_EQ(b.build(), ecs::EStatus::Ok);
 
-    const auto self = a.create();
-    ASSERT_EQ(a.add<Position>(self, {1.f, 0.f, 0.f}), ecs::EStatus::Ok);
-    const auto kept = b.create();
-    ASSERT_EQ(b.add<Position>(kept, {2.f, 0.f, 0.f}), ecs::EStatus::Ok);
-    const auto disabled = b.create();
-    ASSERT_EQ(b.add<Position>(disabled, {3.f, 0.f, 0.f}), ecs::EStatus::Ok);
-    ASSERT_EQ(b.add<Disabled>(disabled, {1}), ecs::EStatus::Ok);
+        const auto self = a.create();
+        EXPECT_EQ(a.add<Position>(self, {1.f, 0.f, 0.f}), ecs::EStatus::Ok);
+        EXPECT_EQ(a.add<Velocity>(self, {0.f, 0.f, 0.f}), ecs::EStatus::Ok);
+        const auto kept = b.create();
+        EXPECT_EQ(b.add<Position>(kept, {2.f, 0.f, 0.f}), ecs::EStatus::Ok);
+        const auto disabled = b.create();
+        EXPECT_EQ(b.add<Position>(disabled, {3.f, 0.f, 0.f}), ecs::EStatus::Ok);
+        EXPECT_EQ(b.add<Disabled>(disabled, {1}), ecs::EStatus::Ok);
 
-    int b_mods = 0;
-    ASSERT_EQ(b.observer<ecs::OnModified<Position>>(
-                  [&](ecs::Entity e, const Position& p)
-                  {
-                      ++b_mods;
-                      EXPECT_EQ(e, disabled);
-                      EXPECT_FLOAT_EQ(p.x, 5.f);
-                  }),
-              ecs::EStatus::Ok);
-    int a_foreign = 0;
-    ASSERT_EQ(a.observer<ecs::OnModified<Position>>(
-                  [&](ecs::Entity e, const Position&)
-                  {
-                      if (e != self)
+        int b_mods = 0;
+        EXPECT_EQ(b.observer<ecs::OnModified<Position>>(
+                      [&](ecs::Entity, const Position&)
                       {
-                          ++a_foreign;
-                      }
-                  }),
-              ecs::EStatus::Ok);
+                          ++b_mods;
+                      }),
+                  ecs::EStatus::Ok);
+        int a_foreign = 0;
+        EXPECT_EQ(a.observer<ecs::OnModified<Position>>(
+                      [&](ecs::Entity e, const Position&)
+                      {
+                          if (e != self)
+                          {
+                              ++a_foreign;
+                          }
+                      }),
+                  ecs::EStatus::Ok);
 
-    CrossWorldSys::other = &b;
-    CrossWorldSys::other_kept = kept;
-    CrossWorldSys::other_disabled = disabled;
+        CrossWorldSys::other = &b;
+        CrossWorldSys::other_kept = kept;
+        const ecs::EStatus update = a.update(0.016f);
+        const std::string error = a.last_error() != nullptr ? a.last_error() : "";
+        EXPECT_EQ(update, ecs::EStatus::AccessConflict);
+        EXPECT_EQ(a.last_status(), ecs::EStatus::AccessConflict);
+        EXPECT_EQ(error, "CrossWorldSys cross-world");
+        EXPECT_EQ(a.frame(), 0u);
+        EXPECT_EQ(CrossWorldSys::other_visits, 0);
+        EXPECT_TRUE(CrossWorldSys::get_mut_null);
+        EXPECT_EQ(CrossWorldSys::remove_status, ecs::EStatus::AccessConflict);
+        EXPECT_TRUE(CrossWorldSys::read_ok);
+        EXPECT_EQ(CrossWorldSys::read_count, 2u);
+        EXPECT_TRUE(b.has<Position>(kept));
+        EXPECT_NE(b.get<Position>(kept), nullptr);
+        EXPECT_FLOAT_EQ(b.get<Position>(kept)->x, 2.f);
+        EXPECT_NE(b.get<Position>(disabled), nullptr);
+        EXPECT_FLOAT_EQ(b.get<Position>(disabled)->x, 3.f);
+        EXPECT_NE(a.get<Position>(self), nullptr);
+        EXPECT_FLOAT_EQ(a.get<Position>(self)->x, 2.f);
+        EXPECT_NE(a.get<Velocity>(self), nullptr);
+        EXPECT_FLOAT_EQ(a.get<Velocity>(self)->x, 1.f);
+        EXPECT_EQ(a_foreign, 0);
+        EXPECT_EQ(b_mods, 0);
+        EXPECT_EQ(b.state_hash(),
+                  [&]()
+                  {
+                      ecs::World quiet;
+                      quiet.register_component<Position>();
+                      quiet.register_component<Disabled>();
+                      quiet.build();
+                      const auto k = quiet.create();
+                      quiet.add<Position>(k, {2.f, 0.f, 0.f});
+                      const auto d = quiet.create();
+                      quiet.add<Position>(d, {3.f, 0.f, 0.f});
+                      quiet.add<Disabled>(d, {1});
+                      return quiet.state_hash();
+                  }());
+        return error;
+    };
 
-    ASSERT_EQ(a.update(0.016f), ecs::EStatus::Ok);
-    EXPECT_EQ(CrossWorldSys::other_visits, 2);
-    EXPECT_FALSE(b.has<Position>(kept));
-    ASSERT_NE(b.get<Position>(disabled), nullptr);
-    EXPECT_FLOAT_EQ(b.get<Position>(disabled)->x, 5.f);
-    ASSERT_NE(a.get<Position>(self), nullptr);
-    EXPECT_FLOAT_EQ(a.get<Position>(self)->x, 2.f);
-    EXPECT_TRUE(a.has<Position>(self));
-    EXPECT_EQ(a_foreign, 0);
-
-    ASSERT_EQ(b.update(0.f), ecs::EStatus::Ok);
-    EXPECT_EQ(b_mods, 1);
+    const std::string one = run(1);
+    const std::string four = run(4);
+    EXPECT_EQ(one, four);
 }
