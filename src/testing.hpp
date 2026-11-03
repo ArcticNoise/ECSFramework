@@ -17,9 +17,7 @@ struct ComponentDesc {
 
 namespace testing {
 
-inline Status register_component_desc(World& world, ComponentDesc desc) {
-    return world.register_component_desc(desc.name, desc.size, desc.align, desc.flags);
-}
+Status register_component_desc(World& world, ComponentDesc desc);
 
 } // namespace testing
 } // namespace ecs

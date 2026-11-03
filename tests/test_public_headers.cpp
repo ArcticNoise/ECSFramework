@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -35,6 +36,16 @@ TEST(PublicHeaders, UmbrellaOnlyCreatesAndUpdatesWorld) {
     EXPECT_EQ(world.get<PublicPos>(e)->x, 1.0f);
     EXPECT_STREQ(ecs::kLibraryName, "ECSFramework");
 }
+
+template <typename T>
+concept HasPublicRegisterComponentDesc = requires(T& world) {
+    world.register_component_desc("Name",
+                                  std::uint32_t{1},
+                                  std::uint32_t{1},
+                                  ecs::ComponentFlags::None);
+};
+
+static_assert(!HasPublicRegisterComponentDesc<ecs::World>);
 
 TEST(PublicHeaders, HeadersDoNotNameDetail) {
     const auto include_ecs =

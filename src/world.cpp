@@ -3,6 +3,7 @@
 #include "component_registry.hpp"
 #include "entity_pool.hpp"
 #include "scheduler.hpp"
+#include "testing.hpp"
 #include "thread_pool.hpp"
 
 #include <ecs/world.hpp>
@@ -590,8 +591,41 @@ public:
     }
 };
 
+namespace {
+
+using RegisterDescFn =
+    Status (*)(World&, const char*, std::uint32_t, std::uint32_t, ComponentFlags);
+
+RegisterDescFn& erased_component_registrar() {
+    static RegisterDescFn fn = nullptr;
+    return fn;
+}
+
+} // namespace
+
 World::World(WorldConfig config)
-    : impl_(std::make_unique<Impl>(config)) {}
+    : impl_(std::make_unique<Impl>(config)) {
+    // The private registrar is reachable from ecs::testing in this translation unit.
+    erased_component_registrar() = [](World& world,
+                                      const char* name,
+                                      std::uint32_t size,
+                                      std::uint32_t align,
+                                      ComponentFlags flags) {
+        return world.register_component_desc(name, size, align, flags);
+    };
+}
+
+namespace testing {
+
+Status register_component_desc(World& world, ComponentDesc desc) {
+    const RegisterDescFn fn = erased_component_registrar();
+    if (fn == nullptr) {
+        return Status::Internal;
+    }
+    return fn(world, desc.name, desc.size, desc.align, desc.flags);
+}
+
+} // namespace testing
 
 World::World(World&&) noexcept = default;
 World& World::operator=(World&&) noexcept = default;

@@ -1226,19 +1226,7 @@ Limits.RecycleThousandTimes
 Limits.Register1024ComponentTypes   // generated structs via template<int N> TypeN + name traits specialization in a loop using a ComponentDesc runtime API? 
 ```
 
-Do not write 1024 macros for 1024 types. Add **runtime** registration for the stress test (not a replacement for the macros):
-
-```cpp
-Status World::register_component_desc(ComponentDesc desc);
-struct ComponentDesc {
-    const char* name;
-    std::uint16_t size;
-    std::uint16_t align;
-    ComponentFlags flags;
-};
-```
-
-Is this public API? It does not need to be. Do not use `friend`. Put `register_component_desc` where tests can call it without installing `ecs/detail`. The test links the detail sources.
+Do not write 1024 macros for 1024 types. The stress test uses runtime registration through `ecs::testing::register_component_desc` in non-installed `src/testing.hpp`. It is not a public `World` method and it is not a `friend`. `ComponentDesc = { name, size, align, flags }`.
 
 Also:
 
@@ -1252,7 +1240,7 @@ OneFrame.ManyEntitiesStrippedDeterministic
 Observers.DestroyOrderMatchesTypeIdThenEntityIndex
 ```
 
-`register_component_desc` is described in `docs/design.md` as an internal testing hook, not as a required call-site API.
+`ecs::testing::register_component_desc` is described in `docs/design.md` as an internal testing hook, not as a required call-site API.
 
 - [x] **Step 1: Write all tests (they fail or already pass)**
 - [x] **Step 2: Run; fix production code until green**

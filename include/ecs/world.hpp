@@ -53,11 +53,6 @@ public:
                                        static_cast<std::uint32_t>(alignof(T)));
     }
 
-    Status register_component_desc(const char* name,
-                                   std::uint32_t size,
-                                   std::uint32_t align,
-                                   ComponentFlags flags);
-
     template <typename T>
     Status register_system() {
         static_assert(std::is_default_constructible_v<T>);
@@ -359,6 +354,10 @@ private:
     void after_query_each();
     Status drain_observers();
 
+    Status register_component_desc(const char* name,
+                                   std::uint32_t size,
+                                   std::uint32_t align,
+                                   ComponentFlags flags);
     Status register_component_impl(const void* type_key,
                                    const char* name,
                                    ComponentFlags flags,

@@ -269,8 +269,6 @@ public:
     class CommandSink; // type-erased immediate mutations for command playback
 
     Status register_component<T>();
-    Status register_component_desc(const char* name, std::uint32_t size, std::uint32_t align,
-                                   ComponentFlags flags); // erased; name is interned and is the type key
     Status register_system<T>();          // T is a system type
     Result<ComponentTypeId> component_id<T>() const; // NotFound until build()
     Result<SystemId> system_id<T>() const;
@@ -531,7 +529,7 @@ ecs/macros.hpp
 
 No `ecs/detail/**` on the install interface, and public headers do not name `ecs::detail`. Deferred command storage stays in the library; `World` playback takes an opaque pointer. Including private headers is unsupported.
 
-**No `friend` classes.** Types collaborate through explicit APIs only: `Query` and `SystemContext` use `World`'s public methods; command playback goes through `World::CommandSink` (type-erased immediate mutations). Tests do not get a privileged back door into `World::Impl`. Capacity of the component registry is tested on `ComponentRegistry` itself (`testing_pad_to` + `register_type`). Stress tests mint many types with `World::register_component_desc` (also wrapped as `ecs::testing::register_component_desc` in the non-installed `src/testing.hpp`).
+**No `friend` classes.** Types collaborate through explicit APIs only: `Query` and `SystemContext` use `World`'s public methods; command playback goes through `World::CommandSink` (type-erased immediate mutations). Tests do not get a privileged back door into `World::Impl`. Capacity of the component registry is tested on `ComponentRegistry` itself (`testing_pad_to` + `register_type`). Stress tests mint many types with `ecs::testing::register_component_desc(World&, ComponentDesc)` from the non-installed `src/testing.hpp`. `ComponentDesc = { name, size, align, flags }`. That function is not a `World` method and is not installed.
 
 `SystemContext` is constructible as `SystemContext(World&, float dt)` and defers structural work the same way `World` does during `update` (active command buffer / thread-local), not by holding a `detail::CommandBuffer*`. Registration traits (`Reads` / `Writes` / `Excludes` / `DependsOn`) live next to `SystemTraits`, not inside `SystemContext`.
 
