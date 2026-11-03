@@ -121,7 +121,7 @@ struct WorldConfig {
 };
 ```
 
-A query encodes access as `T` (write), `const T` (read), and `Exclude<T>`.
+A query encodes access as `T` (write), `const T` (read), `Exclude<T>`, `Optional<T>` / `Optional<const T>`, `Changed<T>` / `Changed<const T>`, and `Added<T>` / `Added<const T>`.
 
 Limits (hard, tested):
 
@@ -304,7 +304,13 @@ public:
     void query_each(Fn&&);                // World owns iteration; Query::each forwards here
 
     template <typename Event, typename Fn>
-    EStatus observer(Fn&&);                // Event = OnAdded<T> / OnModified<T> / OnRemoved<T>
+    Result<ObserverId> observer(Fn&&);     // Event = OnAdded<T> / OnModified<T> / OnRemoved<T>
+    EStatus remove_observer(ObserverId);   // NotFound if null, unknown, or stale
+
+    template <typename T>
+    EStatus set_system_enabled(bool);      // InvalidSystem if T is not registered
+    template <typename T>
+    bool system_enabled() const;           // false if T is not registered or is disabled
 
     FrameIndex frame() const;
     EntityIndex living_count() const;
@@ -328,7 +334,10 @@ std::size_t n = q.count();
 Rules:
 
 - `T` → write, `const T` → read, `Exclude<T>` → archetype must not contain T.
-- Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`. `count()` is 0 and `each` does not run. This includes `const T` and `Exclude<T>`. Outside a system, `last_status()` is `IsSingleton` and `last_error()` is `"IsSingleton"`. If any system is running on the calling thread, the status is stored on that innermost system's slot instead, even when the query targets another `World`. The queried world's `last_status()` / `last_error()` stay unchanged. After the wave, `update()` returns `IsSingleton`, `last_status()` is `IsSingleton`, and `last_error()` is `"<SystemName> IsSingleton"`. If several systems in the wave fail, the one earliest in that wave is reported (wave order is `SystemId` ascending). Later waves, OneFrame strip, and the frame increment are skipped, same as `AccessConflict`. An unregistered term still matches nothing and does not report `IsSingleton`.
+- `Optional<T>` → write, `Optional<const T>` → read. Not an archetype filter. `each` receives `T*` or `const T*`, null when the matched archetype has no such column. `count` ignores the optional term. An unregistered optional stays null and does not reject the query. A singleton optional is `IsSingleton`, same as any other singleton term. A non-null mutable pointer marks that row modified. A null pointer does not.
+- `Changed<T>` / `Added<T>` (and their `const` forms) require the archetype to contain T, then keep only rows whose changed or added bit is set. Several of these terms are AND. `count` counts those rows. Const is a read; mutable is a write and marks modified, same as `T&`. See "Change filters" below.
+- `Optional`, `Changed`, `Added`, and `Exclude` do not nest. `Optional<Changed<T>>` does not compile.
+- Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`. `count()` is 0 and `each` does not run. This includes `const T`, `Exclude<T>`, `Optional<T>`, `Changed<T>`, and `Added<T>`. Outside a system, `last_status()` is `IsSingleton` and `last_error()` is `"IsSingleton"`. If any system is running on the calling thread, the status is stored on that innermost system's slot instead, even when the query targets another `World`. The queried world's `last_status()` / `last_error()` stay unchanged. After the wave, `update()` returns `IsSingleton`, `last_status()` is `IsSingleton`, and `last_error()` is `"<SystemName> IsSingleton"`. If several systems in the wave fail, the one earliest in that wave is reported (wave order is `SystemId` ascending). Later waves, OneFrame strip, and the frame increment are skipped, same as `AccessConflict`. An unregistered term still matches nothing and does not report `IsSingleton`.
 - Empty match (0 archetypes, or 0 entities): `each` is a no-op, `count()==0`. Tested.
 - Queries cached by signature; invalidated on new archetype creation.
 
@@ -348,7 +357,22 @@ struct MovementSystem {
 };
 ```
 
-`SystemContext` gives `dt`, `world` (restricted), and `each<...>()` matching the declared access. Structural changes go through `ctx.create/destroy/add/remove` and are deferred.
+`SystemContext` gives `dt`, `world` (restricted), and `each` matching the declared access. Structural changes go through `ctx.create/destroy/add/remove` and are deferred.
+
+`query().each` and `ctx.each` accept a callable that starts with `Entity`, and a callable that does not. The leading parameter is the entity only when `std::remove_cvref_t` of that parameter is `Entity`. Otherwise every parameter is a term. `ctx.each` maps `T&` / `const T&` to write / read and `T*` / `const T*` to `Optional<T>` / `Optional<const T>`. `Changed`, `Added`, and `Exclude` are written on the query type list, not inferred from a reference parameter. An empty parameter list is `query<>()` (every live entity, no component access).
+
+### Enable
+
+```cpp
+world.set_system_enabled<MovementSystem>(false);
+world.system_enabled<MovementSystem>();
+```
+
+Systems start enabled. `set_system_enabled` does not rebuild the schedule and does not change `SystemId`, waves, or conflict edges. A disabled system is skipped: `update` is not called, so it records no commands and no writes. An empty wave is a no-op. Phase barriers and `DependsOn` stay; a skipped system still counts as finished for those barriers. `frame` still increments when every system is disabled. `system_enabled` is false when the type was not registered.
+
+Outside a running system (including an observer callback) the flag changes immediately and later waves of this `update` see it. Inside `update`, the request is stored on that system and applied on the main thread after the current wave joins, in wave order (`SystemId` ascending), before command playback. The current wave is unchanged, including a system in this wave that was disabled by a sibling. The later `SystemId` wins if two systems in the wave toggle the same target. `system_enabled` during a wave reads the flag from wave start, not a sibling's pending toggle.
+
+`state_hash` does not include the flag. With the same enabled set, 1 thread and N threads match, because a skipped system runs on neither.
 
 Declared access is enforced while that system runs, on that `World` only. `const T` (and `get` / `singleton`) is allowed when `T` is in `Reads` or `Writes`. Mutable `T`, `get_mut`, `singleton_mut`, and `add` / `set` / `remove` (including singletons) require `Writes`. `Excludes` apply to `ctx.each` and to `ctx.world().query` / `count`. A violation does not perform the access. The failure is stored on that system's slot. After the wave, `update()` returns `EStatus::AccessConflict`, `last_status()` is the same, and `last_error()` is `"<SystemName> write <Component>"` or `"<SystemName> read <Component>"`. The check is runtime: `void update(SystemContext&)` type-erases the system, so the declared sets are not visible as a `static_assert` at the `each` call. `Excludes` is a filter, not an access, and is not by itself a conflict.
 
@@ -419,7 +443,7 @@ public:
     EStatus add<T>(Entity, const T& = {});
     EStatus remove<T>(Entity);
     template <typename Fn>
-    void each(Fn&&);         // uses the system's declared Reads/Writes/Excludes
+    void each(Fn&&);         // declared Reads/Writes/Excludes; Entity parameter optional
 };
 ```
 
@@ -432,12 +456,23 @@ struct OnAdded<T> {};
 struct OnModified<T> {};
 struct OnRemoved<T> {};
 
-world.observer<OnAdded<Health>>([](Entity e, const Health& h) { /* ... */ });
+Result<ObserverId> id = world.observer<OnAdded<Health>>([](Entity e, const Health& h) { /* ... */ });
 world.observer<OnModified<Health>>(/* [](Entity, const Health&) */);
 world.observer<OnRemoved<Health>>(/* [](Entity, const Health&) */);
+world.remove_observer(id.value());
 ```
 
-An observer is a callable registered with `World::observer<Event>` and invoked as `void(Entity, const T&)`.
+```cpp
+struct ObserverId {
+    std::uint32_t index = 0;       // 0 is null
+    std::uint32_t generation = 0;
+    constexpr bool is_null() const;
+    constexpr bool operator==(const ObserverId&) const noexcept = default;
+};
+inline constexpr ObserverId kNullObserver{};
+```
+
+An observer is a callable registered with `World::observer<Event>` and invoked as `void(Entity, const T&)`. `observer` returns `Result<ObserverId>`. Failure (`Internal`, or `CapacityExceeded` if the id space is exhausted) destroys the callable and registers nothing. Success is a non-null id. `kNullObserver` is index 0.
 
 Rules:
 
@@ -447,6 +482,26 @@ Rules:
 - Observer callbacks are **serial**, in the order `observer()` was called. That order is part of the API sequence and therefore deterministic.
 - Observers must not register new systems. They may enqueue structural commands (deferred).
 - Recursive storms: an observer that adds a component fires nested `OnAdded` after the current observer list of this event type finishes, still in the same wave drain, with a loop ceiling (default 1'000'000) → `Internal` if exceeded.
+- `remove_observer` drops that id. Survivors keep registration order. A null, unknown, or stale generation (already removed, or a recycled slot) is `NotFound`.
+- Outside a system `update` the removal is immediate, including during a drain and during `query().each`. The callable is destroyed when the removal takes effect. A callback that removes itself runs to completion; its callable is destroyed after that invocation returns.
+- One `fire` (one entity, one event) snapshots `(index, generation)` in registration order at entry. A snapshot entry whose generation no longer matches is skipped. An observer registered during the callback is not in the snapshot, so it does not run for this entity; it runs on later `fire` calls. Removing an observer that this snapshot has not reached skips it for this entity and every later event. Removing one that already ran does not undo that call.
+- Inside a system `update`, the id is checked against the list (workers only read it) and, when live, recorded on that system's thread-local list. The call returns `Ok` or `NotFound` from that check. After the wave joins, the main thread applies the lists in wave order (`SystemId` ascending), before command playback and before observers. A second playback of an id the first playback already removed is a no-op and does not fail `update()`. Workers do not mutate the observer list.
+
+## Change filters
+
+`Added` and `Changed` are per-row, per-component bits stored beside the chunk. They are not part of the `chunk_bytes` budget, so chunk capacity is unchanged. They are not `state_hash` input. Bits move with the row on archetype move and swap-remove.
+
+**Set**
+
+- `Added` is set in `apply_add`, when the component is structurally added, including deferred playback. `set` / `get_mut` of an existing component do not set it. The add that created the component does not set `Changed` (same split as `OnAdded` versus `OnModified`).
+- `Changed` is set when a mutable access marks the component modified: `set` of an existing component, `get_mut`, a mutable `T&`, or a non-null mutable `T*` from `each`. The bit is stored before that access returns. A later query in the same system sees it. Other systems see it only if they run after this system. A read/write conflict already places them in a later wave; the lower `SystemId` runs first, so a reader with the lower id does not see this `update`'s write. Order the reader with a later phase or `DependsOn`. Sibling systems do not share the component, so they do not read or write its bits.
+- Singleton terms are `IsSingleton` and do not use these bits. There is no per-row singleton flag.
+
+**Clear: per frame, not per system.**
+
+A successful `update` clears every `Added` and `Changed` bit after OneFrame strip and its observers, before `frame++`. Bits are not cleared after a system or a wave, so every later system in that `update` sees the same set. Two readers both see it. The next `update` does not. A query after `update` returns sees none. An immediate `add` / `set` / `get_mut` between updates sets the bits; they stay visible to queries and to the next `update`'s systems until that `update` completes. `AccessConflict` and a failed observer drain skip the clear and do not increment `frame`.
+
+Workers never write the bits of a component they do not have exclusive access to. Publication of a bit is the write itself, on the row the entity occupies at that moment; later playback copies the bit with the row.
 
 ## Command buffer
 
@@ -520,7 +575,10 @@ Static constructors in headers are forbidden as the only registration path.
      - Fire OnAdded/OnRemoved from that playback.
      - Fire OnModified from dirty bits of this wave's writes.
 3. Strip OneFrame (commands + observers).
-4. `frame++`.
+4. Clear `Added` and `Changed` bits.
+5. `frame++`.
+
+Skip steps 3–5 when the frame stops early (`AccessConflict`, or an observer drain that returns `Internal`).
 
 ## Public headers
 
@@ -554,8 +612,12 @@ ecs/SystemForEachType.hpp    SystemForEachType
 ecs/SystemTraits.hpp         SystemTraits
 ecs/SystemContext.hpp        SystemContext
 ecs/Exclude.hpp              Exclude
+ecs/Optional.hpp             Optional
+ecs/Changed.hpp              Changed
+ecs/Added.hpp                Added
 ecs/QueryTerm.hpp            QueryTerm
 ecs/Query.hpp                Query
+ecs/ObserverId.hpp           ObserverId, kNullObserver
 ecs/OnAdded.hpp              OnAdded
 ecs/OnModified.hpp           OnModified
 ecs/OnRemoved.hpp            OnRemoved
@@ -592,6 +654,11 @@ Every public API has tests. Required boundary classes:
 - Deferred: add+remove same frame; destroy entity then add in same buffer (invalid).
 - Determinism: 100 repeated runs, same hash; hash independent of thread count.
 - `query.each` on empty world; exclude-only; write marks modified; read does not.
+- Observer unsubscribe: 0 observers, one, many, stale id, remove during a drain (self, a later id, an earlier id), register during a drain, remove from a system with 1 and N threads.
+- System enable: unknown type, disable before `build`, disable all, re-enable, disable takes effect on a later wave, same-wave target still runs, 1 vs N `state_hash`.
+- `Optional`: present and absent columns, unregistered, singleton, access checks, null does not mark modified, empty world.
+- `Changed` / `Added`: none set, one, many, add is not changed, set is not added, bits survive an archetype move and a swap-remove, cleared when `frame` increments, two readers see the same set, reader ordered before the writer misses this frame, 1 vs N `state_hash`, stale entity, empty query.
+- `each` with and without a leading `Entity`, including `T*` as `Optional`.
 
 No test may use wall-clock as an oracle for simulation values.
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ecs/Added.hpp>
+#include <ecs/Changed.hpp>
 #include <ecs/CommandSink.hpp>
 #include <ecs/ComponentTraits.hpp>
 #include <ecs/ComponentTypeId.hpp>
@@ -13,9 +15,11 @@
 #include <ecs/Exclude.hpp>
 #include <ecs/Excludes.hpp>
 #include <ecs/FrameIndex.hpp>
+#include <ecs/ObserverId.hpp>
 #include <ecs/OnAdded.hpp>
 #include <ecs/OnModified.hpp>
 #include <ecs/OnRemoved.hpp>
+#include <ecs/Optional.hpp>
 #include <ecs/Query.hpp>
 #include <ecs/QueryTerm.hpp>
 #include <ecs/Reads.hpp>

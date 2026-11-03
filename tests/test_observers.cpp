@@ -61,13 +61,14 @@ TEST(Observer, OnAddedFiresAfterAdd)
     const auto e = w.create();
     std::vector<ObsPos> added;
     ASSERT_EQ(w.observer<ecs::OnAdded<ObsPos>>(
-                  [&](ecs::Entity ent, const ObsPos& p)
-                  {
-                      EXPECT_EQ(ent, e);
-                      EXPECT_TRUE(w.alive(ent));
-                      EXPECT_TRUE(w.has<ObsPos>(ent));
-                      added.push_back(p);
-                  }),
+                   [&](ecs::Entity ent, const ObsPos& p)
+                   {
+                       EXPECT_EQ(ent, e);
+                       EXPECT_TRUE(w.alive(ent));
+                       EXPECT_TRUE(w.has<ObsPos>(ent));
+                       added.push_back(p);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.add<ObsPos>(e, {1.f, 2.f, 3.f}), ecs::EStatus::Ok);
@@ -87,12 +88,13 @@ TEST(Observer, OnRemovedFiresWithLastValue)
     std::vector<ObsPos> removed;
     bool alive_during = false;
     ASSERT_EQ(w.observer<ecs::OnRemoved<ObsPos>>(
-                  [&](ecs::Entity ent, const ObsPos& p)
-                  {
-                      EXPECT_EQ(ent, e);
-                      alive_during = w.alive(ent);
-                      removed.push_back(p);
-                  }),
+                   [&](ecs::Entity ent, const ObsPos& p)
+                   {
+                       EXPECT_EQ(ent, e);
+                       alive_during = w.alive(ent);
+                       removed.push_back(p);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.remove<ObsPos>(e), ecs::EStatus::Ok);
@@ -114,22 +116,24 @@ TEST(Observer, DestroyFiresOnRemovedForEachComponentSortedByTypeId)
 
     std::vector<const char*> names;
     ASSERT_EQ(w.observer<ecs::OnRemoved<ObsAlpha>>(
-                  [&](ecs::Entity ent, const ObsAlpha& c)
-                  {
-                      EXPECT_TRUE(w.alive(ent));
-                      EXPECT_EQ(ent, e);
-                      EXPECT_EQ(c.v, 1);
-                      names.push_back("ObsAlpha");
-                  }),
+                   [&](ecs::Entity ent, const ObsAlpha& c)
+                   {
+                       EXPECT_TRUE(w.alive(ent));
+                       EXPECT_EQ(ent, e);
+                       EXPECT_EQ(c.v, 1);
+                       names.push_back("ObsAlpha");
+                   })
+                  .status(),
               ecs::EStatus::Ok);
     ASSERT_EQ(w.observer<ecs::OnRemoved<ObsZulu>>(
-                  [&](ecs::Entity ent, const ObsZulu& c)
-                  {
-                      EXPECT_TRUE(w.alive(ent));
-                      EXPECT_EQ(ent, e);
-                      EXPECT_EQ(c.v, 2);
-                      names.push_back("ObsZulu");
-                  }),
+                   [&](ecs::Entity ent, const ObsZulu& c)
+                   {
+                       EXPECT_TRUE(w.alive(ent));
+                       EXPECT_EQ(ent, e);
+                       EXPECT_EQ(c.v, 2);
+                       names.push_back("ObsZulu");
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.destroy(e), ecs::EStatus::Ok);
@@ -146,17 +150,19 @@ TEST(Observer, OnModifiedOnSetAndGetMutNotOnAdd)
     std::vector<ObsPos> added;
     std::vector<ObsPos> modified;
     ASSERT_EQ(w.observer<ecs::OnAdded<ObsPos>>(
-                  [&](ecs::Entity, const ObsPos& p)
-                  {
-                      added.push_back(p);
-                  }),
+                   [&](ecs::Entity, const ObsPos& p)
+                   {
+                       added.push_back(p);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
     ASSERT_EQ(w.observer<ecs::OnModified<ObsPos>>(
-                  [&](ecs::Entity ent, const ObsPos& p)
-                  {
-                      EXPECT_EQ(ent, e);
-                      modified.push_back(p);
-                  }),
+                   [&](ecs::Entity ent, const ObsPos& p)
+                   {
+                       EXPECT_EQ(ent, e);
+                       modified.push_back(p);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.add<ObsPos>(e, {1.f, 2.f, 3.f}), ecs::EStatus::Ok);
@@ -186,11 +192,12 @@ TEST(Observer, QueryEachMutableMarksModified)
 
     std::vector<ObsPos> modified;
     ASSERT_EQ(w.observer<ecs::OnModified<ObsPos>>(
-                  [&](ecs::Entity ent, const ObsPos& p)
-                  {
-                      EXPECT_EQ(ent, e);
-                      modified.push_back(p);
-                  }),
+                   [&](ecs::Entity ent, const ObsPos& p)
+                   {
+                       EXPECT_EQ(ent, e);
+                       modified.push_back(p);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     w.query<ObsPos>().each(
@@ -212,10 +219,11 @@ TEST(Observer, QueryConstDoesNotMarkModified)
 
     std::vector<ObsPos> modified;
     ASSERT_EQ(w.observer<ecs::OnModified<ObsPos>>(
-                  [&](ecs::Entity, const ObsPos& p)
-                  {
-                      modified.push_back(p);
-                  }),
+                   [&](ecs::Entity, const ObsPos& p)
+                   {
+                       modified.push_back(p);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     int n = 0;
@@ -235,12 +243,13 @@ TEST(Observer, OneFrameStripFiresOnRemoved)
     const auto e = w.create();
     std::vector<int> removed;
     ASSERT_EQ(w.observer<ecs::OnRemoved<ObsHit>>(
-                  [&](ecs::Entity ent, const ObsHit& h)
-                  {
-                      EXPECT_EQ(ent, e);
-                      EXPECT_TRUE(w.alive(ent));
-                      removed.push_back(h.dmg);
-                  }),
+                   [&](ecs::Entity ent, const ObsHit& h)
+                   {
+                       EXPECT_EQ(ent, e);
+                       EXPECT_TRUE(w.alive(ent));
+                       removed.push_back(h.dmg);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.add<ObsHit>(e, {7}), ecs::EStatus::Ok);
@@ -257,22 +266,25 @@ TEST(Observer, LambdaOrderIsRegistrationOrder)
     const auto e = w.create();
     std::vector<int> order;
     ASSERT_EQ(w.observer<ecs::OnAdded<ObsPos>>(
-                  [&](ecs::Entity, const ObsPos&)
-                  {
-                      order.push_back(1);
-                  }),
+                   [&](ecs::Entity, const ObsPos&)
+                   {
+                       order.push_back(1);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
     ASSERT_EQ(w.observer<ecs::OnAdded<ObsPos>>(
-                  [&](ecs::Entity, const ObsPos&)
-                  {
-                      order.push_back(2);
-                  }),
+                   [&](ecs::Entity, const ObsPos&)
+                   {
+                       order.push_back(2);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
     ASSERT_EQ(w.observer<ecs::OnAdded<ObsPos>>(
-                  [&](ecs::Entity, const ObsPos&)
-                  {
-                      order.push_back(3);
-                  }),
+                   [&](ecs::Entity, const ObsPos&)
+                   {
+                       order.push_back(3);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.add<ObsPos>(e, {0.f, 0.f, 0.f}), ecs::EStatus::Ok);
@@ -288,21 +300,23 @@ TEST(Observer, ObserverMayEnqueueAdd)
     const auto e = w.create();
     std::vector<int> log;
     ASSERT_EQ(w.observer<ecs::OnAdded<ObsA>>(
-                  [&](ecs::Entity ent, const ObsA& a)
-                  {
-                      EXPECT_EQ(a.v, 1);
-                      log.push_back(1);
-                      EXPECT_EQ(w.add<ObsB>(ent, {2}), ecs::EStatus::Ok);
-                      EXPECT_FALSE(w.has<ObsB>(ent));
-                  }),
+                   [&](ecs::Entity ent, const ObsA& a)
+                   {
+                       EXPECT_EQ(a.v, 1);
+                       log.push_back(1);
+                       EXPECT_EQ(w.add<ObsB>(ent, {2}), ecs::EStatus::Ok);
+                       EXPECT_FALSE(w.has<ObsB>(ent));
+                   })
+                  .status(),
               ecs::EStatus::Ok);
     ASSERT_EQ(w.observer<ecs::OnAdded<ObsB>>(
-                  [&](ecs::Entity ent, const ObsB& b)
-                  {
-                      EXPECT_EQ(ent, e);
-                      EXPECT_EQ(b.v, 2);
-                      log.push_back(2);
-                  }),
+                   [&](ecs::Entity ent, const ObsB& b)
+                   {
+                       EXPECT_EQ(ent, e);
+                       EXPECT_EQ(b.v, 2);
+                       log.push_back(2);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.add<ObsA>(e, {1}), ecs::EStatus::Ok);
@@ -323,18 +337,20 @@ TEST(Observer, NestedDestroyOnRemovedSeesAlive)
     bool victim_alive_during_removed = false;
     int removed_v = 0;
     ASSERT_EQ(w.observer<ecs::OnAdded<ObsA>>(
-                  [&](ecs::Entity, const ObsA&)
-                  {
-                      EXPECT_EQ(w.destroy(b), ecs::EStatus::Ok);
-                  }),
+                   [&](ecs::Entity, const ObsA&)
+                   {
+                       EXPECT_EQ(w.destroy(b), ecs::EStatus::Ok);
+                   })
+                  .status(),
               ecs::EStatus::Ok);
     ASSERT_EQ(w.observer<ecs::OnRemoved<ObsB>>(
-                  [&](ecs::Entity ent, const ObsB& c)
-                  {
-                      victim_alive_during_removed = w.alive(ent);
-                      EXPECT_EQ(ent, b);
-                      removed_v = c.v;
-                  }),
+                   [&](ecs::Entity ent, const ObsB& c)
+                   {
+                       victim_alive_during_removed = w.alive(ent);
+                       EXPECT_EQ(ent, b);
+                       removed_v = c.v;
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.add<ObsA>(a, {1}), ecs::EStatus::Ok);
@@ -349,10 +365,11 @@ TEST(Observer, OneFrameAddDuringStripIsInternal)
     const auto e = w.create();
     ecs::EStatus add_during_strip = ecs::EStatus::Ok;
     ASSERT_EQ(w.observer<ecs::OnRemoved<ObsHit>>(
-                  [&](ecs::Entity ent, const ObsHit&)
-                  {
-                      add_during_strip = w.add<ObsHit>(ent, {99});
-                  }),
+                   [&](ecs::Entity ent, const ObsHit&)
+                   {
+                       add_during_strip = w.add<ObsHit>(ent, {99});
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.add<ObsHit>(e, {7}), ecs::EStatus::Ok);
@@ -473,16 +490,18 @@ TEST(Observer, OnAddedPayloadRespectsOveralignment)
     std::uintptr_t addr = 1;
     ObsWide seen{};
     ASSERT_EQ(w.observer<ecs::OnAdded<ObsTiny>>(
-                  [](ecs::Entity, const ObsTiny&)
-                  {
-                  }),
+                   [](ecs::Entity, const ObsTiny&)
+                   {
+                   })
+                  .status(),
               ecs::EStatus::Ok);
     ASSERT_EQ(w.observer<ecs::OnAdded<ObsWide>>(
-                  [&](ecs::Entity, const ObsWide& x)
-                  {
-                      addr = reinterpret_cast<std::uintptr_t>(&x);
-                      seen = x;
-                  }),
+                   [&](ecs::Entity, const ObsWide& x)
+                   {
+                       addr = reinterpret_cast<std::uintptr_t>(&x);
+                       seen = x;
+                   })
+                  .status(),
               ecs::EStatus::Ok);
 
     ASSERT_EQ(w.add<ObsTiny>(e, {'a'}), ecs::EStatus::Ok);

@@ -417,6 +417,22 @@ namespace ecs::detail
 
             std::memcpy(dst, src_ptr, info.size);
         }
+
+        for (const ComponentInfo& info : src.components)
+        {
+            Chunk* src_chunk = nullptr;
+            Chunk* dst_chunk = nullptr;
+            std::uint32_t src_local = 0;
+            std::uint32_t dst_local = 0;
+
+            if (!mutable_chunk(from, from_row, src_chunk, src_local) ||
+                !mutable_chunk(to, to_row, dst_chunk, dst_local))
+            {
+                return;
+            }
+
+            src_chunk->copy_marks(info.id, src_local, *dst_chunk, dst_local);
+        }
     }
 
     bool ArchetypeStore::has_type(ArchetypeId id, ComponentTypeId type) const
@@ -543,6 +559,114 @@ namespace ecs::detail
             for (Chunk& chunk : archetype.chunks)
             {
                 chunk.clear_dirty();
+            }
+        }
+    }
+
+    bool ArchetypeStore::mutable_chunk(ArchetypeId id,
+                                       std::uint32_t row,
+                                       Chunk*& chunk,
+                                       std::uint32_t& local)
+    {
+        chunk = nullptr;
+        local = 0;
+
+        if (id >= archetypes_.size())
+        {
+            return false;
+        }
+
+        Archetype& archetype = archetypes_[id];
+
+        if (archetype.chunk_capacity == 0 || archetype.chunks.empty())
+        {
+            return false;
+        }
+
+        const std::uint32_t chunk_index = row / archetype.chunk_capacity;
+        local = row % archetype.chunk_capacity;
+
+        if (chunk_index >= archetype.chunks.size())
+        {
+            return false;
+        }
+
+        chunk = &archetype.chunks[chunk_index];
+        return true;
+    }
+
+    bool ArchetypeStore::const_chunk(ArchetypeId id,
+                                     std::uint32_t row,
+                                     const Chunk*& chunk,
+                                     std::uint32_t& local) const
+    {
+        chunk = nullptr;
+        local = 0;
+
+        if (id >= archetypes_.size())
+        {
+            return false;
+        }
+
+        const Archetype& archetype = archetypes_[id];
+
+        if (archetype.chunk_capacity == 0 || archetype.chunks.empty())
+        {
+            return false;
+        }
+
+        const std::uint32_t chunk_index = row / archetype.chunk_capacity;
+        local = row % archetype.chunk_capacity;
+
+        if (chunk_index >= archetype.chunks.size())
+        {
+            return false;
+        }
+
+        chunk = &archetype.chunks[chunk_index];
+        return true;
+    }
+
+    void ArchetypeStore::set_mark(ArchetypeId id,
+                                  std::uint32_t row,
+                                  ComponentTypeId type,
+                                  EColumnMark mark,
+                                  bool value)
+    {
+        Chunk* chunk = nullptr;
+        std::uint32_t local = 0;
+
+        if (!mutable_chunk(id, row, chunk, local))
+        {
+            return;
+        }
+
+        chunk->set_mark(type, local, mark, value);
+    }
+
+    bool ArchetypeStore::test_mark(ArchetypeId id,
+                                   std::uint32_t row,
+                                   ComponentTypeId type,
+                                   EColumnMark mark) const
+    {
+        const Chunk* chunk = nullptr;
+        std::uint32_t local = 0;
+
+        if (!const_chunk(id, row, chunk, local))
+        {
+            return false;
+        }
+
+        return chunk->test_mark(type, local, mark);
+    }
+
+    void ArchetypeStore::clear_change_marks()
+    {
+        for (Archetype& archetype : archetypes_)
+        {
+            for (Chunk& chunk : archetype.chunks)
+            {
+                chunk.clear_marks();
             }
         }
     }

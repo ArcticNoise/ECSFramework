@@ -29,7 +29,7 @@ target_link_libraries(app PRIVATE ECSFramework::ECSFramework)
 
 ## Public names
 
-Enumerations are `EPhase`, `EStatus`, and `EComponentFlags`. Each public class, struct, enum, tag, and distinct type alias has its own header, and the file name matches the type (`World.hpp`, `Entity.hpp`, `EPhase.hpp`, `EStatus.hpp`, `OnAdded.hpp`, `Reads.hpp`, `Writes.hpp`, `Excludes.hpp`, `DependsOn.hpp`, `Query.hpp`, `SystemContext.hpp`, and the rest of `include/ecs/`). `World::CommandSink` is `CommandSink.hpp`.
+Enumerations are `EPhase`, `EStatus`, and `EComponentFlags`. Each public class, struct, enum, tag, and distinct type alias has its own header, and the file name matches the type (`World.hpp`, `Entity.hpp`, `EPhase.hpp`, `EStatus.hpp`, `ObserverId.hpp`, `OnAdded.hpp`, `Optional.hpp`, `Changed.hpp`, `Added.hpp`, `Reads.hpp`, `Writes.hpp`, `Excludes.hpp`, `DependsOn.hpp`, `Query.hpp`, `SystemContext.hpp`, and the rest of `include/ecs/`). `World::CommandSink` is `CommandSink.hpp`. `kNullObserver` lives with `ObserverId`.
 
 `#include <ecs/ecs.hpp>` includes every public header. `ECS_COMPONENT` / `ECS_SYSTEM` / `ECS_SYSTEM_NAME` live in `macros.hpp`, which the umbrella includes.
 
@@ -44,7 +44,7 @@ namespace ecs
 }
 ```
 
-A further nested namespace block is indented another level. `namespace ecs::detail` is one namespace definition, so its body is indented once. Short functions, lambdas, blocks, `if`s, and loops put the brace on the next line. An anonymous namespace in a `.cpp` file is at file scope, never inside a named namespace. No blank line immediately after `{` or immediately before `}`, and never two blank lines in a row (`KeepEmptyLinesAtTheStartOfBlocks: false`, `MaxEmptyLinesToKeep: 1`). Put one blank line before and after each `if` / `else` chain, `for`, `while`, `do`, and `switch`, unless the block directly follows `{` or is directly followed by `}`. `else` stays with its `if`. `tools/check_style.py` enforces those three rules; clang-format does not express the control-block spacing. Do not run clang-format on Markdown. One public type per header. Private helpers under `src/` may stay grouped. Query access is `T` (write), `const T` (read), and `Exclude<T>`.
+A further nested namespace block is indented another level. `namespace ecs::detail` is one namespace definition, so its body is indented once. Short functions, lambdas, blocks, `if`s, and loops put the brace on the next line. An anonymous namespace in a `.cpp` file is at file scope, never inside a named namespace. No blank line immediately after `{` or immediately before `}`, and never two blank lines in a row (`KeepEmptyLinesAtTheStartOfBlocks: false`, `MaxEmptyLinesToKeep: 1`). Put one blank line before and after each `if` / `else` chain, `for`, `while`, `do`, and `switch`, unless the block directly follows `{` or is directly followed by `}`. `else` stays with its `if`. `tools/check_style.py` enforces those three rules; clang-format does not express the control-block spacing. Do not run clang-format on Markdown. One public type per header. Private helpers under `src/` may stay grouped. Query access is `T` (write), `const T` (read), `Exclude<T>`, `Optional<T>` / `Optional<const T>`, `Changed<T>` / `Changed<const T>`, and `Added<T>` / `Added<const T>`. Those wrappers do not nest.
 
 ## Components
 
@@ -97,6 +97,19 @@ The framework resolves `DependsOn`. Cycle → `EStatus::CycleDetected`; `world.l
 
 During `update()`, `ctx.create` / `destroy` / `add` / `remove` are deferred. Reads see the world after previous waves, not sibling writes in the same wave. `ctx.each` and `ctx.world().query` both apply the system's `Excludes`, and only on that `World`.
 
+`each` may start with `Entity`, or omit it. The first parameter is the entity only when its decayed type is `Entity`. `ctx.each` maps `T&` / `const T&` to write / read and `T*` / `const T*` to `Optional<T>` / `Optional<const T>`.
+
+```cpp
+ctx.each([&](Position& p, const Velocity* v) {
+    if (v != nullptr) {
+        p.x += v->x * ctx.dt();
+    }
+});
+world.set_system_enabled<MovementSystem>(false);
+```
+
+`set_system_enabled<T>(bool)` does not rebuild the schedule or change `SystemId`. A disabled system does not run. Disable from inside a wave takes effect on a later wave; the current wave, including a sibling, still runs. `system_enabled<T>()` is false when `T` is not registered. `state_hash` ignores the flag. 1 thread and N threads still match.
+
 `const T` is allowed when `T` is in `Reads` or `Writes`. A mutable `T`, `get_mut`, `singleton_mut`, or `add` / `set` / `remove` requires `Writes`. Anything else does not perform that access. After the violating wave, `update()` returns `EStatus::AccessConflict`. `last_status()` is the same status. `last_error()` is `"<SystemName> write <Component>"` or `"<SystemName> read <Component>"`. The check is runtime because `update` takes `SystemContext&`. That wave's systems have already run: legal in-place writes and their command buffers are applied, and that wave's observers have run. Later waves, OneFrame strip, and the frame increment are skipped.
 
 Outside `update()`, structural changes inside `query().each()` (including a nested `each`) are deferred until the outermost iteration returns. `count()`, `has`, and `get` during that iteration see the pre-iteration world. Playback runs every recorded command. The first command that fails sets `last_status()` to that status and `last_error()` to its enumerator name (`"InvalidEntity"`). `destroy` then `add` on the same entity both return `Ok` inside `each`; after the flush the entity is dead, the add did not stick, and `last_status()` is `InvalidEntity`.
@@ -125,15 +138,38 @@ Declare `ecs_register_all` in the calling translation unit (the generated file h
 ## Observers and OneFrame
 
 ```cpp
-world.observer<ecs::OnAdded<Health>>([](ecs::Entity e, const Health& h) { /* */ });
+ecs::Result<ecs::ObserverId> id = world.observer<ecs::OnAdded<Health>>(
+    [](ecs::Entity e, const Health& h) { /* */ });
+world.remove_observer(id.value());
 world.observer<ecs::OnModified<Health>>(...);
 world.observer<ecs::OnRemoved<Health>>(...);
 ```
+
+`observer` returns `Result<ObserverId>`. `kNullObserver` is a null id. `remove_observer` returns `NotFound` for a null, unknown, or stale id. Outside a system, including during a drain, removal is immediate: the callback that removes itself runs to completion, and an observer removed before its turn in that entity's snapshot does not run. An observer registered during a callback does not run for that entity. Inside `update`, the removal is applied after the wave joins, in `SystemId` order, before observers. A second apply of the same id does not fail `update()`.
 
 - `OnAdded` / `OnRemoved`: after structural playback, before the next wave. Destroy still has the entity alive for `OnRemoved`; generation bumps after those callbacks.
 - `OnModified`: after the producing wave. Add is `OnAdded` only. Mutable `T&` from `each` / `get_mut` / `set` marks modified; merely matching a write query does not.
 - Lambda observers run in `observer()` call order (part of the API sequence). Must not register systems. Structural commands they enqueue are deferred.
 - **OneFrame**: visible after the adding wave in this `update()`, including Late. Stripped after all Late systems and observers, before `frame++`. `OnRemoved` fires. Adding OneFrame during cleanup is illegal.
+
+## Optional, Changed, Added
+
+```cpp
+world.query<Position, ecs::Optional<const Velocity>>().each(
+    [](ecs::Entity, Position& p, const Velocity* v) {
+        if (v != nullptr) {
+            p.x += v->x;
+        }
+    });
+world.query<ecs::Changed<const Position>>().each(
+    [](ecs::Entity, const Position& p) { /* p changed this frame */ });
+world.query<ecs::Added<Position>>().each(
+    [](ecs::Entity, Position& p) { /* structurally added this frame */ });
+```
+
+- `Optional<T>` does not filter archetypes. The pointer is null when the archetype has no `T`. `count` ignores it. An unregistered optional stays null. A singleton optional is `IsSingleton`. A null pointer does not mark modified. Access: `Optional<T>` is a write, `Optional<const T>` is a read.
+- `Added` is set when the component is structurally added. `Changed` is set by `set` of an existing component, `get_mut`, or a mutable `each` / non-null `T*`. Add does not set `Changed`. The bit is visible to a later query in the same system and to later waves. A reader that runs first (lower `SystemId`, or an earlier phase) does not see this `update`'s write; put it in a later phase or `DependsOn` the writer.
+- Both bits clear once, after a successful `update` finishes OneFrame cleanup, before `frame++`. They are not cleared per system. The next `update` does not see them. `state_hash` ignores the bits. 1 thread and N threads still match.
 
 ## Determinism
 

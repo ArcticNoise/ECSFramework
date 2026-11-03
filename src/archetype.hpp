@@ -60,6 +60,41 @@ namespace ecs::detail
                                                     std::uint32_t chunk_index) const;
         void set_dirty(ArchetypeId id, std::uint32_t row, bool value);
         void clear_all_dirty();
+        void set_changed_fast(ArchetypeId id, std::uint32_t row, ComponentTypeId type)
+        {
+            if (id >= archetypes_.size())
+            {
+                return;
+            }
+
+            Archetype& archetype = archetypes_[id];
+
+            if (archetype.chunk_capacity == 0 || archetype.chunks.empty())
+            {
+                return;
+            }
+
+            const std::uint32_t chunk_index = row / archetype.chunk_capacity;
+            const std::uint32_t local = row % archetype.chunk_capacity;
+
+            if (chunk_index >= archetype.chunks.size())
+            {
+                return;
+            }
+
+            archetype.chunks[chunk_index].set_changed_unchecked(type, local);
+        }
+
+        void set_mark(ArchetypeId id,
+                      std::uint32_t row,
+                      ComponentTypeId type,
+                      EColumnMark mark,
+                      bool value);
+        [[nodiscard]] bool test_mark(ArchetypeId id,
+                                     std::uint32_t row,
+                                     ComponentTypeId type,
+                                     EColumnMark mark) const;
+        void clear_change_marks();
 
     private:
         struct Archetype
@@ -74,6 +109,14 @@ namespace ecs::detail
         };
 
         [[nodiscard]] const ComponentInfo* find_info(ComponentTypeId id) const;
+        [[nodiscard]] bool mutable_chunk(ArchetypeId id,
+                                         std::uint32_t row,
+                                         Chunk*& chunk,
+                                         std::uint32_t& local);
+        [[nodiscard]] bool const_chunk(ArchetypeId id,
+                                       std::uint32_t row,
+                                       const Chunk*& chunk,
+                                       std::uint32_t& local) const;
         ArchetypeId add_archetype(const ComponentTypeId* sorted_ids,
                                   std::size_t count,
                                   std::uint64_t hash);

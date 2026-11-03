@@ -15,6 +15,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(ECS_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(ECS_BUILD_SHARED "Build shared library" OFF)
 option(ECS_BUILD_CODEGEN "Build codegen tool" ${PROJECT_IS_TOP_LEVEL})
+option(ECS_BUILD_BENCH "Build iteration benchmark" ${PROJECT_IS_TOP_LEVEL})
 
 if(ECS_BUILD_SHARED)
     set(ECS_LIB_TYPE SHARED)
@@ -59,6 +60,18 @@ endif()
 
 if(ECS_BUILD_CODEGEN)
     add_subdirectory(tools/codegen)
+endif()
+
+if(ECS_BUILD_BENCH)
+    add_executable(ecs_bench bench/main.cpp)
+    target_link_libraries(ecs_bench PRIVATE ECSFramework)
+    target_compile_features(ecs_bench PRIVATE cxx_std_20)
+
+    if(MSVC)
+        target_compile_options(ecs_bench PRIVATE /W4 /WX /permissive- /Zc:preprocessor)
+    else()
+        target_compile_options(ecs_bench PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EcsRegister.cmake")

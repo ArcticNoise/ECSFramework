@@ -306,6 +306,8 @@ namespace ecs
         frame->system_name = job->system_name;
         frame->access_status = job->access_status;
         frame->access_error = job->access_error;
+        frame->pending_removes = job->pending_removes;
+        frame->pending_enables = job->pending_enables;
         frame->enforce_access = true;
 
         if (job->modified != nullptr)
@@ -351,47 +353,58 @@ namespace ecs
 
         for (const auto& wave : impl_->scheduler_.waves())
         {
-            std::vector<Impl::SystemJob> jobs(wave.systems.size());
+            std::vector<Impl::SystemJob> jobs;
+            jobs.reserve(wave.systems.size());
 
-            for (std::size_t i = 0; i < wave.systems.size(); ++i)
+            for (const auto& entry : wave.systems)
             {
-                Impl::SystemRecord& rec = impl_->systems_[wave.systems[i].index];
+                Impl::SystemRecord& rec = impl_->systems_[entry.index];
                 rec.commands.clear();
                 rec.commands.set_pending_origin(rec.id);
                 rec.modified.clear();
+                rec.pending_removes.clear();
+                rec.pending_enables.clear();
                 rec.access_status = EStatus::Ok;
                 rec.access_error.clear();
-                jobs[i].world = this;
-                jobs[i].update = rec.update;
-                jobs[i].instance = rec.instance ? rec.instance.get() : nullptr;
-                jobs[i].commands = &rec.commands;
-                jobs[i].modified = &rec.modified;
-                jobs[i].excludes = rec.excludes.empty() ? nullptr : rec.excludes.data();
-                jobs[i].exclude_count = rec.excludes.size();
-                jobs[i].system_name = rec.name;
-                jobs[i].write_keys = rec.write_keys.empty() ? nullptr : rec.write_keys.data();
-                jobs[i].write_count = rec.write_keys.size();
-                jobs[i].read_keys = rec.read_keys.empty() ? nullptr : rec.read_keys.data();
-                jobs[i].read_count = rec.read_keys.size();
-                jobs[i].access_status = &rec.access_status;
-                jobs[i].access_error = &rec.access_error;
-                jobs[i].dt = dt;
+
+                if (!rec.enabled)
+                {
+                    continue;
+                }
+
+                Impl::SystemJob job;
+                job.world = this;
+                job.update = rec.update;
+                job.instance = rec.instance ? rec.instance.get() : nullptr;
+                job.commands = &rec.commands;
+                job.modified = &rec.modified;
+                job.excludes = rec.excludes.empty() ? nullptr : rec.excludes.data();
+                job.exclude_count = rec.excludes.size();
+                job.system_name = rec.name;
+                job.write_keys = rec.write_keys.empty() ? nullptr : rec.write_keys.data();
+                job.write_count = rec.write_keys.size();
+                job.read_keys = rec.read_keys.empty() ? nullptr : rec.read_keys.data();
+                job.read_count = rec.read_keys.size();
+                job.access_status = &rec.access_status;
+                job.access_error = &rec.access_error;
+                job.pending_removes = &rec.pending_removes;
+                job.pending_enables = &rec.pending_enables;
+                job.dt = dt;
+                jobs.push_back(job);
             }
 
             bool declared_access = false;
 
-            for (const auto& entry : wave.systems)
+            for (const Impl::SystemJob& job : jobs)
             {
-                const Impl::SystemRecord& rec = impl_->systems_[entry.index];
-
-                if (!rec.write_keys.empty() || !rec.read_keys.empty())
+                if (job.write_count > 0 || job.read_count > 0)
                 {
                     declared_access = true;
                     break;
                 }
             }
 
-            const bool parallel = threads > 1 && wave.systems.size() > 1 && declared_access;
+            const bool parallel = threads > 1 && jobs.size() > 1 && declared_access;
 
             if (!parallel)
             {
@@ -424,6 +437,7 @@ namespace ecs
             for (const auto& entry : wave.systems)
             {
                 Impl::SystemRecord& rec = impl_->systems_[entry.index];
+                apply_system_deferred(entry.index);
                 static_cast<void>(play_commands(&rec.commands));
                 rec.commands.clear();
 
@@ -479,6 +493,7 @@ namespace ecs
             return drain_status;
         }
 
+        impl_->store_.clear_change_marks();
         ++impl_->frame_;
         return EStatus::Ok;
     }

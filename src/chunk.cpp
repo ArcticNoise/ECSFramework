@@ -138,7 +138,9 @@ namespace ecs::detail
             alloc_align = (std::max)(alloc_align, column_align(components[i].align));
         }
 
-        std::size_t alloc_bytes = layout.bytes;
+        flag_bytes_ = (layout.capacity + 7u) / 8u;
+        const std::size_t mark_bytes = static_cast<std::size_t>(flag_bytes_) * component_count * 2u;
+        std::size_t alloc_bytes = layout.bytes + mark_bytes;
 
         if (alloc_bytes == 0)
         {
@@ -155,6 +157,12 @@ namespace ecs::detail
         dirty_ = reinterpret_cast<std::uint8_t*>(base + layout.dirty_offset);
         capacity_ = layout.capacity;
         count_ = 0;
+
+        if (component_count > 0 && flag_bytes_ > 0)
+        {
+            changed_ = reinterpret_cast<std::uint8_t*>(base + layout.bytes);
+            added_ = changed_ + static_cast<std::size_t>(flag_bytes_) * component_count;
+        }
 
         columns_.resize(component_count);
         types_.resize(component_count);
@@ -183,6 +191,7 @@ namespace ecs::detail
         const std::uint32_t row = count_;
         entities_[row] = entity;
         set_bit(dirty_, row, false);
+        clear_row_marks(row);
         ++count_;
         return row;
     }
@@ -216,6 +225,7 @@ namespace ecs::detail
             }
 
             set_bit(dirty_, row, get_bit(dirty_, last));
+            move_marks(last, row);
         }
 
         --count_;
@@ -277,5 +287,139 @@ namespace ecs::detail
         }
 
         std::memset(dirty_, 0, (static_cast<std::size_t>(capacity_) + 7) / 8);
+    }
+
+    std::size_t Chunk::column_index(ComponentTypeId type) const
+    {
+        for (std::size_t i = 0; i < types_.size(); ++i)
+        {
+            if (types_[i] == type)
+            {
+                return i;
+            }
+        }
+
+        return static_cast<std::size_t>(-1);
+    }
+
+    void Chunk::set_mark_at(std::size_t column, std::uint32_t row, EColumnMark mark, bool value)
+    {
+        std::uint8_t* origin = mark == EColumnMark::Added ? added_ : changed_;
+
+        if (origin == nullptr || column >= types_.size() || flag_bytes_ == 0 || row >= capacity_)
+        {
+            return;
+        }
+
+        set_bit(origin + column * flag_bytes_, row, value);
+    }
+
+    bool Chunk::test_mark_at(std::size_t column, std::uint32_t row, EColumnMark mark) const
+    {
+        const std::uint8_t* origin = mark == EColumnMark::Added ? added_ : changed_;
+
+        if (origin == nullptr || column >= types_.size() || flag_bytes_ == 0 || row >= capacity_)
+        {
+            return false;
+        }
+
+        return get_bit(origin + column * flag_bytes_, row);
+    }
+
+    void Chunk::set_mark(ComponentTypeId type, std::uint32_t row, EColumnMark mark, bool value)
+    {
+        const std::size_t column = column_index(type);
+
+        if (column == static_cast<std::size_t>(-1))
+        {
+            return;
+        }
+
+        set_mark_at(column, row, mark, value);
+    }
+
+    bool Chunk::test_mark(ComponentTypeId type, std::uint32_t row, EColumnMark mark) const
+    {
+        if (row >= count_)
+        {
+            return false;
+        }
+
+        const std::size_t column = column_index(type);
+
+        if (column == static_cast<std::size_t>(-1))
+        {
+            return false;
+        }
+
+        return test_mark_at(column, row, mark);
+    }
+
+    void Chunk::copy_marks(ComponentTypeId type,
+                           std::uint32_t from_row,
+                           Chunk& dst,
+                           std::uint32_t to_row) const
+    {
+        const std::size_t src_column = column_index(type);
+        const std::size_t dst_column = dst.column_index(type);
+
+        if (src_column == static_cast<std::size_t>(-1) ||
+            dst_column == static_cast<std::size_t>(-1))
+        {
+            return;
+        }
+
+        dst.set_mark_at(dst_column,
+                        to_row,
+                        EColumnMark::Changed,
+                        test_mark_at(src_column, from_row, EColumnMark::Changed));
+        dst.set_mark_at(dst_column,
+                        to_row,
+                        EColumnMark::Added,
+                        test_mark_at(src_column, from_row, EColumnMark::Added));
+    }
+
+    void Chunk::move_marks(std::uint32_t from_row, std::uint32_t to_row)
+    {
+        for (std::size_t column = 0; column < types_.size(); ++column)
+        {
+            set_mark_at(column,
+                        to_row,
+                        EColumnMark::Changed,
+                        test_mark_at(column, from_row, EColumnMark::Changed));
+            set_mark_at(column,
+                        to_row,
+                        EColumnMark::Added,
+                        test_mark_at(column, from_row, EColumnMark::Added));
+        }
+    }
+
+    void Chunk::clear_row_marks(std::uint32_t row)
+    {
+        for (std::size_t column = 0; column < types_.size(); ++column)
+        {
+            set_mark_at(column, row, EColumnMark::Changed, false);
+            set_mark_at(column, row, EColumnMark::Added, false);
+        }
+    }
+
+    void Chunk::clear_marks()
+    {
+        const std::size_t bytes = static_cast<std::size_t>(flag_bytes_) * types_.size();
+
+        if (bytes == 0)
+        {
+            return;
+        }
+
+        if (changed_ != nullptr)
+        {
+            std::memset(changed_, 0, bytes);
+        }
+
+        if (added_ != nullptr)
+        {
+            std::memset(added_, 0, bytes);
+        }
     }
 } // namespace ecs::detail

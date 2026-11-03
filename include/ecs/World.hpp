@@ -8,6 +8,7 @@
 #include <ecs/Entity.hpp>
 #include <ecs/EntityIndex.hpp>
 #include <ecs/FrameIndex.hpp>
+#include <ecs/ObserverId.hpp>
 #include <ecs/OnAdded.hpp>
 #include <ecs/OnModified.hpp>
 #include <ecs/OnRemoved.hpp>
@@ -235,7 +236,7 @@ namespace ecs
         void query_each(Fn&& fn);
 
         template <typename Event, typename Fn>
-        EStatus observer(Fn&& fn)
+        Result<ObserverId> observer(Fn&& fn)
         {
             using Traits = observer_event_traits<Event>;
             using C = typename Traits::component;
@@ -246,11 +247,34 @@ namespace ecs
             const std::size_t bytes = sizeof(D) == 0 ? 1 : sizeof(D);
             void* storage = ::operator new(bytes, std::align_val_t{align});
             ::new (storage) D(std::forward<Fn>(fn));
-            return observer_impl(Traits::kind,
-                                 component_type_key<C>(),
-                                 storage,
-                                 &observer_invoke<D, C>,
-                                 &observer_destroy<D>);
+            ObserverId id = kNullObserver;
+            const EStatus status = observer_impl(Traits::kind,
+                                                 component_type_key<C>(),
+                                                 storage,
+                                                 &observer_invoke<D, C>,
+                                                 &observer_destroy<D>,
+                                                 &id);
+
+            if (status != EStatus::Ok)
+            {
+                return Result<ObserverId>::err(status);
+            }
+
+            return Result<ObserverId>::ok(id);
+        }
+
+        EStatus remove_observer(ObserverId id);
+
+        template <typename T>
+        EStatus set_system_enabled(bool enabled)
+        {
+            return set_system_enabled_impl(system_type_key<T>(), enabled);
+        }
+
+        template <typename T>
+        [[nodiscard]] bool system_enabled() const
+        {
+            return system_enabled_impl(system_type_key<T>());
         }
 
     private:
@@ -315,6 +339,10 @@ namespace ecs
             std::size_t read_count = 0;
             const ComponentTypeId* excludes = nullptr;
             std::size_t exclude_count = 0;
+            const ComponentTypeId* changed = nullptr;
+            std::size_t changed_count = 0;
+            const ComponentTypeId* added = nullptr;
+            std::size_t added_count = 0;
         };
 
         [[nodiscard]] EStatus query_resolve_type(const void* type_key, ComponentTypeId& id) const;
@@ -324,6 +352,9 @@ namespace ecs
         [[nodiscard]] bool begin_query_iteration();
         void end_query_iteration(bool began);
         [[nodiscard]] std::size_t query_count_ids(const QueryIds& ids) const;
+        [[nodiscard]] bool query_row_kept(std::uint32_t archetype,
+                                          std::uint32_t row,
+                                          const QueryIds& ids) const;
         void query_visit_ids(const QueryIds& ids,
                              void (*cb)(Entity, std::uint32_t, std::uint32_t, void*),
                              void* user) const;
@@ -337,7 +368,11 @@ namespace ecs
                                              ComponentTypeId* reads,
                                              std::size_t& read_count,
                                              ComponentTypeId* excludes,
-                                             std::size_t& exclude_count) const;
+                                             std::size_t& exclude_count,
+                                             ComponentTypeId* changed,
+                                             std::size_t& changed_count,
+                                             ComponentTypeId* added,
+                                             std::size_t& added_count) const;
 
         template <typename T>
         static const void* component_type_key()
@@ -402,7 +437,12 @@ namespace ecs
                               const void* type_key,
                               void* fn,
                               void (*invoke)(void*, Entity, const void*),
-                              void (*destroy)(void*));
+                              void (*destroy)(void*),
+                              ObserverId* out);
+        EStatus remove_observer_now(ObserverId id);
+        EStatus set_system_enabled_impl(const void* key, bool enabled);
+        [[nodiscard]] bool system_enabled_impl(const void* key) const;
+        void apply_system_deferred(std::size_t system_index);
         void mark_modified(Entity entity, ComponentTypeId type);
         void mark_modified_at(std::uint32_t archetype, std::uint32_t row, ComponentTypeId type);
         void after_query_each();
@@ -471,15 +511,56 @@ namespace ecs
         using Traits = QueryTerm<Term>;
         using C = typename Traits::component;
         ComponentTypeId id = 0;
-        static_cast<void>(query_resolve_type(component_type_key<C>(), id));
-        void* ptr = query_component_ptr(arch, row, id);
+        const EStatus resolved = query_resolve_type(component_type_key<C>(), id);
 
-        if constexpr (Traits::is_const)
+        if constexpr (Traits::is_optional)
         {
+            if (resolved != EStatus::Ok)
+            {
+                if constexpr (Traits::is_const)
+                {
+                    return static_cast<const C*>(nullptr);
+                }
+                else
+                {
+                    return static_cast<C*>(nullptr);
+                }
+            }
+
+            void* ptr = query_component_ptr(arch, row, id);
+
+            if (ptr == nullptr)
+            {
+                if constexpr (Traits::is_const)
+                {
+                    return static_cast<const C*>(nullptr);
+                }
+                else
+                {
+                    return static_cast<C*>(nullptr);
+                }
+            }
+
+            if constexpr (Traits::is_const)
+            {
+                return static_cast<const C*>(ptr);
+            }
+            else
+            {
+                mark_modified_at(arch, row, id);
+                return static_cast<C*>(ptr);
+            }
+        }
+        else if constexpr (Traits::is_const)
+        {
+            static_cast<void>(resolved);
+            void* ptr = query_component_ptr(arch, row, id);
             return *static_cast<const C*>(ptr);
         }
         else
         {
+            static_cast<void>(resolved);
+            void* ptr = query_component_ptr(arch, row, id);
             mark_modified_at(arch, row, id);
             return *static_cast<C*>(ptr);
         }
@@ -488,7 +569,17 @@ namespace ecs
     template <typename... Cs, typename Fn, typename... Acc>
     void World::query_invoke(Fn&& fn, Entity e, std::uint32_t, std::uint32_t, Acc&&... acc)
     {
-        fn(e, std::forward<Acc>(acc)...);
+        using FnObj = std::remove_reference_t<Fn>;
+
+        if constexpr (std::is_invocable_v<FnObj&, Entity, Acc...>)
+        {
+            fn(e, std::forward<Acc>(acc)...);
+        }
+        else
+        {
+            static_cast<void>(e);
+            fn(std::forward<Acc>(acc)...);
+        }
     }
 
     template <typename Term, typename... Rest, typename Fn, typename... Acc>
@@ -543,8 +634,16 @@ namespace ecs
                                   ComponentTypeId* reads,
                                   std::size_t& read_count,
                                   ComponentTypeId* excludes,
-                                  std::size_t& exclude_count) const
+                                  std::size_t& exclude_count,
+                                  ComponentTypeId* changed,
+                                  std::size_t& changed_count,
+                                  ComponentTypeId* added,
+                                  std::size_t& added_count) const
     {
+        static_cast<void>(changed);
+        static_cast<void>(changed_count);
+        static_cast<void>(added);
+        static_cast<void>(added_count);
         bool resolved = true;
         auto collect = [&](auto tag)
         {
@@ -559,6 +658,17 @@ namespace ecs
             {
                 note_status(EStatus::IsSingleton, "IsSingleton");
                 resolved = false;
+                return;
+            }
+
+            if constexpr (Traits::is_optional)
+            {
+                if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
+                    EStatus::Ok)
+                {
+                    resolved = false;
+                }
+
                 return;
             }
 
@@ -590,6 +700,16 @@ namespace ecs
             {
                 writes[write_count++] = id;
             }
+
+            if constexpr (Traits::is_changed)
+            {
+                changed[changed_count++] = id;
+            }
+
+            if constexpr (Traits::is_added)
+            {
+                added[added_count++] = id;
+            }
         };
         (collect(std::type_identity<Cs>{}), ...);
         return resolved;
@@ -601,11 +721,16 @@ namespace ecs
         ComponentTypeId writes[sizeof...(Cs) + 1]{};
         ComponentTypeId reads[sizeof...(Cs) + 1]{};
         ComponentTypeId excludes[sizeof...(Cs) + 1]{};
+        ComponentTypeId changed[sizeof...(Cs) + 1]{};
+        ComponentTypeId added[sizeof...(Cs) + 1]{};
         std::size_t nw = 0;
         std::size_t nr = 0;
         std::size_t ne = 0;
+        std::size_t nchanged = 0;
+        std::size_t nadded = 0;
 
-        if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne))
+        if (!collect_query_ids<
+                Cs...>(writes, nw, reads, nr, excludes, ne, changed, nchanged, added, nadded))
         {
             return 0;
         }
@@ -619,6 +744,10 @@ namespace ecs
         ids.read_count = nr;
         ids.excludes = excludes;
         ids.exclude_count = ne;
+        ids.changed = changed;
+        ids.changed_count = nchanged;
+        ids.added = added;
+        ids.added_count = nadded;
         return query_count_ids(ids);
     }
 
@@ -628,11 +757,16 @@ namespace ecs
         ComponentTypeId writes[sizeof...(Cs) + 1]{};
         ComponentTypeId reads[sizeof...(Cs) + 1]{};
         ComponentTypeId excludes[sizeof...(Cs) + 1]{};
+        ComponentTypeId changed[sizeof...(Cs) + 1]{};
+        ComponentTypeId added[sizeof...(Cs) + 1]{};
         std::size_t nw = 0;
         std::size_t nr = 0;
         std::size_t ne = 0;
+        std::size_t nchanged = 0;
+        std::size_t nadded = 0;
 
-        if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne))
+        if (!collect_query_ids<
+                Cs...>(writes, nw, reads, nr, excludes, ne, changed, nchanged, added, nadded))
         {
             return;
         }
@@ -646,6 +780,10 @@ namespace ecs
         ids.read_count = nr;
         ids.excludes = excludes;
         ids.exclude_count = ne;
+        ids.changed = changed;
+        ids.changed_count = nchanged;
+        ids.added = added;
+        ids.added_count = nadded;
 
         using FnStore = std::remove_reference_t<Fn>;
         struct Ctx

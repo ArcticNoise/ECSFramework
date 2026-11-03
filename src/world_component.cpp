@@ -84,6 +84,7 @@ namespace ecs
             std::memcpy(ptr, bytes, size);
         }
 
+        impl_->store_.set_mark(loc.archetype, loc.row, type, detail::EColumnMark::Added, true);
         impl_->queue_event(EObserverKind::Added, entity, type, ptr != nullptr ? ptr : bytes);
         return EStatus::Ok;
     }

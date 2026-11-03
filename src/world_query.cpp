@@ -206,6 +206,40 @@ namespace ecs
         after_query_each();
     }
 
+    bool World::query_row_kept(std::uint32_t archetype,
+                               std::uint32_t row,
+                               const QueryIds& ids) const
+    {
+        const auto arch = static_cast<detail::ArchetypeId>(archetype);
+
+        if (ids.changed != nullptr)
+        {
+            for (std::size_t i = 0; i < ids.changed_count; ++i)
+            {
+                if (!impl_->store_.test_mark(arch,
+                                             row,
+                                             ids.changed[i],
+                                             detail::EColumnMark::Changed))
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (ids.added != nullptr)
+        {
+            for (std::size_t i = 0; i < ids.added_count; ++i)
+            {
+                if (!impl_->store_.test_mark(arch, row, ids.added[i], detail::EColumnMark::Added))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     std::size_t World::query_count_ids(const QueryIds& ids) const
     {
         std::vector<ComponentTypeId> extra;
@@ -228,11 +262,45 @@ namespace ecs
         }
 
         const std::vector<detail::ArchetypeId> matches = impl_->snapshot_matches(merged);
+
+        if (ids.changed_count == 0 && ids.added_count == 0)
+        {
+            std::size_t n = 0;
+
+            for (detail::ArchetypeId arch : matches)
+            {
+                n += impl_->store_.entity_count(arch);
+            }
+
+            return n;
+        }
+
         std::size_t n = 0;
 
         for (detail::ArchetypeId arch : matches)
         {
-            n += impl_->store_.entity_count(arch);
+            const std::uint32_t cap = impl_->store_.chunk_capacity(arch);
+            const std::uint32_t nchunks = impl_->store_.chunk_count(arch);
+
+            if (cap == 0)
+            {
+                continue;
+            }
+
+            for (std::uint32_t c = 0; c < nchunks; ++c)
+            {
+                const std::uint32_t rows = impl_->store_.chunk_row_count(arch, c);
+
+                for (std::uint32_t local = 0; local < rows; ++local)
+                {
+                    const std::uint32_t row = c * cap + local;
+
+                    if (query_row_kept(arch, row, ids))
+                    {
+                        ++n;
+                    }
+                }
+            }
         }
 
         return n;
@@ -285,6 +353,13 @@ namespace ecs
                 for (std::uint32_t local = 0; local < n; ++local)
                 {
                     const std::uint32_t row = c * cap + local;
+
+                    if ((ids.changed_count != 0 || ids.added_count != 0) &&
+                        !query_row_kept(arch, row, ids))
+                    {
+                        continue;
+                    }
+
                     cb(impl_->store_.entity_at(arch, row), arch, row, user);
                 }
             }
