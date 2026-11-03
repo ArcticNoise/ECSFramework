@@ -4,24 +4,28 @@
 
 namespace ecs::detail
 {
-
     Entity CommandBuffer::create(World& world)
     {
         const EntityIndex max_entities = world.config().max_entities;
+
         if (max_entities < 2)
         {
             return kNullEntity;
         }
+
         const EntityIndex live_cap = max_entities - 1;
         const EntityIndex living = world.living_count();
+
         if (living >= live_cap || pending_creates_ >= live_cap - living)
         {
             return kNullEntity;
         }
+
         if (next_pending_ == 0 || next_pending_ >= kPendingFlag)
         {
             return kNullEntity;
         }
+
         Entity pending;
         pending.index = kPendingFlag | next_pending_;
         pending.generation = origin_;
@@ -99,6 +103,7 @@ namespace ecs::detail
         {
             return EStatus::Internal;
         }
+
         return statuses_[index];
     }
 
@@ -114,11 +119,13 @@ namespace ecs::detail
     std::uint32_t CommandBuffer::append_bytes(const void* bytes, std::uint32_t size)
     {
         const auto offset = static_cast<std::uint32_t>(data_.size());
+
         if (bytes != nullptr && size > 0)
         {
             const auto* src = static_cast<const std::byte*>(bytes);
             data_.insert(data_.end(), src, src + size);
         }
+
         return offset;
     }
 
@@ -128,6 +135,7 @@ namespace ecs::detail
         {
             return nullptr;
         }
+
         return data_.data() + cmd.data_offset;
     }
 
@@ -137,6 +145,7 @@ namespace ecs::detail
         {
             return entity;
         }
+
         for (const auto& pair : realized_)
         {
             if (pair.first == entity)
@@ -144,7 +153,7 @@ namespace ecs::detail
                 return pair.second;
             }
         }
+
         return entity;
     }
-
 } // namespace ecs::detail

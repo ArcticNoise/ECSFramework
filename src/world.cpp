@@ -2,7 +2,6 @@
 
 namespace ecs
 {
-
     thread_local const ComponentTypeId* t_query_excludes = nullptr;
     thread_local std::size_t t_query_exclude_count = 0;
     thread_local std::vector<ModifiedMark>* t_modified = nullptr;
@@ -20,18 +19,22 @@ namespace ecs
     {
         impl_->last_error_.clear();
         const EStatus s = impl_->components_.build();
+
         if (s != EStatus::Ok)
         {
             return s;
         }
+
         impl_->refresh_store_infos();
         impl_->refresh_singletons();
 
         std::vector<std::size_t> order(impl_->systems_.size());
+
         for (std::size_t i = 0; i < order.size(); ++i)
         {
             order[i] = i;
         }
+
         std::sort(order.begin(),
                   order.end(),
                   [&](std::size_t a, std::size_t b)
@@ -39,6 +42,7 @@ namespace ecs
                       return std::string_view(impl_->systems_[a].name) <
                              std::string_view(impl_->systems_[b].name);
                   });
+
         for (std::size_t i = 0; i < order.size(); ++i)
         {
             impl_->systems_[order[i]].id = static_cast<SystemId>(i);
@@ -49,17 +53,21 @@ namespace ecs
         {
             out.clear();
             out.reserve(keys.size());
+
             for (const void* key : keys)
             {
                 const auto info = impl_->components_.type_info(key);
+
                 if (!info.has_value())
                 {
                     continue;
                 }
+
                 if (has_flag(info.value().flags, EComponentFlags::Singleton))
                 {
                     continue;
                 }
+
                 out.push_back(info.value().id);
             }
         };
@@ -68,17 +76,22 @@ namespace ecs
         {
             out.clear();
             out.reserve(keys.size());
+
             for (const void* key : keys)
             {
                 const auto info = impl_->components_.type_info(key);
+
                 if (!info.has_value())
                 {
                     continue;
                 }
+
                 out.push_back(info.value().id);
             }
+
             Impl::sort_unique(out);
         };
+
         for (Impl::SystemRecord& rec : impl_->systems_)
         {
             resolve_keys(rec.write_keys, rec.writes);
@@ -88,6 +101,7 @@ namespace ecs
 
         std::vector<detail::ScheduleEntry> entries;
         entries.reserve(impl_->systems_.size());
+
         for (std::size_t i = 0; i < impl_->systems_.size(); ++i)
         {
             const Impl::SystemRecord& rec = impl_->systems_[i];
@@ -97,9 +111,11 @@ namespace ecs
             entry.index = i;
             entry.name = rec.name;
             entry.depends_on.reserve(rec.depends_on_keys.size());
+
             for (const void* key : rec.depends_on_keys)
             {
                 bool found = false;
+
                 for (const Impl::SystemRecord& other : impl_->systems_)
                 {
                     if (other.key == key)
@@ -109,6 +125,7 @@ namespace ecs
                         break;
                     }
                 }
+
                 if (!found)
                 {
                     impl_->built_ = false;
@@ -116,25 +133,30 @@ namespace ecs
                     return EStatus::InvalidSystem;
                 }
             }
+
             resolve_access(rec.write_keys, entry.writes);
             resolve_access(rec.read_keys, entry.reads);
             entries.push_back(std::move(entry));
         }
 
         std::vector<const char*> component_names(impl_->components_.type_count(), "");
+
         for (std::size_t i = 0; i < component_names.size(); ++i)
         {
             component_names[i] = impl_->components_.name_at(i);
         }
+
         const EStatus baked = impl_->scheduler_.bake(std::move(entries),
                                                      impl_->config_.strict_unspecified_conflicts,
                                                      component_names);
+
         if (baked != EStatus::Ok)
         {
             impl_->last_error_ = impl_->scheduler_.last_error();
             impl_->built_ = false;
             return baked;
         }
+
         impl_->built_ = true;
         return EStatus::Ok;
     }
@@ -142,24 +164,30 @@ namespace ecs
     void World::run_system_job(void* user)
     {
         auto* job = static_cast<Impl::SystemJob*>(user);
+
         if (job == nullptr || job->world == nullptr || job->commands == nullptr)
         {
             return;
         }
+
         job->commands->clear();
         Impl::t_commands = job->commands;
         t_modified = job->modified;
         t_query_excludes = job->excludes;
         t_query_exclude_count = job->exclude_count;
+
         if (t_modified != nullptr)
         {
             t_modified->clear();
         }
+
         SystemContext ctx(*job->world, job->dt);
+
         if (job->update != nullptr && job->instance != nullptr)
         {
             job->update(job->instance, ctx);
         }
+
         t_query_excludes = nullptr;
         t_query_exclude_count = 0;
         t_modified = nullptr;
@@ -169,25 +197,32 @@ namespace ecs
     EStatus World::update(float dt)
     {
         impl_->dt_ = dt;
+
         if (!impl_->built_)
         {
             const EStatus s = build();
+
             if (s != EStatus::Ok)
             {
                 return s;
             }
         }
+
         impl_->in_update_ = true;
         EStatus drain_status = drain_observers();
+
         if (drain_status != EStatus::Ok)
         {
             impl_->in_update_ = false;
             return drain_status;
         }
+
         const std::uint32_t threads = impl_->resolved_threads();
+
         for (const auto& wave : impl_->scheduler_.waves())
         {
             std::vector<Impl::SystemJob> jobs(wave.systems.size());
+
             for (std::size_t i = 0; i < wave.systems.size(); ++i)
             {
                 Impl::SystemRecord& rec = impl_->systems_[wave.systems[i].index];
@@ -205,16 +240,20 @@ namespace ecs
             }
 
             bool declared_access = false;
+
             for (const auto& entry : wave.systems)
             {
                 const Impl::SystemRecord& rec = impl_->systems_[entry.index];
+
                 if (!rec.write_keys.empty() || !rec.read_keys.empty())
                 {
                     declared_access = true;
                     break;
                 }
             }
+
             const bool parallel = threads > 1 && wave.systems.size() > 1 && declared_access;
+
             if (!parallel)
             {
                 for (Impl::SystemJob& job : jobs)
@@ -228,26 +267,32 @@ namespace ecs
                 {
                     impl_->thread_pool_ = std::make_unique<detail::ThreadPool>(threads);
                 }
+
                 std::vector<detail::ThreadPool::Task> tasks(jobs.size());
+
                 for (std::size_t i = 0; i < jobs.size(); ++i)
                 {
                     tasks[i].fn = &World::run_system_job;
                     tasks[i].user = &jobs[i];
                 }
+
                 impl_->thread_pool_->run(tasks.data(), tasks.size());
             }
 
             Impl::t_commands = nullptr;
             impl_->current_commands_ = nullptr;
             ++impl_->defer_observer_drain_;
+
             for (const auto& entry : wave.systems)
             {
                 Impl::SystemRecord& rec = impl_->systems_[entry.index];
                 static_cast<void>(play_commands(&rec.commands));
                 rec.commands.clear();
+
                 for (const ModifiedMark& m : rec.modified)
                 {
                     impl_->modified_.push_back(m);
+
                     if (m.entity.index != 0 && m.entity.index < impl_->locations_.size() &&
                         impl_->pool_.alive(m.entity))
                     {
@@ -255,10 +300,13 @@ namespace ecs
                         impl_->store_.set_dirty(loc.archetype, loc.row, true);
                     }
                 }
+
                 rec.modified.clear();
             }
+
             --impl_->defer_observer_drain_;
             drain_status = drain_observers();
+
             if (drain_status != EStatus::Ok)
             {
                 impl_->in_update_ = false;
@@ -273,10 +321,12 @@ namespace ecs
         drain_status = drain_observers();
         impl_->stripping_ = false;
         impl_->in_update_ = false;
+
         if (drain_status != EStatus::Ok)
         {
             return drain_status;
         }
+
         ++impl_->frame_;
         return EStatus::Ok;
     }
@@ -301,5 +351,4 @@ namespace ecs
         static_cast<void>(play_commands(&impl_->commands_));
         impl_->commands_.clear();
     }
-
 } // namespace ecs

@@ -6,7 +6,6 @@
 
 namespace ecs
 {
-
     class World::CommandSink
     {
     public:
@@ -26,5 +25,4 @@ namespace ecs
     private:
         World* world_ = nullptr;
     };
-
 } // namespace ecs

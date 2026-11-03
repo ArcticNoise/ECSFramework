@@ -4,7 +4,6 @@
 
 namespace ecs
 {
-
     class World;
 
     template <typename... Cs>
@@ -25,5 +24,4 @@ namespace ecs
     private:
         World* world_ = nullptr;
     };
-
 } // namespace ecs

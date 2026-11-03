@@ -6,7 +6,6 @@
 
 namespace ecs
 {
-
     template <typename T, typename = void>
     struct SystemReads
     {
@@ -18,5 +17,4 @@ namespace ecs
     {
         using type = typename T::Reads;
     };
-
 } // namespace ecs

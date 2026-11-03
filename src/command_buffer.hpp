@@ -14,10 +14,8 @@
 
 namespace ecs
 {
-
     namespace detail
     {
-
         inline constexpr EntityIndex kPendingFlag = 0x80000000u;
 
         [[nodiscard]] constexpr bool is_pending(Entity entity)
@@ -42,15 +40,18 @@ namespace ecs
                 realized_.clear();
                 statuses_.assign(commands_.size(), EStatus::Internal);
                 EStatus first = EStatus::Ok;
+
                 for (std::size_t i = 0; i < commands_.size(); ++i)
                 {
                     const Command& cmd = commands_[i];
                     EStatus s = EStatus::Internal;
+
                     switch (cmd.kind)
                     {
                     case EKind::Create:
                     {
                         const Entity real = sink.create();
+
                         if (real.is_null())
                         {
                             s = EStatus::CapacityExceeded;
@@ -61,6 +62,7 @@ namespace ecs
                             sink.note_pending(cmd.entity, real);
                             s = EStatus::Ok;
                         }
+
                         break;
                     }
                     case EKind::Destroy:
@@ -79,12 +81,15 @@ namespace ecs
                         s = sink.remove_singleton(cmd.type);
                         break;
                     }
+
                     statuses_[i] = s;
+
                     if (s != EStatus::Ok && first == EStatus::Ok)
                     {
                         first = s;
                     }
                 }
+
                 return first;
             }
 
@@ -124,11 +129,9 @@ namespace ecs
             EntityIndex next_pending_ = 1;
             EntityIndex pending_creates_ = 0;
         };
-
     } // namespace detail
 
     class World::Commands : public detail::CommandBuffer
     {
     };
-
 } // namespace ecs

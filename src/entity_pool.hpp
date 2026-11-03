@@ -10,7 +10,6 @@
 
 namespace ecs::detail
 {
-
     class EntityPool
     {
     public:
@@ -40,5 +39,4 @@ namespace ecs::detail
         std::vector<std::uint8_t> occupied_;
         std::vector<EntityIndex> free_list_;
     };
-
 } // namespace ecs::detail

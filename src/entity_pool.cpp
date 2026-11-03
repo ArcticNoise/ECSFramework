@@ -2,7 +2,6 @@
 
 namespace ecs::detail
 {
-
     EntityPool::EntityPool(EntityIndex max_entities)
         : max_entities_(max_entities)
     {
@@ -10,6 +9,7 @@ namespace ecs::detail
         {
             return;
         }
+
         generations_.assign(max_entities_, 0);
         occupied_.assign(max_entities_, 0);
     }
@@ -22,6 +22,7 @@ namespace ecs::detail
         }
 
         EntityIndex index = 0;
+
         if (!free_list_.empty())
         {
             index = free_list_.back();
@@ -50,6 +51,7 @@ namespace ecs::detail
         }
 
         EntityIndex index = 0;
+
         if (!free_list_.empty())
         {
             index = free_list_.back();
@@ -75,10 +77,12 @@ namespace ecs::detail
         {
             return entity.is_null() ? EStatus::CapacityExceeded : EStatus::InvalidEntity;
         }
+
         if (occupied_[entity.index] != 2 || generations_[entity.index] != entity.generation)
         {
             return EStatus::InvalidEntity;
         }
+
         occupied_[entity.index] = 1;
         ++living_count_;
         return EStatus::Ok;
@@ -104,6 +108,7 @@ namespace ecs::detail
         {
             return false;
         }
+
         return occupied_[entity.index] == 1 && generations_[entity.index] == entity.generation;
     }
 
@@ -123,6 +128,7 @@ namespace ecs::detail
         {
             return false;
         }
+
         return occupied_[index] == 1;
     }
 
@@ -132,7 +138,7 @@ namespace ecs::detail
         {
             return 0;
         }
+
         return generations_[index];
     }
-
 } // namespace ecs::detail

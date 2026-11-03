@@ -4,7 +4,6 @@
 
 namespace ecs
 {
-
     template <typename T>
     struct ComponentTraits
     {
@@ -17,5 +16,4 @@ namespace ecs
             return EComponentFlags::None;
         }
     };
-
 } // namespace ecs

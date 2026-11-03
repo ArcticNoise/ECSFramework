@@ -8,7 +8,6 @@
 
 namespace ecs
 {
-
     struct ComponentDesc
     {
         const char* name = "";
@@ -28,11 +27,9 @@ namespace ecs
 
     namespace testing
     {
-
         inline EStatus register_component_desc(World& world, ComponentDesc desc)
         {
             return World::TestAccess::register_component_desc(world, desc);
         }
-
     } // namespace testing
 } // namespace ecs

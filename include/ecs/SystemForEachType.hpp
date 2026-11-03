@@ -6,7 +6,6 @@
 
 namespace ecs
 {
-
     template <typename Pack>
     inline constexpr std::size_t system_pack_count_v = 0;
 
@@ -25,5 +24,4 @@ namespace ecs
             (f(std::type_identity<Ts>{}), ...);
         }
     };
-
 } // namespace ecs

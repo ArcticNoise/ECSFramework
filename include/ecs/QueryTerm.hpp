@@ -6,7 +6,6 @@
 
 namespace ecs
 {
-
     template <typename T>
     struct QueryTerm
     {
@@ -22,5 +21,4 @@ namespace ecs
         static constexpr bool is_exclude = true;
         static constexpr bool is_const = true;
     };
-
 } // namespace ecs

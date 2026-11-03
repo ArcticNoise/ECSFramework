@@ -4,228 +4,256 @@
 #include <cstdint>
 #include <string_view>
 
-namespace ecs::detail
+namespace
 {
-    namespace
+    using ecs::ComponentTypeId;
+    using ecs::SystemId;
+
+    std::string format_cycle(const std::vector<SystemId>& cycle,
+                             const std::vector<const char*>& names)
     {
-
-        std::string format_cycle(const std::vector<SystemId>& cycle,
-                                 const std::vector<const char*>& names)
+        if (cycle.empty())
         {
-            if (cycle.empty())
-            {
-                return {};
-            }
-
-            std::size_t start = 0;
-            for (std::size_t i = 1; i < cycle.size(); ++i)
-            {
-                const std::string_view a{names[cycle[i]] != nullptr ? names[cycle[i]] : ""};
-                const std::string_view b{names[cycle[start]] != nullptr ? names[cycle[start]] : ""};
-                if (a < b)
-                {
-                    start = i;
-                }
-            }
-
-            std::string out;
-            for (std::size_t k = 0; k <= cycle.size(); ++k)
-            {
-                if (k != 0)
-                {
-                    out += " -> ";
-                }
-                const std::size_t i = (start + k) % cycle.size();
-                const char* name = names[cycle[i]];
-                out += name != nullptr ? name : "";
-            }
-            return out;
+            return {};
         }
 
-        bool find_cycle(const std::vector<char>& active,
-                        const std::vector<std::vector<SystemId>>& adj,
-                        const std::vector<const char*>& names,
-                        std::string& out)
+        std::size_t start = 0;
+
+        for (std::size_t i = 1; i < cycle.size(); ++i)
         {
-            const std::size_t n = active.size();
-            std::vector<std::uint8_t> color(n, 0);
-            std::vector<int> parent(n, -1);
-            std::vector<std::size_t> next_edge(n, 0);
-            std::vector<SystemId> stack;
-            std::vector<SystemId> cycle;
+            const std::string_view a{names[cycle[i]] != nullptr ? names[cycle[i]] : ""};
+            const std::string_view b{names[cycle[start]] != nullptr ? names[cycle[start]] : ""};
 
-            for (std::size_t start = 0; start < n && cycle.empty(); ++start)
+            if (a < b)
             {
-                if (!active[start] || color[start] != 0)
-                {
-                    continue;
-                }
-                const auto start_id = static_cast<SystemId>(start);
-                stack.push_back(start_id);
-                color[start] = 1;
-                while (!stack.empty() && cycle.empty())
-                {
-                    const SystemId u = stack.back();
-                    bool pushed = false;
-                    while (next_edge[u] < adj[u].size())
-                    {
-                        const SystemId v = adj[u][next_edge[u]++];
-                        if (v >= n || !active[v])
-                        {
-                            continue;
-                        }
-                        if (color[v] == 1)
-                        {
-                            cycle.push_back(u);
-                            SystemId x = u;
-                            while (x != v)
-                            {
-                                x = static_cast<SystemId>(parent[x]);
-                                cycle.push_back(x);
-                            }
-                            std::reverse(cycle.begin(), cycle.end());
-                            break;
-                        }
-                        if (color[v] == 0)
-                        {
-                            parent[v] = static_cast<int>(u);
-                            color[v] = 1;
-                            stack.push_back(v);
-                            pushed = true;
-                            break;
-                        }
-                    }
-                    if (cycle.empty() && !pushed)
-                    {
-                        color[u] = 2;
-                        stack.pop_back();
-                    }
-                }
+                start = i;
             }
-
-            if (cycle.empty())
-            {
-                return false;
-            }
-            out = format_cycle(cycle, names);
-            return true;
         }
 
-        bool has_path(SystemId from,
-                      SystemId to,
-                      const std::vector<std::vector<SystemId>>& adj,
-                      const std::vector<char>& active)
+        std::string out;
+
+        for (std::size_t k = 0; k <= cycle.size(); ++k)
         {
-            if (from == to)
+            if (k != 0)
             {
-                return true;
+                out += " -> ";
             }
-            const std::size_t n = active.size();
-            std::vector<char> seen(n, 0);
-            std::vector<SystemId> stack;
-            stack.push_back(from);
-            seen[from] = 1;
-            while (!stack.empty())
+
+            const std::size_t i = (start + k) % cycle.size();
+            const char* name = names[cycle[i]];
+            out += name != nullptr ? name : "";
+        }
+
+        return out;
+    }
+
+    bool find_cycle(const std::vector<char>& active,
+                    const std::vector<std::vector<SystemId>>& adj,
+                    const std::vector<const char*>& names,
+                    std::string& out)
+    {
+        const std::size_t n = active.size();
+        std::vector<std::uint8_t> color(n, 0);
+        std::vector<int> parent(n, -1);
+        std::vector<std::size_t> next_edge(n, 0);
+        std::vector<SystemId> stack;
+        std::vector<SystemId> cycle;
+
+        for (std::size_t start = 0; start < n && cycle.empty(); ++start)
+        {
+            if (!active[start] || color[start] != 0)
+            {
+                continue;
+            }
+
+            const auto start_id = static_cast<SystemId>(start);
+            stack.push_back(start_id);
+            color[start] = 1;
+
+            while (!stack.empty() && cycle.empty())
             {
                 const SystemId u = stack.back();
-                stack.pop_back();
-                if (u >= adj.size())
+                bool pushed = false;
+
+                while (next_edge[u] < adj[u].size())
                 {
-                    continue;
-                }
-                for (SystemId v : adj[u])
-                {
-                    if (v >= n || !active[v] || seen[v] != 0)
+                    const SystemId v = adj[u][next_edge[u]++];
+
+                    if (v >= n || !active[v])
                     {
                         continue;
                     }
-                    if (v == to)
+
+                    if (color[v] == 1)
                     {
-                        return true;
+                        cycle.push_back(u);
+                        SystemId x = u;
+
+                        while (x != v)
+                        {
+                            x = static_cast<SystemId>(parent[x]);
+                            cycle.push_back(x);
+                        }
+
+                        std::reverse(cycle.begin(), cycle.end());
+                        break;
                     }
-                    seen[v] = 1;
-                    stack.push_back(v);
+
+                    if (color[v] == 0)
+                    {
+                        parent[v] = static_cast<int>(u);
+                        color[v] = 1;
+                        stack.push_back(v);
+                        pushed = true;
+                        break;
+                    }
+                }
+
+                if (cycle.empty() && !pushed)
+                {
+                    color[u] = 2;
+                    stack.pop_back();
                 }
             }
+        }
+
+        if (cycle.empty())
+        {
             return false;
         }
 
-        bool contains_id(const std::vector<ComponentTypeId>& ids, ComponentTypeId id)
-        {
-            return std::binary_search(ids.begin(), ids.end(), id);
-        }
+        out = format_cycle(cycle, names);
+        return true;
+    }
 
-        bool conflicts_on(const std::vector<ComponentTypeId>& aw,
-                          const std::vector<ComponentTypeId>& ar,
-                          const std::vector<ComponentTypeId>& bw,
-                          const std::vector<ComponentTypeId>& br,
-                          ComponentTypeId& out)
+    bool has_path(SystemId from,
+                  SystemId to,
+                  const std::vector<std::vector<SystemId>>& adj,
+                  const std::vector<char>& active)
+    {
+        if (from == to)
         {
-            bool found = false;
-            ComponentTypeId best = 0;
-            auto consider = [&](ComponentTypeId id)
-            {
-                if (!found || id < best)
-                {
-                    best = id;
-                    found = true;
-                }
-            };
-            for (ComponentTypeId w : aw)
-            {
-                if (contains_id(bw, w) || contains_id(br, w))
-                {
-                    consider(w);
-                }
-            }
-            for (ComponentTypeId w : bw)
-            {
-                if (contains_id(aw, w) || contains_id(ar, w))
-                {
-                    consider(w);
-                }
-            }
-            if (found)
-            {
-                out = best;
-            }
-            return found;
-        }
-
-        bool systems_conflict(const std::vector<std::vector<ComponentTypeId>>& writes,
-                              const std::vector<std::vector<ComponentTypeId>>& reads,
-                              SystemId a,
-                              SystemId b)
-        {
-            ComponentTypeId unused = 0;
-            return conflicts_on(writes[a], reads[a], writes[b], reads[b], unused);
-        }
-
-        bool pairwise_conflict_free(const std::vector<SystemId>& ids,
-                                    const std::vector<std::vector<ComponentTypeId>>& writes,
-                                    const std::vector<std::vector<ComponentTypeId>>& reads)
-        {
-            for (std::size_t i = 0; i < ids.size(); ++i)
-            {
-                for (std::size_t j = i + 1; j < ids.size(); ++j)
-                {
-                    if (systems_conflict(writes, reads, ids[i], ids[j]))
-                    {
-                        return false;
-                    }
-                }
-            }
             return true;
         }
 
-        void sort_unique_ids(std::vector<SystemId>& ids)
+        const std::size_t n = active.size();
+        std::vector<char> seen(n, 0);
+        std::vector<SystemId> stack;
+        stack.push_back(from);
+        seen[from] = 1;
+
+        while (!stack.empty())
         {
-            std::sort(ids.begin(), ids.end());
-            ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+            const SystemId u = stack.back();
+            stack.pop_back();
+
+            if (u >= adj.size())
+            {
+                continue;
+            }
+
+            for (SystemId v : adj[u])
+            {
+                if (v >= n || !active[v] || seen[v] != 0)
+                {
+                    continue;
+                }
+
+                if (v == to)
+                {
+                    return true;
+                }
+
+                seen[v] = 1;
+                stack.push_back(v);
+            }
         }
 
-    } // namespace
+        return false;
+    }
 
+    bool contains_id(const std::vector<ComponentTypeId>& ids, ComponentTypeId id)
+    {
+        return std::binary_search(ids.begin(), ids.end(), id);
+    }
+
+    bool conflicts_on(const std::vector<ComponentTypeId>& aw,
+                      const std::vector<ComponentTypeId>& ar,
+                      const std::vector<ComponentTypeId>& bw,
+                      const std::vector<ComponentTypeId>& br,
+                      ComponentTypeId& out)
+    {
+        bool found = false;
+        ComponentTypeId best = 0;
+        auto consider = [&](ComponentTypeId id)
+        {
+            if (!found || id < best)
+            {
+                best = id;
+                found = true;
+            }
+        };
+
+        for (ComponentTypeId w : aw)
+        {
+            if (contains_id(bw, w) || contains_id(br, w))
+            {
+                consider(w);
+            }
+        }
+
+        for (ComponentTypeId w : bw)
+        {
+            if (contains_id(aw, w) || contains_id(ar, w))
+            {
+                consider(w);
+            }
+        }
+
+        if (found)
+        {
+            out = best;
+        }
+
+        return found;
+    }
+
+    bool systems_conflict(const std::vector<std::vector<ComponentTypeId>>& writes,
+                          const std::vector<std::vector<ComponentTypeId>>& reads,
+                          SystemId a,
+                          SystemId b)
+    {
+        ComponentTypeId unused = 0;
+        return conflicts_on(writes[a], reads[a], writes[b], reads[b], unused);
+    }
+
+    bool pairwise_conflict_free(const std::vector<SystemId>& ids,
+                                const std::vector<std::vector<ComponentTypeId>>& writes,
+                                const std::vector<std::vector<ComponentTypeId>>& reads)
+    {
+        for (std::size_t i = 0; i < ids.size(); ++i)
+        {
+            for (std::size_t j = i + 1; j < ids.size(); ++j)
+            {
+                if (systems_conflict(writes, reads, ids[i], ids[j]))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    void sort_unique_ids(std::vector<SystemId>& ids)
+    {
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    }
+} // namespace
+
+namespace ecs::detail
+{
     EStatus Scheduler::bake(std::vector<ScheduleEntry> entries,
                             bool strict_unspecified_conflicts,
                             const std::vector<const char*>& component_names)
@@ -235,6 +263,7 @@ namespace ecs::detail
         waves_.clear();
 
         const std::size_t n = entries.size();
+
         if (n == 0)
         {
             return EStatus::Ok;
@@ -254,6 +283,7 @@ namespace ecs::detail
             {
                 return EStatus::Internal;
             }
+
             seen[e.id] = 1;
             phases[e.id] = e.phase;
             indices[e.id] = e.index;
@@ -273,12 +303,14 @@ namespace ecs::detail
         for (std::size_t i = 0; i < n; ++i)
         {
             const auto id = static_cast<SystemId>(i);
+
             for (SystemId dep : deps[id])
             {
                 if (dep >= n)
                 {
                     return EStatus::Internal;
                 }
+
                 if (static_cast<std::uint8_t>(phases[dep]) > static_cast<std::uint8_t>(phases[id]))
                 {
                     last_error_ = format_cycle({id, dep}, names);
@@ -288,9 +320,11 @@ namespace ecs::detail
         }
 
         std::vector<std::vector<SystemId>> adj(n);
+
         for (std::size_t i = 0; i < n; ++i)
         {
             const auto id = static_cast<SystemId>(i);
+
             for (SystemId dep : deps[id])
             {
                 if (phases[dep] == phases[id])
@@ -299,6 +333,7 @@ namespace ecs::detail
                 }
             }
         }
+
         for (std::vector<SystemId>& list : adj)
         {
             sort_unique_ids(list);
@@ -307,6 +342,7 @@ namespace ecs::detail
         for (std::uint8_t p = 0; p < 3; ++p)
         {
             std::vector<char> in_phase(n, 0);
+
             for (std::size_t i = 0; i < n; ++i)
             {
                 if (static_cast<std::uint8_t>(phases[i]) == p)
@@ -314,46 +350,57 @@ namespace ecs::detail
                     in_phase[i] = 1;
                 }
             }
+
             for (std::size_t i = 0; i < n; ++i)
             {
                 if (!in_phase[i])
                 {
                     continue;
                 }
+
                 for (std::size_t j = i + 1; j < n; ++j)
                 {
                     if (!in_phase[j])
                     {
                         continue;
                     }
+
                     ComponentTypeId component = 0;
+
                     if (!conflicts_on(writes[i], reads[i], writes[j], reads[j], component))
                     {
                         continue;
                     }
+
                     const auto lo = static_cast<SystemId>(i);
                     const auto hi = static_cast<SystemId>(j);
+
                     if (has_path(lo, hi, adj, in_phase) || has_path(hi, lo, adj, in_phase))
                     {
                         continue;
                     }
+
                     if (strict_unspecified_conflicts)
                     {
                         const char* a = names[lo] != nullptr ? names[lo] : "";
                         const char* b = names[hi] != nullptr ? names[hi] : "";
                         const char* c = "";
+
                         if (component < component_names.size() &&
                             component_names[component] != nullptr)
                         {
                             c = component_names[component];
                         }
+
                         last_error_ = std::string(a) + " and " + b + " conflict on " + c;
                         return EStatus::AccessConflict;
                     }
+
                     adj[lo].push_back(hi);
                 }
             }
         }
+
         for (std::vector<SystemId>& list : adj)
         {
             sort_unique_ids(list);
@@ -378,15 +425,18 @@ namespace ecs::detail
             std::vector<char> in_phase(n, 0);
             std::vector<int> indeg(n, 0);
             std::size_t count = 0;
+
             for (std::size_t i = 0; i < n; ++i)
             {
                 if (static_cast<std::uint8_t>(phases[i]) != p)
                 {
                     continue;
                 }
+
                 in_phase[i] = 1;
                 ++count;
             }
+
             if (count == 0)
             {
                 continue;
@@ -398,6 +448,7 @@ namespace ecs::detail
                 {
                     continue;
                 }
+
                 for (SystemId v : adj[i])
                 {
                     if (in_phase[v])
@@ -408,6 +459,7 @@ namespace ecs::detail
             }
 
             std::vector<SystemId> ready;
+
             for (std::size_t i = 0; i < n; ++i)
             {
                 if (in_phase[i] && indeg[i] == 0)
@@ -418,9 +470,11 @@ namespace ecs::detail
 
             std::vector<char> taken(n, 0);
             std::size_t processed = 0;
+
             while (!ready.empty())
             {
                 std::vector<SystemId> wave_ids;
+
                 if (pairwise_conflict_free(ready, writes, reads))
                 {
                     wave_ids = std::move(ready);
@@ -429,9 +483,11 @@ namespace ecs::detail
                 else
                 {
                     std::vector<SystemId> rest;
+
                     for (SystemId id : ready)
                     {
                         bool ok = true;
+
                         for (SystemId taken_id : wave_ids)
                         {
                             if (systems_conflict(writes, reads, id, taken_id))
@@ -440,6 +496,7 @@ namespace ecs::detail
                                 break;
                             }
                         }
+
                         if (ok)
                         {
                             wave_ids.push_back(id);
@@ -449,12 +506,14 @@ namespace ecs::detail
                             rest.push_back(id);
                         }
                     }
+
                     ready = std::move(rest);
                 }
 
                 ScheduleWave wave;
                 wave.phase = static_cast<EPhase>(p);
                 wave.systems.reserve(wave_ids.size());
+
                 for (SystemId u : wave_ids)
                 {
                     taken[u] = 1;
@@ -462,16 +521,20 @@ namespace ecs::detail
                     ScheduleEntry out = make_entry(u);
                     wave.systems.push_back(out);
                     order.push_back(out);
+
                     for (SystemId v : adj[u])
                     {
                         if (!in_phase[v] || taken[v] != 0)
                         {
                             continue;
                         }
+
                         --indeg[v];
+
                         if (indeg[v] == 0)
                         {
                             const auto it = std::lower_bound(ready.begin(), ready.end(), v);
+
                             if (it == ready.end() || *it != v)
                             {
                                 ready.insert(it, v);
@@ -479,12 +542,14 @@ namespace ecs::detail
                         }
                     }
                 }
+
                 waves.push_back(std::move(wave));
             }
 
             if (processed != count)
             {
                 std::vector<char> leftover(n, 0);
+
                 for (std::size_t i = 0; i < n; ++i)
                 {
                     if (in_phase[i] && taken[i] == 0)
@@ -492,10 +557,12 @@ namespace ecs::detail
                         leftover[i] = 1;
                     }
                 }
+
                 if (!find_cycle(leftover, adj, names, last_error_))
                 {
                     last_error_.clear();
                 }
+
                 return EStatus::CycleDetected;
             }
         }
@@ -511,5 +578,4 @@ namespace ecs::detail
         waves_.clear();
         last_error_.clear();
     }
-
 } // namespace ecs::detail

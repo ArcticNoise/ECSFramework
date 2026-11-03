@@ -45,7 +45,6 @@ ECS_COMPONENT(DetZulu);
 
 namespace
 {
-
     struct CycleY;
 
     struct CycleX
@@ -136,12 +135,14 @@ namespace
         static_cast<void>(w.register_system<DetPosConflictA>());
         static_cast<void>(w.register_system<DetPosConflictB>());
         static_cast<void>(w.build());
+
         for (int i = 0; i < 64; ++i)
         {
             const ecs::Entity e = w.create();
             static_cast<void>(w.add<DetPos>(e, {static_cast<float>(i), 1.f, 0.f}));
             static_cast<void>(w.add<DetVel>(e, {static_cast<float>(i), 0.f, 1.f}));
         }
+
         static_cast<void>(w.update(0.016f));
         static_cast<void>(w.update(0.016f));
         return w.state_hash();
@@ -160,7 +161,6 @@ namespace
                 });
         }
     };
-
 } // namespace
 
 TEST(Deps, CycleMessageStableAcrossRebuilds)
@@ -172,6 +172,7 @@ TEST(Deps, CycleMessageStableAcrossRebuilds)
     ASSERT_NE(w.last_error(), nullptr);
     const std::string first{w.last_error()};
     EXPECT_STREQ(first.c_str(), "A -> B -> A");
+
     for (int i = 0; i < 3; ++i)
     {
         EXPECT_EQ(w.build(), ecs::EStatus::CycleDetected);
@@ -203,6 +204,7 @@ TEST(OneFrame, ManyEntitiesStrippedDeterministic)
         static_cast<void>(w.build());
         std::vector<ecs::Entity> ents;
         ents.reserve(256);
+
         for (int i = 0; i < 256; ++i)
         {
             const ecs::Entity e = w.create();
@@ -210,13 +212,16 @@ TEST(OneFrame, ManyEntitiesStrippedDeterministic)
             static_cast<void>(w.add<DetHit>(e, {i}));
             ents.push_back(e);
         }
+
         static_cast<void>(w.update(0.016f));
+
         for (const ecs::Entity e : ents)
         {
             EXPECT_TRUE(w.alive(e));
             EXPECT_TRUE(w.has<DetPos>(e));
             EXPECT_FALSE(w.has<DetHit>(e));
         }
+
         EXPECT_EQ(w.query<DetHit>().count(), 0u);
         return w.state_hash();
     };
@@ -243,6 +248,7 @@ TEST(Observers, DestroyOrderMatchesTypeIdThenEntityIndex)
     ASSERT_LT(id_a.value(), id_z.value());
 
     std::vector<ecs::Entity> ents;
+
     for (int i = 0; i < 4; ++i)
     {
         const ecs::Entity e = w.create();
@@ -270,15 +276,19 @@ TEST(Observers, DestroyOrderMatchesTypeIdThenEntityIndex)
 
     std::vector<std::pair<ecs::ComponentTypeId, ecs::EntityIndex>> expected;
     expected.reserve(8);
+
     for (const ecs::Entity e : ents)
     {
         expected.push_back({id_a.value(), e.index});
     }
+
     for (const ecs::Entity e : ents)
     {
         expected.push_back({id_z.value(), e.index});
     }
+
     EXPECT_EQ(order, expected);
+
     for (const ecs::Entity e : ents)
     {
         EXPECT_FALSE(w.alive(e));

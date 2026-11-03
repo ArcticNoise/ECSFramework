@@ -38,6 +38,9 @@ Until `PLAN.md` is done, implement only from it. Do not invent a parallel archit
 18. **Forward-declare.** A header includes another header only when it needs a complete type. When a declaration is enough, forward-declare and include from the `.cpp`.
 19. **Allman braces.** `.clang-format` sets `BreakBeforeBraces: Allman`. Short functions, lambdas, blocks, `if`s, and loops keep the brace on the next line (`AllowShortFunctionsOnASingleLine: None`, `AllowShortLambdasOnASingleLine: None`, `AllowShortBlocksOnASingleLine: Never`, `AllowShortIfStatementsOnASingleLine: Never`, `AllowShortLoopsOnASingleLine: false`). Format C++ only. Do not run clang-format on Markdown.
 20. **Namespace indentation.** Every nesting level inside a namespace is indented one level. `.clang-format` sets `NamespaceIndentation: All`. Leave `IndentWidth` at 4 and `UseTab` at `Never`. A further nested namespace block is indented another level. `namespace ecs::detail` is one namespace definition, so its body is indented once.
+21. **Anonymous namespaces at file scope.** In a `.cpp` file an anonymous namespace is at file scope. Never nest one inside a named namespace. Qualify names that the move hides (`ecs::detail::ComponentTypeId`). A using-declaration inside the anonymous namespace is acceptable when it is clearly simpler. Internal linkage stays.
+22. **No redundant blank lines.** No blank line immediately after `{` or immediately before `}`. Never two consecutive blank lines. `.clang-format` sets `KeepEmptyLinesAtTheStartOfBlocks: false` and `MaxEmptyLinesToKeep: 1`. clang-format still keeps a blank after a namespace `{` and before a namespace `}`; do not leave those.
+23. **Blank lines around control blocks.** One blank line before and after each `if` / `else` chain, `for`, `while`, `do`, and `switch`. No blank before when the block directly follows `{`. No blank after when it is directly followed by `}`. `else` and `else if` belong to the same block, with no blank between them. Comment-only lines immediately above the block stay with it. clang-format cannot express this. `tools/check_style.py` enforces rules 21–23 (Python stdlib only). The pre-commit hook runs it on staged C++ next to clang-format.
 
 ## Stack
 
@@ -60,7 +63,7 @@ docs/design.md      spec
 PLAN.md             plan
 ```
 
-Names: namespace `ecs`; types `PascalCase`; functions and methods `snake_case`; public type headers `PascalCase.hpp` matching the type (`World.hpp`, `EPhase.hpp`). Umbrella `ecs/ecs.hpp`. Macros in `ecs/macros.hpp`, and only `ECS_*`. Enumerations start with `E`. Whitespace, Allman braces, namespace indentation (`NamespaceIndentation: All`), and includes belong to `.clang-format`. Every nesting level inside a namespace is indented one level.
+Names: namespace `ecs`; types `PascalCase`; functions and methods `snake_case`; public type headers `PascalCase.hpp` matching the type (`World.hpp`, `EPhase.hpp`). Umbrella `ecs/ecs.hpp`. Macros in `ecs/macros.hpp`, and only `ECS_*`. Enumerations start with `E`. Whitespace, Allman braces, namespace indentation (`NamespaceIndentation: All`), and includes belong to `.clang-format`. Every nesting level inside a namespace is indented one level. Anonymous namespaces, redundant blank lines, and blank lines around control blocks belong to `tools/check_style.py` (rules 21–23).
 
 ```cpp
 namespace ecs
@@ -106,9 +109,10 @@ git config core.hooksPath tools/githooks
 `pre-commit`, in order:
 
 1. clang-format `--dry-run --Werror` on staged `*.h` / `*.hpp` / `*.cpp` / … (when any are staged).
-2. Build `ecs_tests` (Debug) and CTest — only once `CMakeLists.txt` exists. Visual Studio when that generator is available; otherwise Ninja or Unix Makefiles with `CMAKE_BUILD_TYPE=Debug`.
+2. `tools/check_style.py` on the same staged C++ (anonymous namespaces, blank lines, control-block spacing).
+3. Build `ecs_tests` (Debug) and CTest — only once `CMakeLists.txt` exists. Visual Studio when that generator is available; otherwise Ninja or Unix Makefiles with `CMAKE_BUILD_TYPE=Debug`.
 
-Red tests, unformatted C++, an empty test list, a broken build, or missing clang-format with staged C++: exit ≠ 0, no commit.
+Red tests, unformatted C++, style-checker violations, an empty test list, a broken build, or missing clang-format or Python with staged C++: exit ≠ 0, no commit.
 
 Format one file after an edit:
 
@@ -118,11 +122,20 @@ clang-format -i --style=file path\to\file.cpp
 
 If `clang-format` is not on `PATH` on Windows: `& "${env:ProgramFiles}\LLVM\bin\clang-format.exe" -i --style=file path\to\file.cpp`.
 
+Check one file (Windows: `python`):
+
+```powershell
+python tools/check_style.py path\to\file.cpp
+python tools/check_style.py --fix path\to\file.cpp
+```
+
+`--fix` rewrites rules 22 and 23. It does not move an anonymous namespace.
+
 ## Workflow
 
 - One task from `PLAN.md` at a time. Do not check the task box until that task's tests are green.
-- After each C++ edit, `clang-format -i --style=file` on that file before moving on.
-- Commit **only** after clang-format is clean and the tests passed. The hook checks this. Do not bypass it.
+- After each C++ edit, `clang-format -i --style=file` on that file, then `python3 tools/check_style.py` on it, before moving on.
+- Commit **only** after clang-format is clean, the style checker is clean, and the tests passed. The hook checks this. Do not bypass it.
 - Commit subjects: `feat:` / `test:` / `fix:` / `docs:` / `build:`. Do not mix unrelated tasks in one commit.
 - A new public symbol gets a test immediately, and a line in `docs/design.md` when it is a contract.
 - Required edges: 0, 1, many, max, empty world, full capacity, stale entity, empty query, dependency cycle, 1 thread vs N threads (`state_hash` matches).

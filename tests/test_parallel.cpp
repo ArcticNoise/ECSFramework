@@ -24,7 +24,6 @@ ECS_COMPONENT(ParVelocity);
 
 namespace
 {
-
     struct PosWriter
     {
         static constexpr const char* ecs_name = "PosWriter";
@@ -61,12 +60,14 @@ namespace
         static_cast<void>(w.register_system<PosWriter>());
         static_cast<void>(w.register_system<VelWriter>());
         static_cast<void>(w.build());
+
         for (int i = 0; i < 1000; ++i)
         {
             const ecs::Entity e = w.create();
             static_cast<void>(w.add<ParPosition>(e, {static_cast<float>(i), 0.f, 0.f}));
             static_cast<void>(w.add<ParVelocity>(e, {static_cast<float>(i), 1.f, 0.f}));
         }
+
         static_cast<void>(w.update(0.016f));
         return w.state_hash();
     }
@@ -102,7 +103,6 @@ namespace
                 });
         }
     };
-
 } // namespace
 
 TEST(Parallel, IndependentSystemsSameHash1AndNThreads)
@@ -121,6 +121,7 @@ TEST(Parallel, RepeatedRunsIdentical)
     ecs::WorldConfig cfg{};
     cfg.thread_count = 4;
     const auto first = run_independent(cfg);
+
     for (int i = 0; i < 19; ++i)
     {
         EXPECT_EQ(run_independent(cfg), first);

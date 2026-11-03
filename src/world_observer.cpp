@@ -2,7 +2,6 @@
 
 namespace ecs
 {
-
     EStatus World::observer_impl(EObserverKind kind,
                                  const void* type_key,
                                  void* fn,
@@ -15,14 +14,18 @@ namespace ecs
             {
                 destroy(fn);
             }
+
             return EStatus::Internal;
         }
+
         const auto i = static_cast<std::uint8_t>(kind);
+
         if (i > 2)
         {
             destroy(fn);
             return EStatus::Internal;
         }
+
         Impl::ObserverFn rec;
         rec.kind = kind;
         rec.type_key = type_key;
@@ -40,39 +43,50 @@ namespace ecs
         {
             return;
         }
+
         if (type >= impl_->components_.type_count())
         {
             return;
         }
+
         const auto info = impl_->components_.type_at(type);
         ModifiedMark mark{};
         mark.type = type;
+
         if (has_flag(info.flags, EComponentFlags::Singleton))
         {
             mark.entity = kNullEntity;
+
             if (t_modified != nullptr)
             {
                 t_modified->push_back(mark);
                 return;
             }
+
             impl_->modified_.push_back(mark);
             return;
         }
+
         entity = resolve_pending(entity);
+
         if (!impl_->pool_.alive(entity) || impl_->doomed(entity))
         {
             return;
         }
+
         if (entity.index >= impl_->locations_.size())
         {
             return;
         }
+
         mark.entity = entity;
+
         if (t_modified != nullptr)
         {
             t_modified->push_back(mark);
             return;
         }
+
         const Impl::Location& loc = impl_->locations_[entity.index];
         impl_->store_.set_dirty(loc.archetype, loc.row, true);
         impl_->modified_.push_back(mark);
@@ -98,6 +112,7 @@ namespace ecs
         {
             return EStatus::Ok;
         }
+
         impl_->draining_ = true;
         EStatus st = EStatus::Ok;
         std::uint32_t fired = 0;
@@ -123,18 +138,22 @@ namespace ecs
                                      {
                                          return a.type < b.type;
                                      }
+
                                      if (a.entity < b.entity)
                                      {
                                          return true;
                                      }
+
                                      if (b.entity < a.entity)
                                      {
                                          return false;
                                      }
+
                                      return static_cast<std::uint8_t>(a.kind) <
                                             static_cast<std::uint8_t>(b.kind);
                                  });
                 impl_->current_commands_ = &impl_->observer_commands_;
+
                 for (const Impl::QueuedEvent& ev : structural)
                 {
                     if (++fired > kCeiling)
@@ -142,14 +161,18 @@ namespace ecs
                         st = EStatus::Internal;
                         break;
                     }
+
                     const void* bytes = nullptr;
+
                     if (ev.size != 0 &&
                         static_cast<std::size_t>(ev.offset) + ev.size <= data.byte_size())
                     {
                         bytes = data.data() + ev.offset;
                     }
+
                     impl_->fire(ev.kind, ev.entity, ev.type, bytes);
                 }
+
                 impl_->current_commands_ = nullptr;
                 Impl::t_commands = nullptr;
 
@@ -159,14 +182,17 @@ namespace ecs
                     {
                         static_cast<void>(impl_->pool_.destroy(e));
                     }
+
                     forget_pending_for(e);
                 }
+
                 impl_->destroy_batch_.clear();
 
                 if (st != EStatus::Ok)
                 {
                     break;
                 }
+
                 static_cast<void>(play_commands(&impl_->observer_commands_));
                 impl_->observer_commands_.clear();
                 continue;
@@ -174,6 +200,7 @@ namespace ecs
 
             std::vector<ModifiedMark> modified;
             modified.swap(impl_->modified_);
+
             if (!modified.empty())
             {
                 std::sort(modified.begin(),
@@ -184,6 +211,7 @@ namespace ecs
                               {
                                   return a.type < b.type;
                               }
+
                               return a.entity < b.entity;
                           });
                 modified.erase(std::unique(modified.begin(),
@@ -195,6 +223,7 @@ namespace ecs
                                modified.end());
 
                 impl_->current_commands_ = &impl_->observer_commands_;
+
                 for (const ModifiedMark& m : modified)
                 {
                     if (++fired > kCeiling)
@@ -202,13 +231,16 @@ namespace ecs
                         st = EStatus::Internal;
                         break;
                     }
+
                     if (m.type >= impl_->components_.type_count())
                     {
                         continue;
                     }
+
                     const auto info = impl_->components_.type_at(m.type);
                     const void* ptr = nullptr;
                     Entity e = m.entity;
+
                     if (has_flag(info.flags, EComponentFlags::Singleton))
                     {
                         if (m.type < impl_->singletons_.size() &&
@@ -217,22 +249,29 @@ namespace ecs
                             ptr = impl_->singletons_[m.type].data.get();
                             impl_->fire(EObserverKind::Modified, kNullEntity, m.type, ptr);
                         }
+
                         continue;
                     }
+
                     e = resolve_pending(e);
+
                     if (!impl_->pool_.alive(e) || impl_->doomed(e) ||
                         e.index >= impl_->locations_.size())
                     {
                         continue;
                     }
+
                     const Impl::Location& loc = impl_->locations_[e.index];
+
                     if (!impl_->store_.has_type(loc.archetype, m.type))
                     {
                         continue;
                     }
+
                     ptr = impl_->store_.component_ptr(loc.archetype, loc.row, m.type);
                     impl_->fire(EObserverKind::Modified, e, m.type, ptr);
                 }
+
                 impl_->current_commands_ = nullptr;
                 Impl::t_commands = nullptr;
                 impl_->store_.clear_all_dirty();
@@ -241,6 +280,7 @@ namespace ecs
                 {
                     break;
                 }
+
                 static_cast<void>(play_commands(&impl_->observer_commands_));
                 impl_->observer_commands_.clear();
                 continue;
@@ -254,15 +294,17 @@ namespace ecs
                 impl_->observer_commands_.clear();
                 continue;
             }
+
             break;
         }
 
         impl_->draining_ = false;
+
         if (st != EStatus::Ok)
         {
             impl_->last_error_ = "observer drain exceeded 1000000 events";
         }
+
         return st;
     }
-
 } // namespace ecs

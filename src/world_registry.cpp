@@ -2,7 +2,6 @@
 
 namespace ecs
 {
-
     EStatus World::register_component_impl(const void* type_key,
                                            const char* name,
                                            EComponentFlags flags,
@@ -13,11 +12,14 @@ namespace ecs
         {
             return EStatus::WorldNotBuilt;
         }
+
         const EStatus s = impl_->components_.register_type(type_key, name, flags, size, align);
+
         if (s == EStatus::Ok)
         {
             impl_->built_ = false;
         }
+
         return s;
     }
 
@@ -30,20 +32,24 @@ namespace ecs
         {
             return EStatus::Internal;
         }
+
         if (name == nullptr || std::string_view(name) == "UNREGISTERED")
         {
             return EStatus::InvalidComponent;
         }
+
         const std::size_t len = std::strlen(name);
         auto stored = std::make_unique<char[]>(len + 1);
         std::memcpy(stored.get(), name, len + 1);
         const char* interned = stored.get();
         impl_->interned_names_.push_back(std::move(stored));
         const EStatus s = register_component_impl(interned, interned, flags, size, align);
+
         if (s != EStatus::Ok)
         {
             impl_->interned_names_.pop_back();
         }
+
         return s;
     }
 
@@ -58,26 +64,31 @@ namespace ecs
         {
             return EStatus::WorldNotBuilt;
         }
+
         if (desc.type_key == nullptr || desc.name == nullptr || desc.name[0] == '\0')
         {
             return EStatus::InvalidSystem;
         }
+
         if (desc.construct == nullptr || desc.destruct == nullptr || desc.update == nullptr)
         {
             return EStatus::InvalidSystem;
         }
+
         if (impl_->systems_.size() >= detail::kMaxSystems)
         {
             return EStatus::CapacityExceeded;
         }
 
         const std::string_view name_view{desc.name};
+
         for (const Impl::SystemRecord& rec : impl_->systems_)
         {
             if (rec.key == desc.type_key)
             {
                 return EStatus::DuplicateRegistration;
             }
+
             if (std::string_view(rec.name) == name_view)
             {
                 return EStatus::DuplicateRegistration;
@@ -89,18 +100,22 @@ namespace ecs
         rec.name = desc.name;
         rec.phase = desc.phase;
         rec.update = desc.update;
+
         if (desc.writes != nullptr && desc.write_count > 0)
         {
             rec.write_keys.assign(desc.writes, desc.writes + desc.write_count);
         }
+
         if (desc.reads != nullptr && desc.read_count > 0)
         {
             rec.read_keys.assign(desc.reads, desc.reads + desc.read_count);
         }
+
         if (desc.excludes != nullptr && desc.exclude_count > 0)
         {
             rec.exclude_keys.assign(desc.excludes, desc.excludes + desc.exclude_count);
         }
+
         if (desc.depends_on != nullptr && desc.depends_on_count > 0)
         {
             rec.depends_on_keys.assign(desc.depends_on, desc.depends_on + desc.depends_on_count);
@@ -126,6 +141,7 @@ namespace ecs
         {
             return Result<SystemId>::err(EStatus::NotFound);
         }
+
         for (const Impl::SystemRecord& rec : impl_->systems_)
         {
             if (rec.key == type_key)
@@ -133,7 +149,7 @@ namespace ecs
                 return Result<SystemId>::ok(rec.id);
             }
         }
+
         return Result<SystemId>::err(EStatus::NotFound);
     }
-
 } // namespace ecs
