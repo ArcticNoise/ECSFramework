@@ -375,8 +375,10 @@ namespace ecs
         ThreadFrame* push_thread_frame();
         void pop_thread_frame();
         [[nodiscard]] ThreadFrame* thread_frame() const;
+        [[nodiscard]] static ThreadFrame* current_thread_frame();
         [[nodiscard]] Commands* active_commands(Commands* fallback) const;
         static std::deque<ThreadSlot>& thread_slots();
+        static std::vector<ThreadFrame*>& thread_frame_stack();
 
         void refresh_store_infos()
         {

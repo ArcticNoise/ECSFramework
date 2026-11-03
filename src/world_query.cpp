@@ -62,7 +62,7 @@ namespace ecs
 
     void World::note_status(EStatus status, const char* message) const
     {
-        if (Impl::ThreadFrame* frame = impl_->thread_frame())
+        if (Impl::ThreadFrame* frame = Impl::current_thread_frame())
         {
             if (frame->access_status != nullptr && *frame->access_status == EStatus::Ok)
             {
@@ -90,7 +90,7 @@ namespace ecs
 
     void World::note_query_success() const
     {
-        if (impl_->in_update_)
+        if (Impl::current_thread_frame() != nullptr || impl_->in_update_)
         {
             return;
         }

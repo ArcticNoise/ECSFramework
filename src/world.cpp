@@ -8,27 +8,42 @@ namespace ecs
         return slots;
     }
 
+    std::vector<World::Impl::ThreadFrame*>& World::Impl::thread_frame_stack()
+    {
+        thread_local std::vector<ThreadFrame*> stack;
+        return stack;
+    }
+
     World::Impl::ThreadFrame* World::Impl::push_thread_frame()
     {
         auto& slots = thread_slots();
+        ThreadFrame* frame = nullptr;
 
         for (ThreadSlot& slot : slots)
         {
             if (slot.impl == this)
             {
                 slot.stack.emplace_back();
-                return &slot.stack.back();
+                frame = &slot.stack.back();
+                break;
             }
         }
 
-        slots.push_back(ThreadSlot{this, {}});
-        slots.back().stack.emplace_back();
-        return &slots.back().stack.back();
+        if (frame == nullptr)
+        {
+            slots.push_back(ThreadSlot{this, {}});
+            slots.back().stack.emplace_back();
+            frame = &slots.back().stack.back();
+        }
+
+        thread_frame_stack().push_back(frame);
+        return frame;
     }
 
     void World::Impl::pop_thread_frame()
     {
         auto& slots = thread_slots();
+        ThreadFrame* popped = nullptr;
 
         for (auto it = slots.begin(); it != slots.end(); ++it)
         {
@@ -39,6 +54,7 @@ namespace ecs
 
             if (!it->stack.empty())
             {
+                popped = &it->stack.back();
                 it->stack.pop_back();
             }
 
@@ -47,7 +63,29 @@ namespace ecs
                 slots.erase(it);
             }
 
+            break;
+        }
+
+        if (popped == nullptr)
+        {
             return;
+        }
+
+        auto& stack = thread_frame_stack();
+
+        if (!stack.empty() && stack.back() == popped)
+        {
+            stack.pop_back();
+            return;
+        }
+
+        for (auto it = stack.begin(); it != stack.end(); ++it)
+        {
+            if (*it == popped)
+            {
+                stack.erase(it);
+                return;
+            }
         }
     }
 
@@ -64,6 +102,18 @@ namespace ecs
         }
 
         return nullptr;
+    }
+
+    World::Impl::ThreadFrame* World::Impl::current_thread_frame()
+    {
+        auto& stack = thread_frame_stack();
+
+        if (stack.empty())
+        {
+            return nullptr;
+        }
+
+        return stack.back();
     }
 
     World::Commands* World::Impl::active_commands(Commands* fallback) const

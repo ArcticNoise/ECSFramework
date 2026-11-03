@@ -418,3 +418,95 @@ TEST(Parallel, SingletonQueryTermIsReportedWithoutSharedStatus)
     EXPECT_EQ(many.late_runs, one.late_runs);
     EXPECT_EQ(many.frame, one.frame);
 }
+
+namespace
+{
+    struct ACrossWorldQuery
+    {
+        static constexpr const char* ecs_name = "ACrossWorldQuery";
+        using Reads = ecs::Reads<ParP>;
+        inline static ecs::World* other = nullptr;
+
+        void update(ecs::SystemContext&)
+        {
+            static_cast<void>(other->query<ParClock>().count());
+            static_cast<void>(other->query<const ParP>().count());
+        }
+    };
+
+    struct BCrossWorldQuery
+    {
+        static constexpr const char* ecs_name = "BCrossWorldQuery";
+        using Reads = ecs::Reads<ParQ>;
+        inline static ecs::World* other = nullptr;
+
+        void update(ecs::SystemContext&)
+        {
+            static_cast<void>(other->query<ParClock>().count());
+            static_cast<void>(other->query<const ParP>().count());
+        }
+    };
+
+    struct CrossWorldQueryResult
+    {
+        ecs::EStatus update = ecs::EStatus::Internal;
+        ecs::EStatus status = ecs::EStatus::Internal;
+        std::string error;
+        ecs::EStatus other_status = ecs::EStatus::Internal;
+        std::string other_error;
+    };
+
+    CrossWorldQueryResult run_cross_world_query(std::uint32_t threads)
+    {
+        ecs::World other;
+        static_cast<void>(other.register_component<ParClock>());
+        static_cast<void>(other.register_component<ParP>());
+        static_cast<void>(other.build());
+        static_cast<void>(other.set_singleton<ParClock>({1.f}));
+        const ecs::Entity kept = other.create();
+        static_cast<void>(other.add<ParP>(kept, {7}));
+        static_cast<void>(other.query<ParClock>().count());
+
+        ACrossWorldQuery::other = &other;
+        BCrossWorldQuery::other = &other;
+
+        ecs::WorldConfig cfg{};
+        cfg.thread_count = threads;
+        ecs::World home(cfg);
+        static_cast<void>(home.register_component<ParP>());
+        static_cast<void>(home.register_component<ParQ>());
+        static_cast<void>(home.register_system<BCrossWorldQuery>());
+        static_cast<void>(home.register_system<ACrossWorldQuery>());
+        static_cast<void>(home.build());
+        const ecs::Entity p = home.create();
+        const ecs::Entity q = home.create();
+        static_cast<void>(home.add<ParP>(p, {1}));
+        static_cast<void>(home.add<ParQ>(q, {2}));
+
+        CrossWorldQueryResult out;
+        out.update = home.update(0.016f);
+        out.status = home.last_status();
+        out.error = home.last_error() != nullptr ? home.last_error() : "";
+        out.other_status = other.last_status();
+        out.other_error = other.last_error() != nullptr ? other.last_error() : "";
+        return out;
+    }
+} // namespace
+
+TEST(Parallel, CrossWorldQueryDoesNotWriteSharedStatus)
+{
+    const CrossWorldQueryResult one = run_cross_world_query(1);
+    const CrossWorldQueryResult many = run_cross_world_query(4);
+
+    EXPECT_EQ(one.update, ecs::EStatus::IsSingleton);
+    EXPECT_EQ(one.status, ecs::EStatus::IsSingleton);
+    EXPECT_EQ(one.error, "ACrossWorldQuery IsSingleton");
+    EXPECT_EQ(one.other_status, ecs::EStatus::IsSingleton);
+    EXPECT_EQ(one.other_error, "IsSingleton");
+
+    EXPECT_EQ(many.update, one.update);
+    EXPECT_EQ(many.status, one.status);
+    EXPECT_EQ(many.error, one.error);
+    EXPECT_EQ(many.other_status, one.other_status);
+    EXPECT_EQ(many.other_error, one.other_error);
+}
