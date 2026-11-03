@@ -325,6 +325,11 @@ namespace ecs
 
     EStatus World::update(float dt)
     {
+        if (reject_foreign_system())
+        {
+            return EStatus::AccessConflict;
+        }
+
         impl_->dt_ = dt;
 
         if (!impl_->built_)
@@ -430,13 +435,6 @@ namespace ecs
                 for (const ModifiedMark& m : rec.modified)
                 {
                     impl_->modified_.push_back(m);
-
-                    if (m.entity.index != 0 && m.entity.index < impl_->locations_.size() &&
-                        impl_->pool_.alive(m.entity))
-                    {
-                        const Impl::Location& loc = impl_->locations_[m.entity.index];
-                        impl_->store_.set_dirty(loc.archetype, loc.row, true);
-                    }
                 }
 
                 rec.modified.clear();
@@ -468,11 +466,17 @@ namespace ecs
 
         impl_->stripping_ = true;
         ++impl_->defer_observer_drain_;
-        impl_->strip_one_frame(*this);
+        const EStatus strip_status = impl_->strip_one_frame(*this);
         --impl_->defer_observer_drain_;
         drain_status = drain_observers();
         impl_->stripping_ = false;
         impl_->in_update_ = false;
+
+        if (strip_status != EStatus::Ok)
+        {
+            impl_->last_status_ = strip_status;
+            return strip_status;
+        }
 
         if (drain_status != EStatus::Ok)
         {

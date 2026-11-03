@@ -1,6 +1,6 @@
 # ECSFramework Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Implement a deterministic archetype ECS (C++20, CMake, Google Test) with Early/Update/Late phases, a parallel scheduler, OneFrame/singleton, observers, and delivery as a CMake package.
 
@@ -56,7 +56,7 @@ Created as tasks need them (not as empty placeholders ahead of time). Header nam
 - Consumes: nothing
 - Produces: target `ECSFramework` (alias `ECSFramework::ECSFramework`), executable `ecs_tests`, CTest discovery
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```cpp
 // tests/test_smoke.cpp
@@ -73,7 +73,7 @@ TEST(Smoke, LibraryLinksAndNamespaceExists) {
 #pragma once
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -82,7 +82,7 @@ cmake --build build --config Debug
 
 Expected: compile error `kLibraryName` is not a member of `ecs`.
 
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 `.gitignore` and `tools/githooks/pre-commit` already exist — do not overwrite them.
 
@@ -159,7 +159,7 @@ namespace ecs
 
 `tests/CMakeLists.txt`: FetchContent googletest **GIT_TAG v1.15.2**, `gtest_force_shared_crt ON`, executable `ecs_tests` linking `ECSFramework` + `GTest::gtest_main`, `gtest_discover_tests`, MSVC `/W4 /WX` on our test sources only.
 
-- [ ] **Step 4: Run tests and make sure they pass**
+- [x] **Step 4: Run tests and make sure they pass**
 
 ```powershell
 cmake --build build --config Debug
@@ -169,7 +169,7 @@ ctest --test-dir build -C Debug --output-on-failure
 
 Expected: PASS, `ecs_tests` binary exists.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add CMakeLists.txt include/ecs/ecs.hpp src/world.cpp tests
@@ -192,7 +192,7 @@ git commit -m "build: CMake library skeleton and Google Test smoke"
 - Consumes: Task 1 targets
 - Produces: `ecs::EStatus`, `ecs::Result<T>`, `ecs::Entity`, `ecs::kNullEntity`, id aliases, `ecs::EPhase`, `ecs::WorldConfig` — signatures **exactly** as in `docs/design.md`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```cpp
 #include <gtest/gtest.h>
@@ -250,17 +250,17 @@ TEST(WorldConfig, DefaultsMatchSpec) {
 }
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Expected: missing headers / missing types.
 
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 Implement the types **literally** from "Core types" and "Error policy" in `docs/design.md`. `Result<T>` is value-or-status. `message()` returns `const char*` (empty string when there is none). Do not use exceptions.
 
-- [ ] **Step 4: Run tests — PASS**
+- [x] **Step 4: Run tests — PASS**
 
-- [ ] **Step 5: Commit** `feat: add EStatus, Entity, EPhase, WorldConfig`
+- [x] **Step 5: Commit** `feat: add EStatus, Entity, EPhase, WorldConfig`
 
 ---
 
@@ -295,9 +295,9 @@ public:
 };
 ```
 
-`create()` returns `kNullEntity` when full. Index 0 is never issued. `max_entities == 0` still constructs, but `create()` is always null. The spec does **not** say `max_entities == 0` is rejected: a constructor cannot return `EStatus` without exceptions, so it must not rewrite the config into a valid one. When `max_entities < 1`, `create()` is always null and `config().max_entities` stays as given; test `MaxEntitiesZeroRejectsCreate`. When `max_entities == 1`, live entities are 0 (only slot 0).
+`create()` returns `kNullEntity` when full. Index 0 is never issued. `max_entities == 0` still constructs, but `create()` is always null. The spec does **not** say `max_entities == 0` is rejected: a constructor cannot return `EStatus` without exceptions, so it must not rewrite the config into a valid one. When `max_entities < 1`, `create()` is always null and `config().max_entities` stays as given; test `CapacityZeroAndOne`. When `max_entities == 1`, live entities are 0 (only slot 0).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```cpp
 TEST(EntityPool, EmptyWorldHasNoLiving) {
@@ -350,13 +350,13 @@ TEST(EntityPool, DestroyNullIsInvalid) {
 }
 ```
 
-- [ ] **Step 2: FAIL** (World entity API missing)
+- [x] **Step 2: FAIL** (World entity API missing)
 
-- [ ] **Step 3: Implement** `EntityPool` as a free-list of indices 1..max-1, generation array. `World` pimpl or direct member in `src/`. Move special members defined in cpp.
+- [x] **Step 3: Implement** `EntityPool` as a free-list of indices 1..max-1, generation array. `World` pimpl or direct member in `src/`. Move special members defined in cpp.
 
-- [ ] **Step 4: PASS**
+- [x] **Step 4: PASS**
 
-- [ ] **Step 5: Commit** `feat: generational entity pool`
+- [x] **Step 5: Commit** `feat: generational entity pool`
 
 ---
 
@@ -488,10 +488,10 @@ TEST(ComponentRegistry, OneFrameAndSingletonFlags) {
 
 Add `World::component_id<T>() -> Result<ComponentTypeId>` (`NotFound` before `build()`).
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Implement registry in src, public API on World**
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: component registry with name-sorted ids`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Implement registry in src, public API on World**
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: component registry with name-sorted ids`
 
 ---
 
@@ -514,7 +514,7 @@ Add `World::component_id<T>() -> Result<ComponentTypeId>` (`NotFound` before `bu
   - `entity_at(ArchetypeId, row)`
   - empty signature archetype id 0 exists after init
 
-- [ ] **Step 1: Failing tests** (through the internal API, not through World):
+- [x] **Step 1: Failing tests** (through the internal API, not through World):
 
 ```cpp
 TEST(Archetype, EmptySignatureExists) {
@@ -545,10 +545,10 @@ TEST(Archetype, SoAColumnsAligned16) {
 
 Write the exact test bodies against the real `detail` API, which the agent fixes in `src/archetype.hpp` in this same step **before** the cpp: header + tests first, then cpp.
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Implement chunks**: header + entity column + per-component columns + dirty bitset bytes. Capacity computed so `header + entities + sum(align_up(cap*size)) + dirty_bits <= chunk_bytes`. If that cap would be 0, still allocate cap=1 (chunk may exceed `chunk_bytes` in that degenerate case) — test this.
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: archetype graph and SoA chunks`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Implement chunks**: header + entity column + per-component columns + dirty bitset bytes. Capacity computed so `header + entities + sum(align_up(cap*size)) + dirty_bits <= chunk_bytes`. If that cap would be 0, still allocate cap=1 (chunk may exceed `chunk_bytes` in that degenerate case) — test this.
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: archetype graph and SoA chunks`
 
 ---
 
@@ -562,7 +562,7 @@ Write the exact test bodies against the real `detail` API, which the agent fixes
 - Consumes: Tasks 3–5
 - Produces: `add/set/remove/has/get/get_mut` as in spec. Structural ops **immediate** (command buffer — Task 9). `get`/`get_mut` on a stale entity → nullptr, not UB. `add` of an existing component → `AlreadyExists`. `remove` of a missing component → `NotFound`. Singleton type on an entity → `IsSingleton`. Unregistered type → `InvalidComponent`. `get_mut` marks dirty (dirty is consumed in Task 14; a public `is_modified<T>(Entity)` test hook is enough here, and it is **not** part of the public API — not `#ifdef ECS_TESTING`, and not a test-only friend. Decision: do not put `bool World::was_mutated<T>(Entity) const` on the public API. The test checks that `get_mut` returns a pointer whose write is visible to the next `get`. Test dirty bits in Task 14.)
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```cpp
 struct Position { float x, y, z; };
@@ -635,10 +635,10 @@ TEST(WorldComponents, DestroyRemovesComponents) {
 }
 ```
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Wire World to ArchetypeStore.** Record entity→(archetype,row) map as a dense array indexed by `EntityIndex`.
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: world component add/remove via archetypes`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Wire World to ArchetypeStore.** Record entity→(archetype,row) map as a dense array indexed by `EntityIndex`.
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: world component add/remove via archetypes`
 
 ---
 
@@ -667,7 +667,7 @@ Access rules from the spec: `T` write, `const T` read, `Exclude<T>` filter. A si
 
 Order: archetype id ascending, row ascending.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```cpp
 TEST(Query, EmptyWorld) {
@@ -699,10 +699,10 @@ TEST(Query, ConstDoesNotNeedMut) {
 }
 ```
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Implement query cache keyed by sorted read/write/exclude id lists.** Invalidate on new archetype.
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: typed queries over archetypes`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Implement query cache keyed by sorted read/write/exclude id lists.** Invalidate on new archetype.
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: typed queries over archetypes`
 
 ---
 
@@ -714,7 +714,7 @@ TEST(Query, ConstDoesNotNeedMut) {
 
 **Interfaces:** `set_singleton` / `remove_singleton` / `has_singleton` / `singleton` / `singleton_mut` from the spec.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```cpp
 struct Time { float dt; };
@@ -758,10 +758,10 @@ TEST(Singleton, QueryReportsIsSingleton) {
 }
 ```
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Store singletons in a dense array by ComponentTypeId, not in archetypes.**
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: singleton components`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Store singletons in a dense array by ComponentTypeId, not in archetypes.**
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: singleton components`
 
 ---
 
@@ -795,10 +795,10 @@ TEST(CommandBuffer, DestroyInvalidatesLaterAddOnSameHandle) {
 
 `tests` include `src/` private header.
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Implement CommandBuffer ops: Create, Destroy, Add(bytes+type), Remove(type), SetSingleton, RemoveSingleton.** Playback applies to World immediately-mode internals.
-- [ ] **Step 4: PASS** plus `TEST(WorldUpdate, EmptyIncrementsFrame)`
-- [ ] **Step 5: Commit** `feat: command buffer and empty world.update`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Implement CommandBuffer ops: Create, Destroy, Add(bytes+type), Remove(type), SetSingleton, RemoveSingleton.** Playback applies to World immediately-mode internals.
+- [x] **Step 4: PASS** plus `TEST(WorldUpdate, EmptyIncrementsFrame)`
+- [x] **Step 5: Commit** `feat: command buffer and empty world.update`
 
 ---
 
@@ -810,7 +810,7 @@ TEST(CommandBuffer, DestroyInvalidatesLaterAddOnSameHandle) {
 
 **Interfaces:** after all systems (none yet) and before `frame++`, strip every OneFrame component and OneFrame singleton. Order: `ComponentTypeId` ascending, then entity index ascending.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```cpp
 struct Hit { int dmg; };
@@ -856,10 +856,10 @@ TEST(OneFrame, ZeroEntitiesNoCrash) {
 
 Observers for OneFrame are Task 14; this task only strips.
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Implement strip in update()**
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: OneFrame component stripping`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Implement strip in update()**
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: OneFrame component stripping`
 
 ---
 
@@ -910,7 +910,7 @@ In tests, `static constexpr const char* ecs_name = "EarlySys";`.
 
 EPhase order: append markers to an array when the system runs.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```cpp
 TEST(Systems, PhaseOrderEarlyUpdateLate) {
@@ -940,10 +940,10 @@ TEST(Systems, StructuralCreateDeferredUntilAfterSystem) {
 
 Deferral test: `living_count()` during `update`, read from the system through `ctx.world().living_count()`, sees the pre-playback count. Lock that in the test.
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Implement serial scheduler by phase, command merge after each system (wave size 1). Parallel — Task 13.**
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: systems and Early/Update/Late phases`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Implement serial scheduler by phase, command merge after each system (wave size 1). Parallel — Task 13.**
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: systems and Early/Update/Late phases`
 
 ---
 
@@ -955,7 +955,7 @@ Deferral test: `living_count()` during `update`, read from the system through `c
 
 **Interfaces:** `DependsOn<Other...>`. `build()` / `update` → `CycleDetected`. `Result`/`EStatus` message: `"A -> B -> C -> A"`. Add `const char* World::last_error() const`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```cpp
 TEST(Deps, ExplicitRunsBefore) {
@@ -994,10 +994,10 @@ TEST(Deps, UnregisteredDependsOnIsInvalidSystem) {
 
 Cycle normalization: start the string at the lexicographically smallest name on the cycle, then follow edges. Tests depend on this rule — record it in `docs/design.md` in one sentence if it is not there yet (add it to the design; it is a contract clarification).
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Kahn per phase; leftover → reconstruct cycle.** A dummy barrier is unnecessary: phases are separate, plus a check of an Early←Late edge.
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: system dependency DAG and cycle reporting`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Kahn per phase; leftover → reconstruct cycle.** A dummy barrier is unnecessary: phases are separate, plus a check of an Early←Late edge.
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: system dependency DAG and cycle reporting`
 
 ---
 
@@ -1015,7 +1015,7 @@ Cycle normalization: start the string at the lexicographically smallest name on 
 - Thread pool: N workers. A wave with 1 system does not spawn extra synchronization, and the result is the same.
 - `state_hash()` — implement in this task if it does not exist yet.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```cpp
 TEST(Parallel, IndependentSystemsSameHash1AndNThreads) {
@@ -1052,10 +1052,10 @@ TEST(StateHash, ComponentBytesChangeHash) {
 
 Add `EStatus::AccessConflict` to `EStatus.hpp` and to the spec table.
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Implement greedy waves (spec scheduler algorithm step 5). Thread pool with packed task array, join after wave. Per-world thread-local command buffers merged by SystemId.** No `rand`. Hash: FNV-1a 64 as in the spec.
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: parallel waves with deterministic hashes`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Implement greedy waves (spec scheduler algorithm step 5). Thread pool with packed task array, join after wave. Per-world thread-local command buffers merged by SystemId.** No `rand`. Hash: FNV-1a 64 as in the spec.
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: parallel waves with deterministic hashes`
 
 ---
 
@@ -1068,7 +1068,7 @@ Add `EStatus::AccessConflict` to `EStatus.hpp` and to the spec table.
 
 **Interfaces:** as in the spec. Destroy: the entity is alive during every OnRemoved, and the generation bumps after. OnModified does not fire on add. OneFrame strip fires OnRemoved.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```cpp
 TEST(Observer, OnAddedFiresAfterAdd) {}
@@ -1085,10 +1085,10 @@ TEST(Observer, ZeroObserversNoCostPath) {}
 
 Each TEST has a full body: register components, attach a lambda that pushes into a `vector`, compare.
 
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Dirty bitset drain after each wave; structural events after command playback. Recursive drain with ceiling 1'000'000.**
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: component add/modify/remove observers`
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Dirty bitset drain after each wave; structural events after command playback. Recursive drain with ceiling 1'000'000.**
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: component add/modify/remove observers`
 
 ---
 
@@ -1130,11 +1130,11 @@ Additionally, one macro that generates the using-aliases:
 
 Do not grow the macro into a DSL. v1 canon: `ECS_COMPONENT*` (already present) + `ECS_SYSTEM_NAME` + typed `using` members. Check that a system declared with the macro registers and lands in the schedule.
 
-- [ ] **Step 1: Failing test** — a system declared with the macro runs in Late and `DependsOn` another system.
-- [ ] **Step 2: FAIL**
-- [ ] **Step 3: Implement macros, no static constructors**
-- [ ] **Step 4: PASS**
-- [ ] **Step 5: Commit** `feat: registration macros for components and systems`
+- [x] **Step 1: Failing test** — a system declared with the macro runs in Late and `DependsOn` another system.
+- [x] **Step 2: FAIL**
+- [x] **Step 3: Implement macros, no static constructors**
+- [x] **Step 4: PASS**
+- [x] **Step 5: Commit** `feat: registration macros for components and systems`
 
 ---
 

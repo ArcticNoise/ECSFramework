@@ -10,6 +10,8 @@
 
 namespace ecs::detail
 {
+    [[nodiscard]] bool in_pool_worker();
+
     class ThreadPool
     {
     public:

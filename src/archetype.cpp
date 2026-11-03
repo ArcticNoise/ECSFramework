@@ -511,39 +511,137 @@ namespace ecs::detail
         return chunks[chunk_index].count();
     }
 
-    void ArchetypeStore::set_dirty(ArchetypeId id, std::uint32_t row, bool value)
+    std::uint32_t ArchetypeStore::component_index(ArchetypeId id, ComponentTypeId type) const
+    {
+        if (id >= archetypes_.size())
+        {
+            return 0xffffffffu;
+        }
+
+        const std::vector<ComponentTypeId>& signature = archetypes_[id].signature;
+        const auto it = std::lower_bound(signature.begin(), signature.end(), type);
+
+        if (it == signature.end() || *it != type)
+        {
+            return 0xffffffffu;
+        }
+
+        return static_cast<std::uint32_t>(it - signature.begin());
+    }
+
+    std::uint32_t ArchetypeStore::component_size(ArchetypeId id,
+                                                 std::uint32_t component_index) const
+    {
+        if (id >= archetypes_.size() || component_index >= archetypes_[id].components.size())
+        {
+            return 0;
+        }
+
+        return archetypes_[id].components[component_index].size;
+    }
+
+    const Entity* ArchetypeStore::chunk_entities(ArchetypeId id,
+                                                 std::uint32_t chunk,
+                                                 std::uint32_t& count) const
+    {
+        count = 0;
+
+        if (id >= archetypes_.size() || chunk >= archetypes_[id].chunks.size())
+        {
+            return nullptr;
+        }
+
+        const Chunk& chunk_ref = archetypes_[id].chunks[chunk];
+        count = chunk_ref.count();
+        return chunk_ref.entities();
+    }
+
+    void* ArchetypeStore::chunk_column(ArchetypeId id,
+                                       std::uint32_t chunk,
+                                       std::uint32_t component_index)
+    {
+        if (id >= archetypes_.size() || chunk >= archetypes_[id].chunks.size())
+        {
+            return nullptr;
+        }
+
+        return archetypes_[id].chunks[chunk].column_at(component_index);
+    }
+
+    std::uint32_t ArchetypeStore::prepare_append_space(ArchetypeId id)
+    {
+        if (id >= archetypes_.size())
+        {
+            return 0;
+        }
+
+        Archetype& archetype = archetypes_[id];
+
+        if (archetype.chunk_capacity == 0)
+        {
+            return 0;
+        }
+
+        if (archetype.chunks.empty() || archetype.chunks.back().count() >= archetype.chunk_capacity)
+        {
+            const ComponentInfo* comps =
+                archetype.components.empty() ? nullptr : archetype.components.data();
+            archetype.chunks.emplace_back(chunk_bytes_, comps, archetype.components.size());
+        }
+
+        const std::uint32_t used = archetype.chunks.back().count();
+
+        if (used >= archetype.chunk_capacity)
+        {
+            return 0;
+        }
+
+        return archetype.chunk_capacity - used;
+    }
+
+    std::uint32_t ArchetypeStore::append_copied(ArchetypeId id,
+                                                const Entity* entities,
+                                                std::uint32_t n,
+                                                const std::uint32_t* dst_indices,
+                                                const void* const* src_columns,
+                                                const std::uint32_t* sizes,
+                                                std::size_t map_count)
+    {
+        if (id >= archetypes_.size() || archetypes_[id].chunks.empty())
+        {
+            return 0;
+        }
+
+        Archetype& archetype = archetypes_[id];
+        Chunk& chunk = archetype.chunks.back();
+        const std::uint32_t local =
+            chunk.append_mapped(entities, n, dst_indices, src_columns, sizes, map_count);
+        const auto chunk_index = static_cast<std::uint32_t>(archetype.chunks.size() - 1);
+        return chunk_index * archetype.chunk_capacity + local;
+    }
+
+    void ArchetypeStore::discard_suffix(ArchetypeId id, std::uint32_t chunk, std::uint32_t n)
+    {
+        if (id >= archetypes_.size() || chunk >= archetypes_[id].chunks.size())
+        {
+            return;
+        }
+
+        archetypes_[id].chunks[chunk].discard_suffix(n);
+    }
+
+    void ArchetypeStore::trim_empty_chunks(ArchetypeId id)
     {
         if (id >= archetypes_.size())
         {
             return;
         }
 
-        Archetype& archetype = archetypes_[id];
+        std::vector<Chunk>& chunks = archetypes_[id].chunks;
 
-        if (archetype.chunk_capacity == 0 || archetype.chunks.empty())
+        while (chunks.size() > 1 && chunks.back().count() == 0)
         {
-            return;
-        }
-
-        const std::uint32_t chunk_index = row / archetype.chunk_capacity;
-        const std::uint32_t local = row % archetype.chunk_capacity;
-
-        if (chunk_index >= archetype.chunks.size())
-        {
-            return;
-        }
-
-        archetype.chunks[chunk_index].set_dirty(local, value);
-    }
-
-    void ArchetypeStore::clear_all_dirty()
-    {
-        for (Archetype& archetype : archetypes_)
-        {
-            for (Chunk& chunk : archetype.chunks)
-            {
-                chunk.clear_dirty();
-            }
+            chunks.pop_back();
         }
     }
 } // namespace ecs::detail

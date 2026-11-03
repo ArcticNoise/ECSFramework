@@ -103,6 +103,8 @@ Outside `update()`, structural changes inside `query().each()` (including a nest
 
 A singleton used as a query term matches nothing. Outside a system, `last_status()` is `IsSingleton` and `last_error()` is `"IsSingleton"`. While any system is running on the thread, that failure is stored on the innermost system's slot, even if the query is against another `World`. `update()` returns `IsSingleton`, `last_status()` is `IsSingleton`, and `last_error()` is `"<SystemName> IsSingleton"`. A successful query in that situation does not write any world's shared `last_status()` / `last_error()`. Use `singleton` / `set_singleton` instead. Command buffers, modified marks, excludes, and these access checks are per `World` on the calling thread. A system of world A that mutates world B does not write into A's buffer, and it does not write B's shared status fields either.
 
+On the thread that called `update`, a system may `each` and mutate another `World`. The target's own thread frame is used, so the caller's excludes and deferred commands do not apply there. From a pool worker those same calls (`each`, `get_mut`, `singleton_mut`, `create` / `destroy`, `add` / `set` / `remove`, singleton set/remove, `observer`, `update`) do not touch the other world's command buffer or observer queues. `each` does not run. `get_mut`, `singleton_mut`, and `create` yield null. The status APIs return `EStatus::AccessConflict`, stored on the running system's slot. `last_error()` is `"<SystemName> cross-world"`. Later waves, OneFrame stripping, and `frame++` are skipped. `count` may still read. A singleton query still reports `IsSingleton` on that slot.
+
 ## Codegen
 
 Header macros plus **one** generated translation unit. Not static constructors in headers.
@@ -133,7 +135,7 @@ world.observer<ecs::OnRemoved<Health>>(...);
 - `OnAdded` / `OnRemoved`: after structural playback, before the next wave. Destroy still has the entity alive for `OnRemoved`; generation bumps after those callbacks.
 - `OnModified`: after the producing wave. Add is `OnAdded` only. Mutable `T&` from `each` / `get_mut` / `set` marks modified; merely matching a write query does not.
 - Lambda observers run in `observer()` call order (part of the API sequence). Must not register systems. Structural commands they enqueue are deferred.
-- **OneFrame**: visible after the adding wave in this `update()`, including Late. Stripped after all Late systems and observers, before `frame++`. `OnRemoved` fires. Adding OneFrame during cleanup is illegal.
+- **OneFrame**: visible after the adding wave in this `update()`, including Late. Stripped after all Late systems and observers, before `frame++`, by moving whole archetype row ranges (not one entity at a time). `OnRemoved` fires in component-id order, then entity order. Adding OneFrame during cleanup is illegal (`Internal` on that call). A failed strip is `update()`'s status.
 
 ## Determinism
 

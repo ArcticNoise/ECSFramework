@@ -38,12 +38,24 @@ namespace ecs::detail
         void erase_swap(std::uint32_t row);
 
         [[nodiscard]] Entity entity_at(std::uint32_t row) const;
+        [[nodiscard]] Entity* entities();
+        [[nodiscard]] const Entity* entities() const;
         [[nodiscard]] void* column(ComponentTypeId type);
         [[nodiscard]] const void* column(ComponentTypeId type) const;
+        [[nodiscard]] void* column_at(std::size_t index);
+        [[nodiscard]] const void* column_at(std::size_t index) const;
+        [[nodiscard]] std::uint32_t column_size(std::size_t index) const;
+        [[nodiscard]] std::size_t column_count() const;
 
-        void set_dirty(std::uint32_t row, bool value);
-        [[nodiscard]] bool is_dirty(std::uint32_t row) const;
-        void clear_dirty();
+        // Copies `n` entities and the mapped columns onto the tail. Returns the local index
+        // of the first appended row. `n` must fit in the free tail.
+        std::uint32_t append_mapped(const Entity* src_entities,
+                                    std::uint32_t n,
+                                    const std::uint32_t* column_indices,
+                                    const void* const* src_columns,
+                                    const std::uint32_t* sizes,
+                                    std::size_t map_count);
+        void discard_suffix(std::uint32_t n);
 
     private:
         struct AlignedDeleter
@@ -68,6 +80,5 @@ namespace ecs::detail
         std::vector<void*> columns_;
         std::vector<ComponentTypeId> types_;
         std::vector<std::uint32_t> sizes_;
-        std::uint8_t* dirty_ = nullptr;
     };
 } // namespace ecs::detail

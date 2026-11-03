@@ -8,6 +8,16 @@ namespace ecs
                                  void (*invoke)(void*, Entity, const void*),
                                  void (*destroy)(void*))
     {
+        if (reject_foreign_system())
+        {
+            if (destroy != nullptr && fn != nullptr)
+            {
+                destroy(fn);
+            }
+
+            return EStatus::AccessConflict;
+        }
+
         if (fn == nullptr || invoke == nullptr || destroy == nullptr)
         {
             if (destroy != nullptr && fn != nullptr)
@@ -93,8 +103,6 @@ namespace ecs
             }
         }
 
-        const Impl::Location& loc = impl_->locations_[entity.index];
-        impl_->store_.set_dirty(loc.archetype, loc.row, true);
         impl_->modified_.push_back(mark);
     }
 
@@ -279,7 +287,6 @@ namespace ecs
                 }
 
                 impl_->current_commands_ = nullptr;
-                impl_->store_.clear_all_dirty();
 
                 if (st != EStatus::Ok)
                 {

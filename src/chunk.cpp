@@ -37,7 +37,6 @@ namespace
         std::uint32_t capacity = 0;
         std::size_t bytes = 0;
         std::size_t entity_offset = 0;
-        std::size_t dirty_offset = 0;
         std::vector<std::size_t> column_offsets;
     };
 
@@ -62,8 +61,6 @@ namespace
             offset += static_cast<std::size_t>(cap) * components[i].size;
         }
 
-        layout.dirty_offset = offset;
-        offset += (static_cast<std::size_t>(cap) + 7) / 8;
         layout.bytes = offset;
         return layout;
     }
@@ -95,29 +92,6 @@ namespace
         }
 
         return lo;
-    }
-
-    void set_bit(std::uint8_t* bits, std::uint32_t row, bool value)
-    {
-        const std::uint32_t byte_index = row / 8;
-        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (row % 8));
-
-        if (value)
-        {
-            bits[byte_index] = static_cast<std::uint8_t>(bits[byte_index] | mask);
-        }
-        else
-        {
-            bits[byte_index] =
-                static_cast<std::uint8_t>(bits[byte_index] & static_cast<std::uint8_t>(~mask));
-        }
-    }
-
-    [[nodiscard]] bool get_bit(const std::uint8_t* bits, std::uint32_t row)
-    {
-        const std::uint32_t byte_index = row / 8;
-        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (row % 8));
-        return (bits[byte_index] & mask) != 0;
     }
 } // namespace
 
@@ -152,7 +126,6 @@ namespace ecs::detail
 
         std::byte* base = data_.get();
         entities_ = reinterpret_cast<Entity*>(base + layout.entity_offset);
-        dirty_ = reinterpret_cast<std::uint8_t*>(base + layout.dirty_offset);
         capacity_ = layout.capacity;
         count_ = 0;
 
@@ -182,7 +155,6 @@ namespace ecs::detail
     {
         const std::uint32_t row = count_;
         entities_[row] = entity;
-        set_bit(dirty_, row, false);
         ++count_;
         return row;
     }
@@ -214,8 +186,6 @@ namespace ecs::detail
                             bytes + static_cast<std::size_t>(last) * size,
                             size);
             }
-
-            set_bit(dirty_, row, get_bit(dirty_, last));
         }
 
         --count_;
@@ -229,6 +199,16 @@ namespace ecs::detail
         }
 
         return entities_[row];
+    }
+
+    Entity* Chunk::entities()
+    {
+        return entities_;
+    }
+
+    const Entity* Chunk::entities() const
+    {
+        return entities_;
     }
 
     void* Chunk::column(ComponentTypeId type)
@@ -249,33 +229,86 @@ namespace ecs::detail
         return nullptr;
     }
 
-    void Chunk::set_dirty(std::uint32_t row, bool value)
+    void* Chunk::column_at(std::size_t index)
     {
-        if (dirty_ == nullptr || row >= count_)
+        return const_cast<void*>(static_cast<const Chunk*>(this)->column_at(index));
+    }
+
+    const void* Chunk::column_at(std::size_t index) const
+    {
+        if (index >= columns_.size())
         {
+            return nullptr;
+        }
+
+        return columns_[index];
+    }
+
+    std::uint32_t Chunk::column_size(std::size_t index) const
+    {
+        if (index >= sizes_.size())
+        {
+            return 0;
+        }
+
+        return sizes_[index];
+    }
+
+    std::size_t Chunk::column_count() const
+    {
+        return columns_.size();
+    }
+
+    std::uint32_t Chunk::append_mapped(const Entity* src_entities,
+                                       std::uint32_t n,
+                                       const std::uint32_t* column_indices,
+                                       const void* const* src_columns,
+                                       const std::uint32_t* sizes,
+                                       std::size_t map_count)
+    {
+        const std::uint32_t local = count_;
+
+        if (n == 0 || src_entities == nullptr)
+        {
+            return local;
+        }
+
+        std::memcpy(entities_ + local, src_entities, static_cast<std::size_t>(n) * sizeof(Entity));
+
+        for (std::size_t i = 0; i < map_count; ++i)
+        {
+            const std::uint32_t size = sizes != nullptr ? sizes[i] : 0;
+
+            if (size == 0 || src_columns == nullptr || src_columns[i] == nullptr ||
+                column_indices == nullptr)
+            {
+                continue;
+            }
+
+            void* dst = column_at(column_indices[i]);
+
+            if (dst == nullptr)
+            {
+                continue;
+            }
+
+            std::memcpy(static_cast<std::byte*>(dst) + static_cast<std::size_t>(local) * size,
+                        src_columns[i],
+                        static_cast<std::size_t>(n) * size);
+        }
+
+        count_ += n;
+        return local;
+    }
+
+    void Chunk::discard_suffix(std::uint32_t n)
+    {
+        if (n > count_)
+        {
+            count_ = 0;
             return;
         }
 
-        set_bit(dirty_, row, value);
-    }
-
-    bool Chunk::is_dirty(std::uint32_t row) const
-    {
-        if (dirty_ == nullptr || row >= count_)
-        {
-            return false;
-        }
-
-        return get_bit(dirty_, row);
-    }
-
-    void Chunk::clear_dirty()
-    {
-        if (dirty_ == nullptr || capacity_ == 0)
-        {
-            return;
-        }
-
-        std::memset(dirty_, 0, (static_cast<std::size_t>(capacity_) + 7) / 8);
+        count_ -= n;
     }
 } // namespace ecs::detail

@@ -1,7 +1,17 @@
 #include "thread_pool.hpp"
 
+namespace
+{
+    thread_local bool t_in_pool_worker = false;
+}
+
 namespace ecs::detail
 {
+    bool in_pool_worker()
+    {
+        return t_in_pool_worker;
+    }
+
     ThreadPool::ThreadPool(std::uint32_t worker_count)
     {
         workers_.reserve(worker_count);
@@ -103,7 +113,9 @@ namespace ecs::detail
 
             if (task.fn != nullptr)
             {
+                t_in_pool_worker = true;
                 task.fn(task.user);
+                t_in_pool_worker = false;
             }
 
             const std::size_t prev = remaining_.fetch_sub(1);
