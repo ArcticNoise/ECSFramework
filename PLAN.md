@@ -1323,6 +1323,36 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
+### Task 26: Entity relationships
+
+**Files:** `include/ecs/ERelationCleanup.hpp`, `include/ecs/ERelationFlags.hpp`, `include/ecs/RelationTraits.hpp`, `include/ecs/OnRelationAdded.hpp`, `include/ecs/OnRelationRemoved.hpp`, `include/ecs/OnRelationModified.hpp`, `include/ecs/macros.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/CommandSink.hpp`, `src/relation_store.hpp`, `src/relation_store.cpp`, `src/world_relation.cpp`, `src/command_buffer.hpp`, `src/command_buffer.cpp`, `tests/test_relations.cpp`, `tests/test_relation_model.cpp`
+
+**Contract:** `docs/design.md` Relationships. Pairs are not archetype columns. `RemoveLink` drops pairs when the target is destroyed. `DestroySource` destroys sources. No dangling ids. Command buffer, observers, Added/Changed side lists, cross-world rejection, and 1 vs N `state_hash`. Worlds that never register a relation do not touch `each` / `add` / `remove` / OneFrame.
+
+- [x] Failing tests, then implementation, then green. The model test checks cleanup against an oracle over many seeds. The thread test compares `state_hash` at 1 and N.
+
+---
+
+### Task 27: World serialization
+
+**Files:** `include/ecs/ELoadMode.hpp`, `include/ecs/SaveSelection.hpp`, `include/ecs/ComponentSerializer.hpp`, `include/ecs/EStatus.hpp`, `src/world_serialize.cpp`, `src/entity_pool.hpp`, `src/entity_pool.cpp`, `tests/test_serialize.cpp`, `tests/test_serialize_model.cpp`
+
+**Contract:** `docs/design.md` Serialization. Versioned host-endian blob, optional per-component callbacks, `RestoreIds` round-trip keeps `state_hash`, `Append` remaps relation targets, corrupt input returns `CorruptData` or `InvalidComponent` and does not mutate. No third-party library.
+
+- [x] Failing tests, then implementation, then green. The model test round-trips many seeds at 1 and N threads.
+
+---
+
+### Task 28: Prefabs
+
+**Files:** `include/ecs/PrefabId.hpp`, `src/prefab_store.hpp`, `src/prefab_store.cpp`, `src/world_prefab.cpp`, `src/command_buffer.hpp`, `src/command_buffer.cpp`, `tests/test_prefab.cpp`
+
+**Contract:** `docs/design.md` Prefabs. A template holds component values and relations, including a child hierarchy. `instantiate` / `instantiate_n` clone the graph in node order. Inside a system the call is a command-buffer command and ids match one thread. Prefabs are not in `state_hash`. Worlds that never create one do not touch `each` / `add` / `remove` / OneFrame.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
 ## Self-review
 
 | Spec section | Task |
@@ -1344,26 +1374,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Benchmark | 25 |
 | Relationships | 26 |
 | Serialization | 27 |
-
----
-
-### Task 27: World serialization
-
-**Files:** `include/ecs/ELoadMode.hpp`, `include/ecs/SaveSelection.hpp`, `include/ecs/ComponentSerializer.hpp`, `include/ecs/EStatus.hpp`, `src/world_serialize.cpp`, `src/entity_pool.hpp`, `src/entity_pool.cpp`, `tests/test_serialize.cpp`, `tests/test_serialize_model.cpp`
-
-**Contract:** `docs/design.md` Serialization. Versioned host-endian blob, optional per-component callbacks, `RestoreIds` round-trip keeps `state_hash`, `Append` remaps relation targets, corrupt input returns `CorruptData` or `InvalidComponent` and does not mutate. No third-party library.
-
-- [x] Failing tests, then implementation, then green. The model test round-trips many seeds at 1 and N threads.
-
----
-
-### Task 26: Entity relationships
-
-**Files:** `include/ecs/ERelationCleanup.hpp`, `include/ecs/ERelationFlags.hpp`, `include/ecs/RelationTraits.hpp`, `include/ecs/OnRelationAdded.hpp`, `include/ecs/OnRelationRemoved.hpp`, `include/ecs/OnRelationModified.hpp`, `include/ecs/macros.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/CommandSink.hpp`, `src/relation_store.hpp`, `src/relation_store.cpp`, `src/world_relation.cpp`, `src/command_buffer.hpp`, `src/command_buffer.cpp`, `tests/test_relations.cpp`, `tests/test_relation_model.cpp`
-
-**Contract:** `docs/design.md` Relationships. Pairs are not archetype columns. `RemoveLink` drops pairs when the target is destroyed. `DestroySource` destroys sources. No dangling ids. Command buffer, observers, Added/Changed side lists, cross-world rejection, and 1 vs N `state_hash`. Worlds that never register a relation do not touch `each` / `add` / `remove` / OneFrame.
-
-- [x] Failing tests, then implementation, then green. The model test checks cleanup against an oracle over many seeds. The thread test compares `state_hash` at 1 and N.
+| Prefabs | 28 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |

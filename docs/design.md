@@ -558,6 +558,26 @@ Relation pairs are not archetype rows, so `query<Added<R>>` / `query<Changed<R>>
 - `each_relation_changed<R>` walks exclusive replaces the same way (the new pair). The insert path sets `Added` only. The replace path sets `Changed` only.
 - Both clear once at the end of a successful `update`, on the caller, after the OneFrame strip, and only when a relation store exists. A failed `update` leaves the marks, same as column marks. The clear is a null check on the store; it is not inside the OneFrame strip or the row loop.
 
+## Prefabs
+
+A prefab is a template graph stored beside archetypes. It is allocated on the first `create_prefab`. `each`, component `add` / `remove`, and the OneFrame strip do not read it. Definitions are not part of `state_hash`.
+
+```cpp
+PrefabId root = world.create_prefab();          // node 0 of a new graph
+Result<PrefabId> child = world.prefab_add_node(root);
+world.prefab_set<Position>(root, position);     // requires build(); component must be registered
+world.prefab_relate<ChildOf>(child.value(), root); // both nodes, same graph
+Entity copy = world.instantiate(root);          // returns the clone of that node
+Entity roots[8];
+world.instantiate_n(root, 8, roots);
+```
+
+`instantiate` clones every node in the graph. Creation order is node order (the root is first, then `prefab_add_node` order). Components are applied in `ComponentTypeId` order, then relations in relation-id order. The returned entity is the clone of the `PrefabId` that was passed, which is the root when that id is the root. `DestroySource` links such as `ChildOf` are real relations on the clones, so destroying the parent destroys the children.
+
+Inside `update` and `query().each`, `instantiate` / `instantiate_n` are command-buffer commands. The caller receives pending entity ids for the requested node of each copy and may `add` to those ids in the same buffer. Child entities are created at playback and are not pending ids. Playback order is the command order, so ids match a single-threaded `instantiate` sequence. Two systems may instantiate in one wave; buffers merge in `SystemId` order.
+
+A null or stale `PrefabId` is `NotFound` (`instantiate` returns `kNullEntity`). A running system that instantiates into another `World` gets `AccessConflict` and does not create entities. `prefab_set` / `prefab_relate` require a built world. `prefab_relate` requires the relation type to be registered.
+
 ## Serialization
 
 `save` / `load` copy a built world to a host-endian byte blob. No third-party format library. Worlds that never save or load do not touch `each` / `add` / `remove` / OneFrame. `save` and `load` during `update` or `query().each`, and `load` from a running system on another world, return `AccessConflict` and do not mutate.
@@ -597,7 +617,7 @@ Blob layout, version 1, little-endian integers packed with `memcpy` (no unaligne
 - Live entities in index order: index, generation, component count, then directory index, byte count, bytes. Components are in `ComponentTypeId` order.
 - Singletons in component-id order, same byte framing.
 - Relations in relation-id order, then source, then target: name, source index, source generation, target index, target generation.
-- `prefab_count` is `0` when no prefab is stored. A non-zero count that this build cannot decode returns `CorruptData`.
+- Prefab graphs follow the relations. Each graph is an index, a generation, and its nodes in instantiation order. A node stores its index, generation, component bytes (directory index, size, bytes), and relations (relation name, target node index). `prefab_count` is 0 when the world has no prefab. A short prefab section returns `CorruptData`. Prefab definitions are not part of `state_hash`.
 
 `ELoadMode::RestoreIds` places saved entities at their index and generation. The destination slots must be free; overlap is `AlreadyExists` and the world is unchanged. A full save into an empty world with the same `max_entities` and the same registered names restores the pool, including the free-list order, so `state_hash()` matches and later `create()` recycles in the same order. `ELoadMode::Append` allocates fresh entities in saved index order and remaps relation targets. Component bytes are not scanned for `Entity` fields; a custom serializer that wants that calls its own map. Relation targets are remapped by the loader.
 
@@ -719,6 +739,7 @@ ecs/RelationTraits.hpp       RelationTraits
 ecs/OnRelationAdded.hpp      OnRelationAdded
 ecs/OnRelationRemoved.hpp    OnRelationRemoved
 ecs/OnRelationModified.hpp   OnRelationModified
+ecs/PrefabId.hpp             PrefabId, kNullPrefab
 ecs/ELoadMode.hpp            ELoadMode
 ecs/SaveSelection.hpp        SaveSelection
 ecs/ComponentSerializer.hpp  ComponentSerializer
