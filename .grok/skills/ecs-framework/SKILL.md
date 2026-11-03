@@ -66,7 +66,15 @@ struct MovementSystem {
 
 `ECS_SYSTEM_NAME(Type)` if the default phase is enough. `DependsOn` is a nested using — not a macro argument.
 
-Phases are a hard happens-before, only three: `Early`, then `Update`, then `Late`. The framework resolves `DependsOn`. Cycle → `Status::CycleDetected`; `world.last_error()` is the path (`"A -> B -> C -> A"`, canonical form in the spec). Do not invent extra phases.
+Phases are a hard happens-before, only three:
+
+| Phase | Systems |
+|-------|---------|
+| `Early` | input, spawning, structural setup |
+| `Update` | main simulation logic |
+| `Late` | presentation and output, rendering-like consumers, cleanup |
+
+The framework resolves `DependsOn`. Cycle → `Status::CycleDetected`; `world.last_error()` is the path (`"A -> B -> C -> A"`, canonical form in the spec). Do not invent extra phases.
 
 During `update()`, `ctx.create` / `destroy` / `add` / `remove` are deferred. Reads see the world after previous waves, not sibling writes in the same wave. `get_mut` on a type not in `Writes` is a contract violation. `ctx.each` and `ctx.world().query` both apply the system's `Excludes`.
 

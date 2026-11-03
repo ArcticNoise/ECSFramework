@@ -359,6 +359,10 @@ Phase defaults to `Update`. Systems with no `update` method fail to compile.
 
 ### Phases
 
+- `Early`: input, spawning, and other structural setup.
+- `Update`: main simulation logic.
+- `Late`: presentation and output, rendering-like consumers, and cleanup.
+
 All Early systems complete (including their observers) before any Update system; all Update before any Late. Phase is a hard happens-before, stronger than `DependsOn`. A `DependsOn` edge from a Late system to an Early system is redundant and legal. A `DependsOn` from Early to Late is a cycle with the implicit phase edge and must error.
 
 ### Dependencies

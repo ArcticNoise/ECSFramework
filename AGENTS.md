@@ -21,7 +21,7 @@ Until `PLAN.md` is done, implement only from it. Do not invent a parallel archit
 1. **TDD.** A failing Google Test first, then the minimum code, then refactor. Do not write the module and add tests afterwards.
 2. **Production has no third-party libraries.** STL and Win32/CRT only. No Boost, EASTL, EnTT, flecs, spdlog, or fmt in `src/` or `include/`.
 3. **Google Test only in `tests/`.** CMake FetchContent, pinned version, not installed with the package.
-4. **Public API = `include/ecs/**`.** Do not put `src/` or `ecs/detail` on the install interface.
+4. **Public API = `include/ecs/**`.** Consumers do not see `src/` or `ecs::detail`: neither the implementation headers nor the internal types. Do not put `src/` or `ecs/detail` on the install interface.
 5. **Determinism.** See the contract in `docs/design.md`. Forbidden: `rand`, wall-clock in the simulation, `std::unordered_*` for iteration / id / schedule order, `typeid` as type identity, static-init registration as the only path.
 6. **No exceptions and no required RTTI** in the library.
 7. **v1 components are trivially copyable and trivially destructible.** Otherwise `static_assert` at registration.
@@ -29,7 +29,7 @@ Until `PLAN.md` is done, implement only from it. Do not invent a parallel archit
 9. **Systems run in parallel inside a phase.** Phases are fixed: Early → Update → Late. The framework resolves `DependsOn`. A cycle is `Status::CycleDetected` and a path `"A -> B -> C -> A"`.
 10. **Do not patch the library from the outside.** No `#define` before an include that changes the library. No public using-declaration of a detail type.
 11. **No `friend class` / `friend` on types.** Boundaries are explicit interfaces. Query, SystemContext, CommandBuffer, and tests do not reach into another type's `private`. Comparison operators are members, not friends. No exceptions.
-12. **Do not commit if unit tests are red or did not run.** The agent runs the tests **before** `git commit`. `git commit --no-verify` and `git commit --no-gpg-sign` to skip the hook are forbidden. Exception: there is no root `CMakeLists.txt` yet (the hook skips the test run).
+12. **Do not commit if unit tests are red or did not run.** The checks in this file duplicate the pre-commit hook; they do not replace it. The agent runs the tests **before** `git commit`. `git commit --no-verify` and `git commit --no-gpg-sign` to skip the hook are forbidden. Exception: there is no root `CMakeLists.txt` yet (the hook skips the test run).
 13. **After every C++ edit, run clang-format** (`clang-format -i --style=file <path>`). Style comes only from the root `.clang-format`. The hook checks **staged** content (`--dry-run --Werror`) and rejects the commit on a mismatch. If clang-format is not available, a C++ commit is rejected too.
 14. **Comments and docs are English.** A comment stays only when it explains a non-obvious why or constraint. If the name or the logic already says what the code does, delete the comment.
 
@@ -126,6 +126,12 @@ world.update(dt);
 ```
 
 `ECS_COMPONENT` / `ECS_SYSTEM` plus codegen emit one translation unit sorted by name. Do not register from static constructors in headers.
+
+Which systems belong in which phase:
+
+- `Phase::Early` — input, spawning, and other structural setup.
+- `Phase::Update` — main simulation logic.
+- `Phase::Late` — presentation and output, rendering-like consumers, and cleanup.
 
 Phases run Early, then Update, then Late. Dependencies are `DependsOn<OtherSystem>`, not a manual call order.
 
