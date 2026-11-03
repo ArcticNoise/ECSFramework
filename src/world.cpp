@@ -2,6 +2,8 @@
 
 namespace ecs
 {
+    thread_local const World* World::t_running_world = nullptr;
+
     std::deque<World::Impl::ThreadSlot>& World::Impl::thread_slots()
     {
         thread_local std::deque<ThreadSlot> slots;
@@ -294,6 +296,8 @@ namespace ecs
         }
 
         job->commands->clear();
+        const World* previous_world = t_running_world;
+        t_running_world = job->world;
         Impl::ThreadFrame* frame = job->world->impl_->push_thread_frame();
         frame->commands = job->commands;
         frame->modified = job->modified;
@@ -320,13 +324,15 @@ namespace ecs
             job->update(job->instance, ctx);
         }
 
+        t_running_world = previous_world;
         job->world->impl_->pop_thread_frame();
     }
 
     EStatus World::update(float dt)
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return EStatus::AccessConflict;
         }
 

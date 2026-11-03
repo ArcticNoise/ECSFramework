@@ -191,8 +191,9 @@ namespace ecs
 
     Entity World::create()
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return kNullEntity;
         }
 
@@ -215,8 +216,9 @@ namespace ecs
 
     EStatus World::destroy(Entity entity)
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return EStatus::AccessConflict;
         }
 

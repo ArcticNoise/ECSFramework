@@ -7,8 +7,9 @@ namespace ecs
                             const void* bytes,
                             std::uint32_t size)
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return EStatus::AccessConflict;
         }
 
@@ -98,8 +99,9 @@ namespace ecs
                             const void* bytes,
                             std::uint32_t size)
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return EStatus::AccessConflict;
         }
 
@@ -186,8 +188,9 @@ namespace ecs
 
     EStatus World::remove_impl(Entity entity, const void* type_key)
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return EStatus::AccessConflict;
         }
 
@@ -307,8 +310,9 @@ namespace ecs
 
     void* World::get_mut_impl(Entity entity, const void* type_key)
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return nullptr;
         }
 
@@ -337,8 +341,9 @@ namespace ecs
 
     EStatus World::set_singleton_impl(const void* type_key, const void* bytes, std::uint32_t size)
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return EStatus::AccessConflict;
         }
 
@@ -423,8 +428,9 @@ namespace ecs
 
     EStatus World::remove_singleton_impl(const void* type_key)
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return EStatus::AccessConflict;
         }
 
@@ -536,8 +542,9 @@ namespace ecs
 
     void* World::singleton_mut_impl(const void* type_key)
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return nullptr;
         }
 

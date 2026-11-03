@@ -8,8 +8,10 @@ namespace ecs
                                  void (*invoke)(void*, Entity, const void*),
                                  void (*destroy)(void*))
     {
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
+
             if (destroy != nullptr && fn != nullptr)
             {
                 destroy(fn);

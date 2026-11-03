@@ -172,6 +172,11 @@ struct CrossRejectResult
     bool has_velocity = true;
     float clock = 0.f;
     std::uint64_t foreign_hash = 0;
+    std::uint64_t hash_before = 0;
+    ecs::EntityIndex living = 0;
+    ecs::EntityIndex living_before = 0;
+    int seen_after = 0;
+    float written_x = 0.f;
 };
 
 CrossRejectResult run_reject(std::uint32_t threads)
@@ -193,6 +198,8 @@ CrossRejectResult run_reject(std::uint32_t threads)
     const ecs::Entity foreign = b.create();
     EXPECT_EQ(b.add<CrossPos>(foreign, {7.f}), ecs::EStatus::Ok);
     EXPECT_EQ(b.set_singleton<CrossClock>({9.f}), ecs::EStatus::Ok);
+    const std::uint64_t hash_before = b.state_hash();
+    const ecs::EntityIndex living_before = b.living_count();
 
     Probe probe;
     probe.other = &b;
@@ -221,6 +228,20 @@ CrossRejectResult run_reject(std::uint32_t threads)
     const CrossClock* clock = b.singleton<CrossClock>();
     out.clock = clock != nullptr ? clock->dt : 0.f;
     out.foreign_hash = b.state_hash();
+    out.hash_before = hash_before;
+    out.living = b.living_count();
+    out.living_before = living_before;
+
+    int seen = 0;
+    b.query<CrossPos>().each(
+        [&](ecs::Entity, CrossPos& position)
+        {
+            ++seen;
+            position.x += 1.f;
+        });
+    out.seen_after = seen;
+    const CrossPos* written = b.get<CrossPos>(foreign);
+    out.written_x = written != nullptr ? written->x : 0.f;
 
     CrossTouchA::probe = nullptr;
     CrossEchoA::probe = nullptr;
@@ -247,6 +268,10 @@ TEST(CrossWorld, EachAndMutationsRejectedForOneAndFourThreads)
     EXPECT_FLOAT_EQ(one.foreign_x, 7.f);
     EXPECT_FLOAT_EQ(one.clock, 9.f);
     EXPECT_FLOAT_EQ(one.own_x, 1.f);
+    EXPECT_EQ(one.foreign_hash, one.hash_before);
+    EXPECT_EQ(one.living, one.living_before);
+    EXPECT_EQ(one.seen_after, 1);
+    EXPECT_FLOAT_EQ(one.written_x, 8.f);
 
     EXPECT_EQ(four.update, one.update);
     EXPECT_EQ(four.error, one.error);
@@ -263,7 +288,10 @@ TEST(CrossWorld, EachAndMutationsRejectedForOneAndFourThreads)
     EXPECT_FLOAT_EQ(four.foreign_x, one.foreign_x);
     EXPECT_FLOAT_EQ(four.clock, one.clock);
     EXPECT_FLOAT_EQ(four.own_x, one.own_x);
-    EXPECT_EQ(four.foreign_hash, one.foreign_hash);
+    EXPECT_EQ(four.foreign_hash, four.hash_before);
+    EXPECT_EQ(four.living, four.living_before);
+    EXPECT_EQ(four.seen_after, one.seen_after);
+    EXPECT_FLOAT_EQ(four.written_x, one.written_x);
 }
 
 TEST(CrossWorld, ConcurrentUpdatesDoNotShareState)

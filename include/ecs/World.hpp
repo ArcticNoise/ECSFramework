@@ -324,7 +324,16 @@ namespace ecs
         [[nodiscard]] EStatus check_declared_access(const void* type_key, bool write) const;
         [[nodiscard]] bool begin_query_iteration();
         void end_query_iteration(bool began);
-        [[nodiscard]] bool reject_foreign_system() const;
+        // One thread-local load. Null means no system is running. Equal to this
+        // means the running system belongs to this world. Both are the common path.
+        [[nodiscard]] bool foreign_running() const noexcept
+        {
+            const World* running = t_running_world;
+            return running != nullptr && running != this;
+        }
+
+        void note_foreign_system() const;
+        static thread_local const World* t_running_world;
         [[nodiscard]] std::size_t query_copy_matches(const QueryIds& ids,
                                                      std::uint32_t* out,
                                                      std::size_t cap) const;
@@ -696,8 +705,9 @@ namespace ecs
 
         note_query_success();
 
-        if (reject_foreign_system())
+        if (foreign_running())
         {
+            note_foreign_system();
             return;
         }
 

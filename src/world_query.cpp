@@ -103,17 +103,9 @@ namespace ecs
         impl_->last_status_ = EStatus::Ok;
     }
 
-    bool World::reject_foreign_system() const
+    void World::note_foreign_system() const
     {
-        // Any running system, on the update thread or a pool worker. Writing the other
-        // world's iteration commands or observer queues would depend on thread_count.
-        if (Impl::current_thread_frame() == nullptr || impl_->thread_frame() != nullptr)
-        {
-            return false;
-        }
-
         note_status(EStatus::AccessConflict, "cross-world");
-        return true;
     }
 
     EStatus World::check_declared_access(const void* type_key, bool write) const
