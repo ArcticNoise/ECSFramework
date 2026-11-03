@@ -93,6 +93,79 @@ namespace
 
         return lo;
     }
+
+    void write_bit(std::uint8_t* bits, std::uint32_t local, bool value)
+    {
+        const std::uint32_t byte_index = local >> 3u;
+        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (local & 7u));
+
+        if (value)
+        {
+            bits[byte_index] = static_cast<std::uint8_t>(bits[byte_index] | mask);
+        }
+        else
+        {
+            bits[byte_index] =
+                static_cast<std::uint8_t>(bits[byte_index] & static_cast<std::uint8_t>(~mask));
+        }
+    }
+
+    bool read_bit(const std::uint8_t* bits, std::uint32_t local)
+    {
+        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (local & 7u));
+        return (bits[local >> 3u] & mask) != 0;
+    }
+
+    void clear_bit_span(std::uint8_t* bits, std::uint32_t begin, std::uint32_t end)
+    {
+        while (begin < end && (begin & 7u) != 0u)
+        {
+            write_bit(bits, begin, false);
+            ++begin;
+        }
+
+        const std::uint32_t byte_begin = begin >> 3u;
+        const std::uint32_t byte_end = end >> 3u;
+
+        if (byte_end > byte_begin)
+        {
+            std::memset(bits + byte_begin, 0, static_cast<std::size_t>(byte_end - byte_begin));
+        }
+
+        for (std::uint32_t index = byte_end << 3u; index < end; ++index)
+        {
+            write_bit(bits, index, false);
+        }
+    }
+
+    void copy_bit_span(const std::uint8_t* src,
+                       std::uint32_t src_local,
+                       std::uint8_t* dst,
+                       std::uint32_t dst_local,
+                       std::uint32_t count)
+    {
+        if (((src_local | dst_local) & 7u) == 0u)
+        {
+            const std::uint32_t whole = count >> 3u;
+
+            if (whole != 0u)
+            {
+                std::memcpy(dst + (dst_local >> 3u), src + (src_local >> 3u), whole);
+            }
+
+            for (std::uint32_t bit = whole << 3u; bit < count; ++bit)
+            {
+                write_bit(dst, dst_local + bit, read_bit(src, src_local + bit));
+            }
+
+            return;
+        }
+
+        for (std::uint32_t index = 0; index < count; ++index)
+        {
+            write_bit(dst, dst_local + index, read_bit(src, src_local + index));
+        }
+    }
 } // namespace
 
 namespace ecs::detail
@@ -140,15 +213,13 @@ namespace ecs::detail
             sizes_[i] = components[i].size;
         }
 
-        const std::size_t mark_rows = static_cast<std::size_t>(capacity_) * component_count;
-        changed_bytes_.assign(mark_rows, 0);
-        added_bytes_.assign(mark_rows, 0);
+        flag_bytes_ = capacity_ == 0 ? 0u : (capacity_ + 7u) / 8u;
+        const std::size_t mark_bytes = static_cast<std::size_t>(flag_bytes_) * component_count;
+        changed_bits_.assign(mark_bytes, 0);
+        added_bits_.assign(mark_bytes, 0);
         changed_live_.assign(component_count, 0);
         added_live_.assign(component_count, 0);
-        changed_prefix_.assign(component_count, 0);
-        added_prefix_.assign(component_count, 0);
-        changed_sparse_.assign(component_count, 0);
-        added_sparse_.assign(component_count, 0);
+        changed_filled_.assign(component_count, 0);
     }
 
     std::uint32_t Chunk::capacity() const
@@ -163,7 +234,6 @@ namespace ecs::detail
 
     std::uint32_t Chunk::insert(Entity entity)
     {
-        clamp_prefixes();
         const std::uint32_t row = count_;
         entities_[row] = entity;
         ++count_;
@@ -198,23 +268,17 @@ namespace ecs::detail
                             size);
             }
 
-            if (any_sparse())
+            if (marks_live())
             {
                 move_mark_row(last, row);
             }
         }
-
-        if (any_sparse())
+        else if (marks_live())
         {
-            scrub_sparse_byte(last);
+            clear_mark_row(row);
         }
 
         --count_;
-
-        if (any_sparse())
-        {
-            trim_prefixes();
-        }
 
         if (count_ == 0 && marks_live())
         {
@@ -361,80 +425,25 @@ namespace ecs::detail
 
     void Chunk::clear_mark_span(std::uint32_t begin, std::uint32_t end)
     {
-        if (begin >= end)
+        if (begin >= end || flag_bytes_ == 0)
         {
             return;
-        }
-
-        if (!added_prefix_.empty())
-        {
-            added_prefix_[0] = added_prefix0_;
         }
 
         const std::uint32_t columns = static_cast<std::uint32_t>(columns_.size());
-        const EColumnMark marks[] = {EColumnMark::Changed, EColumnMark::Added};
 
-        for (EColumnMark mark : marks)
+        for (std::uint32_t column = 0; column < columns; ++column)
         {
-            for (std::uint32_t column = 0; column < columns; ++column)
+            if (changed_live_[column] != 0)
             {
-                std::uint32_t& prefix = prefixes(mark)[column];
+                clear_bit_span(column_bits(EColumnMark::Changed, column), begin, end);
+            }
 
-                if (prefix >= end)
-                {
-                    prefix = begin;
-                    continue;
-                }
-
-                if (sparse_flags(mark)[column] != 0 && capacity_ != 0)
-                {
-                    const std::uint32_t byte_begin = begin > prefix ? begin : prefix;
-
-                    if (byte_begin < end)
-                    {
-                        std::memset(column_bytes(mark, column) + byte_begin,
-                                    0,
-                                    static_cast<std::size_t>(end - byte_begin));
-                    }
-                }
-
-                if (prefix > begin)
-                {
-                    prefix = begin;
-                }
+            if (added_live_[column] != 0)
+            {
+                clear_bit_span(column_bits(EColumnMark::Added, column), begin, end);
             }
         }
-
-        if (!added_prefix_.empty())
-        {
-            added_prefix0_ = added_prefix_[0];
-        }
-    }
-
-    void Chunk::fill_mark(std::uint32_t column,
-                          std::uint32_t begin,
-                          std::uint32_t count,
-                          EColumnMark mark)
-    {
-        if (column >= columns_.size() || count == 0)
-        {
-            return;
-        }
-
-        if (begin == 0 || begin == prefixes(mark)[column])
-        {
-            mark_ones(mark, column, begin, count);
-            return;
-        }
-
-        if (capacity_ == 0)
-        {
-            return;
-        }
-
-        std::memset(column_bytes(mark, column) + begin, 1, count);
-        live_flags(mark)[column] = 1;
-        sparse_flags(mark)[column] = 1;
     }
 
     void Chunk::copy_mark_range(std::uint32_t src_column,
@@ -445,41 +454,23 @@ namespace ecs::detail
                                 std::uint32_t dst_local,
                                 EColumnMark mark) const
     {
-        if (count == 0 || src_column >= columns_.size() || dst_column >= dst.columns_.size() ||
+        if (count == 0 || flag_bytes_ == 0 || dst.flag_bytes_ == 0 ||
+            src_column >= columns_.size() || dst_column >= dst.columns_.size() ||
             !column_live(mark, src_column))
         {
             return;
         }
 
-        const std::uint32_t prefix = prefixes(mark)[src_column];
+        copy_bit_span(column_bits(mark, src_column),
+                      src_local,
+                      dst.column_bits(mark, dst_column),
+                      dst_local,
+                      count);
+        dst.live_flags(mark)[dst_column] = 1;
 
-        if (src_local < prefix && prefix - src_local >= count)
+        if (mark == EColumnMark::Changed && dst_column < dst.changed_filled_.size())
         {
-            dst.mark_ones(mark, dst_column, dst_local, count);
-            return;
-        }
-
-        if (capacity_ == 0 || dst.capacity_ == 0)
-        {
-            return;
-        }
-
-        if (src_local >= prefix && sparse_flags(mark)[src_column] != 0)
-        {
-            std::memcpy(dst.column_bytes(mark, dst_column) + dst_local,
-                        column_bytes(mark, src_column) + src_local,
-                        count);
-            dst.live_flags(mark)[dst_column] = 1;
-            dst.sparse_flags(mark)[dst_column] = 1;
-            return;
-        }
-
-        for (std::uint32_t i = 0; i < count; ++i)
-        {
-            if (mark_on(mark, src_column, src_local + i))
-            {
-                dst.set_mark(dst_column, dst_local + i, mark, true);
-            }
+            dst.changed_filled_[dst_column] = 0;
         }
     }
 
@@ -502,34 +493,18 @@ namespace ecs::detail
 
     void Chunk::clear_marks()
     {
-        bool sparse = false;
-
-        for (std::uint8_t flag : changed_sparse_)
+        if (!changed_bits_.empty())
         {
-            sparse = sparse || flag != 0;
+            std::memset(changed_bits_.data(), 0, changed_bits_.size());
         }
 
-        for (std::uint8_t flag : added_sparse_)
+        if (!added_bits_.empty())
         {
-            sparse = sparse || flag != 0;
-        }
-
-        if (sparse && !changed_bytes_.empty())
-        {
-            std::memset(changed_bytes_.data(), 0, changed_bytes_.size());
-        }
-
-        if (sparse && !added_bytes_.empty())
-        {
-            std::memset(added_bytes_.data(), 0, added_bytes_.size());
+            std::memset(added_bits_.data(), 0, added_bits_.size());
         }
 
         std::fill(changed_live_.begin(), changed_live_.end(), static_cast<std::uint8_t>(0));
         std::fill(added_live_.begin(), added_live_.end(), static_cast<std::uint8_t>(0));
-        std::fill(changed_prefix_.begin(), changed_prefix_.end(), 0u);
-        std::fill(added_prefix_.begin(), added_prefix_.end(), 0u);
-        std::fill(changed_sparse_.begin(), changed_sparse_.end(), static_cast<std::uint8_t>(0));
-        std::fill(added_sparse_.begin(), added_sparse_.end(), static_cast<std::uint8_t>(0));
-        added_prefix0_ = 0;
+        std::fill(changed_filled_.begin(), changed_filled_.end(), 0u);
     }
 } // namespace ecs::detail

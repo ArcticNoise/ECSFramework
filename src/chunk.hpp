@@ -64,111 +64,87 @@ namespace ecs::detail
                                     std::size_t map_count);
         void discard_suffix(std::uint32_t n);
 
-        // Marks sit beside chunk_bytes. A leading run of set rows is a prefix count so a full
-        // column does not write one byte per entity. Rows past that prefix use one byte each.
-        // Bytes at index >= count_ are not read.
+        // One bit per row, per column, beside chunk_bytes. Bits at index >= count_ stay 0,
+        // so a swap-remove cannot leave the removed row's mark on the row that replaces it.
         void set_mark(std::uint32_t column, std::uint32_t local, EColumnMark mark, bool value)
         {
-            if (column >= columns_.size() || capacity_ == 0 || local >= capacity_)
+            if (column >= columns_.size() || flag_bytes_ == 0 || local >= capacity_)
             {
                 return;
             }
 
-            std::uint32_t& prefix = prefixes(mark)[column];
-            std::uint8_t& live = live_flags(mark)[column];
-            std::uint8_t& sparse = sparse_flags(mark)[column];
-            const bool added0 = mark == EColumnMark::Added && column == 0;
-
-            if (added0)
-            {
-                prefix = added_prefix0_;
-            }
-
-            struct CommitPrefix0
-            {
-                Chunk* self = nullptr;
-                std::uint32_t* slot = nullptr;
-                bool added = false;
-
-                ~CommitPrefix0()
-                {
-                    if (added)
-                    {
-                        self->added_prefix0_ = *slot;
-                    }
-                }
-            } commit{this, &prefix, added0};
+            write_bit(column_bits(mark, column), local, value);
 
             if (value)
             {
-                if (local < prefix)
-                {
-                    return;
-                }
-
-                if (local == prefix)
-                {
-                    ++prefix;
-                    live = 1;
-                    return;
-                }
-
-                column_bytes(mark, column)[local] = 1;
-                live = 1;
-                sparse = 1;
-                return;
+                live_flags(mark)[column] = 1;
             }
-
-            if (local + 1u == prefix)
+            else if (mark == EColumnMark::Changed && column < changed_filled_.size())
             {
-                --prefix;
-
-                if (prefix == 0 && sparse == 0)
-                {
-                    live = 0;
-                }
-
-                return;
+                changed_filled_[column] = 0;
             }
-
-            if (local < prefix)
-            {
-                std::memset(column_bytes(mark, column), 1, prefix);
-                prefix = 0;
-                sparse = 1;
-            }
-
-            column_bytes(mark, column)[local] = 0;
-            live = (prefix != 0 || sparse != 0) ? static_cast<std::uint8_t>(1) : 0;
         }
         [[nodiscard]] bool test_mark(std::uint32_t column,
                                      std::uint32_t local,
                                      EColumnMark mark) const
         {
-            if (local >= count_ || column >= columns_.size())
+            if (local >= count_ || column >= columns_.size() || flag_bytes_ == 0 ||
+                !column_live(mark, column))
             {
                 return false;
             }
 
-            const std::uint32_t prefix =
-                mark == EColumnMark::Added && column == 0 ? added_prefix0_ : prefixes(mark)[column];
-
-            if (local < prefix)
-            {
-                return true;
-            }
-
-            if (sparse_flags(mark)[column] == 0 || capacity_ == 0)
-            {
-                return false;
-            }
-
-            return column_bytes(mark, column)[local] != 0;
+            return read_bit(column_bits(mark, column), local);
         }
         void fill_mark(std::uint32_t column,
                        std::uint32_t begin,
                        std::uint32_t count,
-                       EColumnMark mark);
+                       EColumnMark mark)
+        {
+            if (column >= columns_.size() || flag_bytes_ == 0 || count == 0)
+            {
+                return;
+            }
+
+            const std::uint32_t end = begin + count;
+
+            if (mark == EColumnMark::Changed && begin == 0 && end >= count_ &&
+                column < changed_filled_.size() && changed_filled_[column] >= count_)
+            {
+                return;
+            }
+
+            std::uint8_t* bits = column_bits(mark, column);
+            std::uint32_t index = begin;
+
+            while (index < end && (index & 7u) != 0u)
+            {
+                write_bit(bits, index, true);
+                ++index;
+            }
+
+            const std::uint32_t byte_begin = index >> 3u;
+            const std::uint32_t byte_end = end >> 3u;
+
+            if (byte_end > byte_begin)
+            {
+                std::memset(bits + byte_begin,
+                            0xff,
+                            static_cast<std::size_t>(byte_end - byte_begin));
+            }
+
+            for (index = byte_end << 3u; index < end; ++index)
+            {
+                write_bit(bits, index, true);
+            }
+
+            live_flags(mark)[column] = 1;
+
+            if (mark == EColumnMark::Changed && column < changed_filled_.size())
+            {
+                changed_filled_[column] = (begin == 0 && end >= count_) ? count_ : 0u;
+            }
+        }
         void copy_mark_range(std::uint32_t src_column,
                              std::uint32_t src_local,
                              std::uint32_t count,
@@ -187,127 +163,23 @@ namespace ecs::detail
 
             for (std::uint32_t column = 0; column < columns; ++column)
             {
-                move_one_mark(EColumnMark::Changed, column, from, to);
-                move_one_mark(EColumnMark::Added, column, from, to);
-            }
-        }
-        // Full-column prefixes need no per-row traffic. Sparse columns copy the one byte.
-        [[nodiscard]] bool sparse_marks() const
-        {
-            const std::uint32_t columns = static_cast<std::uint32_t>(columns_.size());
-
-            for (std::uint32_t column = 0; column < columns; ++column)
-            {
-                if (mark_is_sparse(EColumnMark::Changed, column) ||
-                    mark_is_sparse(EColumnMark::Added, column))
+                if (changed_live_[column] != 0)
                 {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-        void scrub_sparse_byte(std::uint32_t local)
-        {
-            const std::uint32_t columns = static_cast<std::uint32_t>(columns_.size());
-
-            for (std::uint32_t column = 0; column < columns; ++column)
-            {
-                if (changed_sparse_[column] != 0)
-                {
-                    changed_bytes_[static_cast<std::size_t>(column) * capacity_ + local] = 0;
+                    relocate_bit(changed_bits_.data() +
+                                     static_cast<std::size_t>(column) * flag_bytes_,
+                                 from,
+                                 to);
+                    changed_filled_[column] = 0;
                 }
 
-                if (added_sparse_[column] != 0)
+                if (added_live_[column] != 0)
                 {
-                    added_bytes_[static_cast<std::size_t>(column) * capacity_ + local] = 0;
+                    relocate_bit(added_bits_.data() +
+                                     static_cast<std::size_t>(column) * flag_bytes_,
+                                 from,
+                                 to);
                 }
             }
-        }
-        void trim_prefixes()
-        {
-            if (!added_prefix_.empty())
-            {
-                added_prefix_[0] = added_prefix0_;
-            }
-
-            const std::uint32_t columns = static_cast<std::uint32_t>(columns_.size());
-
-            for (std::uint32_t column = 0; column < columns; ++column)
-            {
-                if (changed_prefix_[column] > count_)
-                {
-                    changed_prefix_[column] = count_;
-                }
-
-                if (added_prefix_[column] > count_)
-                {
-                    added_prefix_[column] = count_;
-                }
-            }
-
-            if (!added_prefix_.empty())
-            {
-                added_prefix0_ = added_prefix_[0];
-            }
-        }
-        // Size-1 and size-2 moves with only a dense Added prefix skip the general column loop.
-        [[nodiscard]] bool copy_dense_added(std::uint32_t src_local,
-                                            Chunk& dst,
-                                            std::uint32_t dst_local,
-                                            ComponentTypeId src0,
-                                            std::uint32_t src_count,
-                                            ComponentTypeId dst0,
-                                            std::uint32_t dst_count) const
-        {
-            if (any_changed() || any_sparse() || src_count == 0 || dst_count == 0 ||
-                src_count > 2 || dst_count > 2 || src0 != dst0)
-            {
-                return false;
-            }
-
-            if (src_count == 2 && dst_count == 2)
-            {
-                return false;
-            }
-
-            return try_extend_added0(0, src_local, dst, 0, dst_local);
-        }
-#if defined(_MSC_VER)
-        __forceinline
-#else
-        [[gnu::always_inline]]
-#endif
-            bool
-            try_extend_added0(std::uint32_t src_column,
-                              std::uint32_t src_local,
-                              Chunk& dst,
-                              std::uint32_t dst_column,
-                              std::uint32_t dst_local) const
-        {
-            if (src_column != 0 || dst_column != 0)
-            {
-                return false;
-            }
-
-            if (src_local < added_prefix0_)
-            {
-                const std::uint32_t dst_prefix = dst.added_prefix0_;
-
-                if (dst_local != dst_prefix)
-                {
-                    return dst_local < dst_prefix;
-                }
-
-                if (dst_prefix == 0)
-                {
-                    dst.added_live_[0] = 1;
-                }
-
-                dst.added_prefix0_ = dst_prefix + 1u;
-            }
-
-            return true;
         }
         void copy_live_bits(std::uint32_t src_column,
                             std::uint32_t src_local,
@@ -315,206 +187,31 @@ namespace ecs::detail
                             std::uint32_t dst_column,
                             std::uint32_t dst_local) const
         {
-            if (src_column == 0 && dst_column == 0 && !any_changed() && !any_sparse())
-            {
-                if (src_local < added_prefix0_)
-                {
-                    const std::uint32_t dst_prefix = dst.added_prefix0_;
-
-                    if (dst_local == dst_prefix)
-                    {
-                        if (dst_prefix == 0 && !dst.added_live_.empty())
-                        {
-                            dst.added_live_[0] = 1;
-                        }
-
-                        dst.added_prefix0_ = dst_prefix + 1u;
-                    }
-                    else if (dst_local > dst_prefix)
-                    {
-                        dst.set_mark(0, dst_local, EColumnMark::Added, true);
-                    }
-                }
-
-                return;
-            }
-
-            if (src_column >= columns_.size() || dst_column >= dst.columns_.size())
+            if (src_column >= columns_.size() || dst_column >= dst.columns_.size() ||
+                flag_bytes_ == 0)
             {
                 return;
             }
 
-            if (src_local < added_prefix_[src_column])
-            {
-                dst.extend_added(dst_column, dst_local);
-            }
-            else if (added_sparse_[src_column] != 0 &&
-                     added_bytes_[static_cast<std::size_t>(src_column) * capacity_ + src_local] !=
-                         0)
-            {
-                dst.set_mark(dst_column, dst_local, EColumnMark::Added, true);
-            }
-
-            if (src_local < changed_prefix_[src_column])
-            {
-                dst.extend_changed(dst_column, dst_local);
-            }
-            else if (changed_sparse_[src_column] != 0 &&
-                     changed_bytes_[static_cast<std::size_t>(src_column) * capacity_ + src_local] !=
-                         0)
+            if (column_live(EColumnMark::Changed, src_column) &&
+                read_bit(column_bits(EColumnMark::Changed, src_column), src_local))
             {
                 dst.set_mark(dst_column, dst_local, EColumnMark::Changed, true);
             }
-        }
-        void extend_added(std::uint32_t column, std::uint32_t local)
-        {
-            if (column == 0)
+
+            if (column_live(EColumnMark::Added, src_column) &&
+                read_bit(column_bits(EColumnMark::Added, src_column), src_local))
             {
-                if (local == added_prefix0_)
-                {
-                    if (added_prefix0_ == 0 && !added_live_.empty())
-                    {
-                        added_live_[0] = 1;
-                    }
-
-                    ++added_prefix0_;
-                    added_prefix_[0] = added_prefix0_;
-                    return;
-                }
-
-                if (local < added_prefix0_)
-                {
-                    return;
-                }
-
-                added_prefix_[0] = added_prefix0_;
-                set_mark(0, local, EColumnMark::Added, true);
-                return;
-            }
-
-            std::uint32_t& prefix = added_prefix_[column];
-
-            if (local == prefix)
-            {
-                if (prefix == 0)
-                {
-                    added_live_[column] = 1;
-                }
-
-                ++prefix;
-                return;
-            }
-
-            if (local < prefix)
-            {
-                return;
-            }
-
-            set_mark(column, local, EColumnMark::Added, true);
-        }
-        void extend_changed(std::uint32_t column, std::uint32_t local)
-        {
-            std::uint32_t& prefix = changed_prefix_[column];
-
-            if (local == prefix)
-            {
-                changed_live_[column] = 1;
-                ++prefix;
-                return;
-            }
-
-            if (local < prefix)
-            {
-                return;
-            }
-
-            set_mark(column, local, EColumnMark::Changed, true);
-        }
-        void mark_ones(EColumnMark mark,
-                       std::uint32_t column,
-                       std::uint32_t local,
-                       std::uint32_t count)
-        {
-            if (count == 0 || column >= columns_.size() || capacity_ == 0)
-            {
-                return;
-            }
-
-            if (mark == EColumnMark::Added && column == 0 && !added_prefix_.empty())
-            {
-                added_prefix_[0] = added_prefix0_;
-            }
-
-            std::uint32_t& prefix = prefixes(mark)[column];
-            const std::uint32_t end = local + count;
-
-            if (local <= prefix)
-            {
-                if (end > prefix)
-                {
-                    prefix = end;
-                }
-
-                live_flags(mark)[column] = 1;
-
-                if (mark == EColumnMark::Added && column == 0)
-                {
-                    added_prefix0_ = prefix;
-                }
-
-                return;
-            }
-
-            std::memset(column_bytes(mark, column) + local, 1, count);
-            live_flags(mark)[column] = 1;
-            sparse_flags(mark)[column] = 1;
-
-            if (mark == EColumnMark::Added && column == 0)
-            {
-                added_prefix0_ = prefix;
-            }
-        }
-        // A full-column prefix is left above `count_` on erase. Insert pulls it back so the
-        // new row is unmarked until set_mark extends it.
-        void clamp_prefixes()
-        {
-            if (!added_prefix_.empty())
-            {
-                added_prefix_[0] = added_prefix0_;
-            }
-
-            const std::uint32_t columns = static_cast<std::uint32_t>(changed_prefix_.size());
-
-            for (std::uint32_t column = 0; column < columns; ++column)
-            {
-                if (changed_prefix_[column] > count_)
-                {
-                    changed_prefix_[column] = count_;
-                }
-
-                if (added_prefix_[column] > count_)
-                {
-                    added_prefix_[column] = count_;
-                }
-            }
-
-            if (!added_prefix_.empty())
-            {
-                added_prefix0_ = added_prefix_[0];
+                dst.set_mark(dst_column, dst_local, EColumnMark::Added, true);
             }
         }
         void clear_mark_row(std::uint32_t local);
         void clear_marks();
         [[nodiscard]] bool marks_live() const
         {
-            if (added_prefix0_ != 0 || any_changed() || any_sparse())
+            for (std::uint8_t flag : changed_live_)
             {
-                return true;
-            }
-
-            for (std::uint32_t prefix : added_prefix_)
-            {
-                if (prefix != 0)
+                if (flag != 0)
                 {
                     return true;
                 }
@@ -532,26 +229,9 @@ namespace ecs::detail
         }
         [[nodiscard]] bool column_live(EColumnMark mark, std::uint32_t column) const
         {
-            if (mark == EColumnMark::Added && column == 0 && added_prefix0_ != 0)
-            {
-                return true;
-            }
-
-            const std::vector<std::uint8_t>& live =
-                mark == EColumnMark::Added ? added_live_ : changed_live_;
-            const std::vector<std::uint32_t>& prefix =
-                mark == EColumnMark::Added ? added_prefix_ : changed_prefix_;
-            const std::vector<std::uint8_t>& sparse =
-                mark == EColumnMark::Added ? added_sparse_ : changed_sparse_;
-
-            if (column >= live.size())
-            {
-                return false;
-            }
-
-            return live[column] != 0 || prefix[column] != 0 || sparse[column] != 0;
+            const std::vector<std::uint8_t>& live = live_flags(mark);
+            return column < live.size() && live[column] != 0;
         }
-
         [[nodiscard]] bool shares_live_type(ComponentTypeId type) const
         {
             for (std::uint32_t column = 0; column < types_.size(); ++column)
@@ -589,51 +269,12 @@ namespace ecs::detail
         std::vector<void*> columns_;
         std::vector<ComponentTypeId> types_;
         std::vector<std::uint32_t> sizes_;
-        std::vector<std::uint8_t> changed_bytes_;
-        std::vector<std::uint8_t> added_bytes_;
+        std::vector<std::uint8_t> changed_bits_;
+        std::vector<std::uint8_t> added_bits_;
         std::vector<std::uint8_t> changed_live_;
         std::vector<std::uint8_t> added_live_;
-        std::vector<std::uint32_t> changed_prefix_;
-        std::vector<std::uint32_t> added_prefix_;
-        std::vector<std::uint8_t> changed_sparse_;
-        std::vector<std::uint8_t> added_sparse_;
-        std::uint32_t added_prefix0_ = 0;
-
-        [[nodiscard]] bool any_changed() const
-        {
-            const std::size_t columns = changed_live_.size();
-
-            for (std::size_t column = 0; column < columns; ++column)
-            {
-                if (changed_live_[column] != 0 || changed_prefix_[column] != 0 ||
-                    changed_sparse_[column] != 0)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-        [[nodiscard]] bool any_sparse() const
-        {
-            for (std::uint8_t flag : changed_sparse_)
-            {
-                if (flag != 0)
-                {
-                    return true;
-                }
-            }
-
-            for (std::uint8_t flag : added_sparse_)
-            {
-                if (flag != 0)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
+        std::vector<std::uint32_t> changed_filled_;
+        std::uint32_t flag_bytes_ = 0;
 
         [[nodiscard]] std::vector<std::uint8_t>& live_flags(EColumnMark mark)
         {
@@ -643,99 +284,47 @@ namespace ecs::detail
         {
             return mark == EColumnMark::Added ? added_live_ : changed_live_;
         }
-        [[nodiscard]] std::vector<std::uint32_t>& prefixes(EColumnMark mark)
-        {
-            return mark == EColumnMark::Added ? added_prefix_ : changed_prefix_;
-        }
-        [[nodiscard]] const std::vector<std::uint32_t>& prefixes(EColumnMark mark) const
-        {
-            return mark == EColumnMark::Added ? added_prefix_ : changed_prefix_;
-        }
-        [[nodiscard]] std::vector<std::uint8_t>& sparse_flags(EColumnMark mark)
-        {
-            return mark == EColumnMark::Added ? added_sparse_ : changed_sparse_;
-        }
-        [[nodiscard]] const std::vector<std::uint8_t>& sparse_flags(EColumnMark mark) const
-        {
-            return mark == EColumnMark::Added ? added_sparse_ : changed_sparse_;
-        }
-        [[nodiscard]] std::uint8_t* column_bytes(EColumnMark mark, std::uint32_t column)
+        [[nodiscard]] std::uint8_t* column_bits(EColumnMark mark, std::uint32_t column)
         {
             std::vector<std::uint8_t>& store =
-                mark == EColumnMark::Added ? added_bytes_ : changed_bytes_;
-            return store.data() + static_cast<std::size_t>(column) * capacity_;
+                mark == EColumnMark::Added ? added_bits_ : changed_bits_;
+            return store.data() + static_cast<std::size_t>(column) * flag_bytes_;
         }
-        [[nodiscard]] const std::uint8_t* column_bytes(EColumnMark mark, std::uint32_t column) const
+        [[nodiscard]] const std::uint8_t* column_bits(EColumnMark mark, std::uint32_t column) const
         {
             const std::vector<std::uint8_t>& store =
-                mark == EColumnMark::Added ? added_bytes_ : changed_bytes_;
-            return store.data() + static_cast<std::size_t>(column) * capacity_;
+                mark == EColumnMark::Added ? added_bits_ : changed_bits_;
+            return store.data() + static_cast<std::size_t>(column) * flag_bytes_;
         }
-        [[nodiscard]] bool mark_is_sparse(EColumnMark mark, std::uint32_t column) const
+        [[nodiscard]] static bool read_bit(const std::uint8_t* bits, std::uint32_t local)
         {
-            const std::uint32_t prefix = prefixes(mark)[column];
-
-            if (prefix == count_)
-            {
-                return false;
-            }
-
-            return prefix != 0 || sparse_flags(mark)[column] != 0;
+            const std::uint8_t mask = static_cast<std::uint8_t>(1u << (local & 7u));
+            return (bits[local >> 3u] & mask) != 0;
         }
-        [[nodiscard]] bool mark_on(EColumnMark mark,
-                                   std::uint32_t column,
-                                   std::uint32_t local) const
+        static void write_bit(std::uint8_t* bits, std::uint32_t local, bool value)
         {
-            const std::uint32_t prefix =
-                mark == EColumnMark::Added && column == 0 ? added_prefix0_ : prefixes(mark)[column];
+            const std::uint32_t byte_index = local >> 3u;
+            const std::uint8_t mask = static_cast<std::uint8_t>(1u << (local & 7u));
 
-            if (local < prefix)
+            if (value)
             {
-                return true;
+                bits[byte_index] = static_cast<std::uint8_t>(bits[byte_index] | mask);
             }
-
-            if (sparse_flags(mark)[column] == 0 || capacity_ == 0)
+            else
             {
-                return false;
+                bits[byte_index] =
+                    static_cast<std::uint8_t>(bits[byte_index] & static_cast<std::uint8_t>(~mask));
             }
-
-            return column_bytes(mark, column)[local] != 0;
         }
-        void move_one_mark(EColumnMark mark,
-                           std::uint32_t column,
-                           std::uint32_t from,
-                           std::uint32_t to)
+        static void relocate_bit(std::uint8_t* bits, std::uint32_t from, std::uint32_t to)
         {
-            const std::uint32_t prefix = prefixes(mark)[column];
-            const bool sparse = sparse_flags(mark)[column] != 0;
+            const bool on = read_bit(bits, from);
+            write_bit(bits, to, on);
 
-            if (prefix == 0 && !sparse)
+            if (from != to)
             {
-                return;
+                write_bit(bits, from, false);
             }
-
-            const bool on = mark_on(mark, column, from);
-
-            if (sparse && from >= prefix)
-            {
-                column_bytes(mark, column)[from] = 0;
-            }
-
-            if (!on)
-            {
-                if (to < prefixes(mark)[column])
-                {
-                    set_mark(column, to, mark, false);
-                }
-                else if (sparse)
-                {
-                    column_bytes(mark, column)[to] = 0;
-                }
-
-                return;
-            }
-
-            set_mark(column, to, mark, true);
         }
         void clear_mark_span(std::uint32_t begin, std::uint32_t end);
     };

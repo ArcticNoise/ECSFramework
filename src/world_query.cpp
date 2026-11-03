@@ -428,12 +428,9 @@ namespace ecs
         return impl_->has_kind(EObserverKind::Modified);
     }
 
-    void World::query_fill_changed(std::uint32_t archetype,
-                                   std::uint32_t chunk,
-                                   std::uint32_t column,
-                                   std::uint32_t nrows)
+    void World::query_fill_changed(std::uint32_t archetype, std::uint32_t column)
     {
-        impl_->store_.fill_mark(archetype, chunk, column, nrows, detail::EColumnMark::Changed);
+        impl_->store_.fill_column(archetype, column, detail::EColumnMark::Changed);
     }
 
     bool World::query_row_marked(std::uint32_t archetype,

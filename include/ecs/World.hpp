@@ -382,10 +382,7 @@ namespace ecs
         [[nodiscard]] std::uint32_t query_chunk_count(std::uint32_t archetype) const;
         [[nodiscard]] std::uint32_t query_entity_count(std::uint32_t archetype) const;
         [[nodiscard]] bool query_tracks_modified() const;
-        void query_fill_changed(std::uint32_t archetype,
-                                std::uint32_t chunk,
-                                std::uint32_t column,
-                                std::uint32_t nrows);
+        void query_fill_changed(std::uint32_t archetype, std::uint32_t column);
         [[nodiscard]] bool query_row_marked(std::uint32_t archetype,
                                             std::uint32_t chunk,
                                             std::uint32_t column,
@@ -994,6 +991,18 @@ namespace ecs
                 query_bind_columns(archetype, term_types, term_skip, kPack, columns);
                 query_bind_columns(archetype, changed, nullptr, nchanged, changed_cols);
                 query_bind_columns(archetype, added, nullptr, nadded, added_cols);
+
+                if (!row_filter)
+                {
+                    for (std::size_t term = 0; term < kPack; ++term)
+                    {
+                        if (term_mutable[term] != 0 && term_skip[term] == 0)
+                        {
+                            query_fill_changed(archetype, columns[term]);
+                        }
+                    }
+                }
+
                 const std::uint32_t nchunks = query_chunk_count(archetype);
 
                 for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
@@ -1013,17 +1022,6 @@ namespace ecs
                                           &nrows))
                     {
                         continue;
-                    }
-
-                    if (!row_filter)
-                    {
-                        for (std::size_t term = 0; term < kPack; ++term)
-                        {
-                            if (term_mutable[term] != 0 && bases[term] != nullptr)
-                            {
-                                query_fill_changed(archetype, chunk, columns[term], nrows);
-                            }
-                        }
                     }
 
                     for (std::uint32_t local = 0; local < nrows; ++local)

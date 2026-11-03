@@ -466,18 +466,6 @@ namespace ecs::detail
         Chunk& dst_bits = archetypes_[to].chunks[dst_chunk];
         const std::vector<ComponentTypeId>& src_signature = src.signature;
 
-        if (!src_signature.empty() && !dst_signature.empty() &&
-            src_bits.copy_dense_added(src_local,
-                                      dst_bits,
-                                      dst_local,
-                                      src_signature[0],
-                                      static_cast<std::uint32_t>(src_signature.size()),
-                                      dst_signature[0],
-                                      static_cast<std::uint32_t>(dst_signature.size())))
-        {
-            return;
-        }
-
         for (std::uint32_t src_column = 0; src_column < src_signature.size(); ++src_column)
         {
             if (!src_bits.column_live(EColumnMark::Changed, src_column) &&
@@ -780,6 +768,28 @@ namespace ecs::detail
         }
 
         slot->fill_mark(component_index, 0, count, mark);
+    }
+
+    void ArchetypeStore::fill_column(ArchetypeId id,
+                                     std::uint32_t component_index,
+                                     EColumnMark mark)
+    {
+        if (id >= archetypes_.size() || component_index == 0xffffffffu)
+        {
+            return;
+        }
+
+        for (Chunk& chunk : archetypes_[id].chunks)
+        {
+            const std::uint32_t rows = chunk.count();
+
+            if (rows == 0)
+            {
+                continue;
+            }
+
+            chunk.fill_mark(component_index, 0, rows, mark);
+        }
     }
 
     bool ArchetypeStore::test_mark(ArchetypeId id,

@@ -506,6 +506,72 @@ TEST(QueryTerms, SwapRemoveDoesNotLeakChangedOntoInsertedEntity)
     EXPECT_EQ(world.query<ecs::Added<const TermPos>>().count(), 24u);
 }
 
+struct MarkA
+{
+    int v;
+};
+ECS_COMPONENT(MarkA);
+
+struct MarkB
+{
+    int v;
+};
+ECS_COMPONENT(MarkB);
+
+struct MarkC
+{
+    int v;
+};
+ECS_COMPONENT(MarkC);
+
+TEST(QueryTerms, AddedSurvivesMoveOntoLowerColumn)
+{
+    ecs::World world;
+    world.register_component<MarkA>();
+    world.register_component<MarkB>();
+    world.register_component<MarkC>();
+    world.build();
+    const ecs::Entity entity = world.create();
+    ASSERT_EQ(world.add<MarkB>(entity, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<MarkC>(entity, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<MarkA>(entity, {1}), ecs::EStatus::Ok);
+    EXPECT_EQ(world.query<ecs::Added<const MarkB>>().count(), 1u);
+    EXPECT_EQ(world.query<ecs::Added<const MarkC>>().count(), 1u);
+    EXPECT_EQ(world.query<ecs::Added<const MarkA>>().count(), 1u);
+}
+
+TEST(QueryTerms, ChangedDoesNotLeakOntoSwappedRow)
+{
+    ecs::World world;
+    world.register_component<MarkB>();
+    world.register_component<MarkC>();
+    world.build();
+    const ecs::Entity first = world.create();
+    const ecs::Entity second = world.create();
+    ASSERT_EQ(world.add<MarkB>(first, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<MarkC>(first, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<MarkB>(second, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<MarkC>(second, {1}), ecs::EStatus::Ok);
+    ASSERT_NE(world.get_mut<MarkC>(first), nullptr);
+    ASSERT_EQ(world.remove<MarkC>(first), ecs::EStatus::Ok);
+    int hits = 0;
+    int leaked = 0;
+    world.query<ecs::Changed<const MarkC>>().each(
+        [&](ecs::Entity entity, const MarkC&)
+        {
+            ++hits;
+
+            if (entity == second)
+            {
+                ++leaked;
+            }
+        });
+    EXPECT_EQ(hits, 0);
+    EXPECT_EQ(leaked, 0);
+    EXPECT_EQ(world.query<ecs::Added<const MarkB>>().count(), 2u);
+    EXPECT_EQ(world.query<ecs::Added<const MarkC>>().count(), 1u);
+}
+
 TEST(QueryTerms, BitsSurviveMoveAndSwapRemove)
 {
     ecs::World world = make_world();

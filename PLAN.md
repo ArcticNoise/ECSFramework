@@ -1301,7 +1301,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 **Files:** `include/ecs/Changed.hpp`, `include/ecs/Added.hpp`, `src/chunk.hpp`, `src/chunk.cpp`, `src/archetype.hpp`, `src/archetype.cpp`, `src/world_query.cpp`, `tests/test_query_terms.cpp`
 
-**Contract:** per-column marks outside `chunk_bytes` (one byte per row), set on add vs mutable access, copied with column ranges on archetype moves and OneFrame range strips, cleared once at the end of a successful `update`. 1 vs N `state_hash` matches.
+**Contract:** per-column bitsets outside `chunk_bytes` (one bit per row), set on add vs mutable access, copied with the row on swap-remove and with column ranges on archetype moves and OneFrame range strips, cleared once at the end of a successful `update`. 1 vs N `state_hash` matches.
 
 - [x] Failing tests, then implementation, then green.
 

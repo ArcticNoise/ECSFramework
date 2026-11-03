@@ -151,7 +151,7 @@ world.query<Position, ecs::Optional<const Velocity>>().each(
 world.query<ecs::Changed<const Position>>().each([](const Position& p) { /* */ });
 ```
 
-`observer` returns `Result<ObserverId>` (`kNullObserver` is index 0). `remove_observer` is `NotFound` for a null, unknown, or stale id. During a drain, removal is immediate and the snapshot of `(index, generation)` skips an id removed before its turn. Inside `update`, removal and `set_system_enabled` apply after the wave joins, in `SystemId` order, before playback. A disabled system does not run and does not rebuild the schedule. `Changed` is set by mutable access of an existing component, not by the add. `Added` is set by the structural add. Both clear once after a successful `update`, not per system. `each` may omit `Entity`. `ctx.each` maps `T*` to `Optional<T>`.
+`observer` returns `Result<ObserverId>` (`kNullObserver` is index 0). `remove_observer` is `NotFound` for a null, unknown, or stale id. During a drain, removal is immediate and the snapshot of `(index, generation)` skips an id removed before its turn. Inside `update`, removal and `set_system_enabled` apply after the wave joins, in `SystemId` order, before playback. A disabled system does not run and does not rebuild the schedule. `Changed` is set by mutable access of an existing component, not by the add. `Added` is set by the structural add. Both are one bit per row beside the chunk. A swap-remove moves the surviving row's bit into the hole and clears the vacated index. An archetype move and a OneFrame range strip copy the bit with the column. Both clear once after a successful `update`, not per system. `each` may omit `Entity`. `ctx.each` maps `T*` to `Optional<T>`.
 
 ## Determinism
 

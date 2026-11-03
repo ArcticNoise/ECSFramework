@@ -232,7 +232,7 @@ A component is "modified" when a `Write` accessor returns a mutable reference fo
 
 Implementation: a list of `(entity, ComponentTypeId)` marks. While a system runs, marks are appended to that system's buffer and merged in `SystemId` order after the wave. `OnModified` drains the merged list. There is no per-chunk dirty bitset, and chunk capacity is not spent on one.
 
-`Changed` / `Added` query filters use a per-column mark array beside the chunk, one byte per row. A leading run of set rows is a count, so a full column does not write a byte per entity. Marks are not inside `chunk_bytes`, so capacity stays the fit of the entity column and the component columns. A column with no marks does not make other columns copy marks. Marks move with the column on an archetype move and on a OneFrame range strip. See "Change filters".
+`Changed` / `Added` query filters use a per-column bitset beside the chunk, one bit per row. The bits are not inside `chunk_bytes`, so capacity stays the fit of the entity column and the component columns. A column with no marks does not make other columns copy bits. On a swap-remove the surviving row's bit moves into the hole and the vacated index is cleared, so the removed entity's mark does not stick to the entity that fills the hole. Bits also move with the column on an archetype move and on a OneFrame range strip. See "Change filters".
 
 ## Storage: archetypes
 

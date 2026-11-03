@@ -135,27 +135,14 @@ namespace ecs::detail
                 return;
             }
 
-            Chunk& chunk = archetype.chunks[chunk_index];
-
-            if (value && mark == EColumnMark::Added)
-            {
-                chunk.extend_added(column, local);
-                return;
-            }
-
-            if (value && mark == EColumnMark::Changed)
-            {
-                chunk.extend_changed(column, local);
-                return;
-            }
-
-            chunk.set_mark(column, local, mark, value);
+            archetype.chunks[chunk_index].set_mark(column, local, mark, value);
         }
         void fill_mark(ArchetypeId id,
                        std::uint32_t chunk,
                        std::uint32_t component_index,
                        std::uint32_t count,
                        EColumnMark mark);
+        void fill_column(ArchetypeId id, std::uint32_t component_index, EColumnMark mark);
         [[nodiscard]] bool test_mark(ArchetypeId id,
                                      std::uint32_t chunk,
                                      std::uint32_t component_index,
