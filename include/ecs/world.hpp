@@ -293,6 +293,14 @@ private:
                                             std::uint32_t row,
                                             ComponentTypeId id) const;
 
+    template <typename... Cs>
+    [[nodiscard]] bool collect_query_ids(ComponentTypeId* writes,
+                                         std::size_t& write_count,
+                                         ComponentTypeId* reads,
+                                         std::size_t& read_count,
+                                         ComponentTypeId* excludes,
+                                         std::size_t& exclude_count) const;
+
     template <typename T>
     static const void* component_type_key() {
         static const char key{};
@@ -449,6 +457,35 @@ void World::query_invoke_term(Fn&& fn,
 }
 
 template <typename... Cs>
+bool World::collect_query_ids(ComponentTypeId* writes,
+                              std::size_t& write_count,
+                              ComponentTypeId* reads,
+                              std::size_t& read_count,
+                              ComponentTypeId* excludes,
+                              std::size_t& exclude_count) const {
+    bool resolved = true;
+    auto collect = [&](auto tag) {
+        using Term = typename decltype(tag)::type;
+        using Traits = QueryTerm<Term>;
+        using C = typename Traits::component;
+        ComponentTypeId id = 0;
+        if (!query_resolve_type(component_type_key<C>(), id)) {
+            resolved = false;
+            return;
+        }
+        if constexpr (Traits::is_exclude) {
+            excludes[exclude_count++] = id;
+        } else if constexpr (Traits::is_const) {
+            reads[read_count++] = id;
+        } else {
+            writes[write_count++] = id;
+        }
+    };
+    (collect(std::type_identity<Cs>{}), ...);
+    return resolved;
+}
+
+template <typename... Cs>
 std::size_t World::query_count() const {
     ComponentTypeId writes[sizeof...(Cs) + 1]{};
     ComponentTypeId reads[sizeof...(Cs) + 1]{};
@@ -456,28 +493,7 @@ std::size_t World::query_count() const {
     std::size_t nw = 0;
     std::size_t nr = 0;
     std::size_t ne = 0;
-    bool empty = false;
-
-    auto collect = [&](auto tag) {
-        using Term = typename decltype(tag)::type;
-        using Traits = QueryTerm<Term>;
-        using C = typename Traits::component;
-        ComponentTypeId id = 0;
-        if (!query_resolve_type(component_type_key<C>(), id)) {
-            empty = true;
-            return;
-        }
-        if constexpr (Traits::is_exclude) {
-            excludes[ne++] = id;
-        } else if constexpr (Traits::is_const) {
-            reads[nr++] = id;
-        } else {
-            writes[nw++] = id;
-        }
-    };
-    (collect(std::type_identity<Cs>{}), ...);
-
-    if (empty) {
+    if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne)) {
         return 0;
     }
 
@@ -499,28 +515,7 @@ void World::query_each(Fn&& fn) {
     std::size_t nw = 0;
     std::size_t nr = 0;
     std::size_t ne = 0;
-    bool empty = false;
-
-    auto collect = [&](auto tag) {
-        using Term = typename decltype(tag)::type;
-        using Traits = QueryTerm<Term>;
-        using C = typename Traits::component;
-        ComponentTypeId id = 0;
-        if (!query_resolve_type(component_type_key<C>(), id)) {
-            empty = true;
-            return;
-        }
-        if constexpr (Traits::is_exclude) {
-            excludes[ne++] = id;
-        } else if constexpr (Traits::is_const) {
-            reads[nr++] = id;
-        } else {
-            writes[nw++] = id;
-        }
-    };
-    (collect(std::type_identity<Cs>{}), ...);
-
-    if (empty) {
+    if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne)) {
         return;
     }
 
