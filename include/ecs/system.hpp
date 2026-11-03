@@ -25,42 +25,42 @@ template <typename... Ts>
 struct DependsOn {};
 
 template <typename T, typename = void>
-struct system_writes {
+struct SystemWrites {
     using type = Writes<>;
 };
 
 template <typename T>
-struct system_writes<T, std::void_t<typename T::Writes>> {
+struct SystemWrites<T, std::void_t<typename T::Writes>> {
     using type = typename T::Writes;
 };
 
 template <typename T, typename = void>
-struct system_reads {
+struct SystemReads {
     using type = Reads<>;
 };
 
 template <typename T>
-struct system_reads<T, std::void_t<typename T::Reads>> {
+struct SystemReads<T, std::void_t<typename T::Reads>> {
     using type = typename T::Reads;
 };
 
 template <typename T, typename = void>
-struct system_excludes {
+struct SystemExcludes {
     using type = Excludes<>;
 };
 
 template <typename T>
-struct system_excludes<T, std::void_t<typename T::Excludes>> {
+struct SystemExcludes<T, std::void_t<typename T::Excludes>> {
     using type = typename T::Excludes;
 };
 
 template <typename T, typename = void>
-struct system_depends_on {
+struct SystemDependsOn {
     using type = DependsOn<>;
 };
 
 template <typename T>
-struct system_depends_on<T, std::void_t<typename T::DependsOn>> {
+struct SystemDependsOn<T, std::void_t<typename T::DependsOn>> {
     using type = typename T::DependsOn;
 };
 
@@ -71,10 +71,10 @@ template <template <typename...> class Pack, typename... Ts>
 inline constexpr std::size_t system_pack_count_v<Pack<Ts...>> = sizeof...(Ts);
 
 template <typename Pack>
-struct system_for_each_type;
+struct SystemForEachType;
 
 template <template <typename...> class Pack, typename... Ts>
-struct system_for_each_type<Pack<Ts...>> {
+struct SystemForEachType<Pack<Ts...>> {
     template <typename F>
     static void apply(F&& f) {
         (f(std::type_identity<Ts>{}), ...);

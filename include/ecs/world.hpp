@@ -67,10 +67,10 @@ public:
         static_assert(std::is_default_constructible_v<T>);
         static_assert(requires(T& sys, SystemContext& ctx) { sys.update(ctx); });
 
-        using WritesT = typename system_writes<T>::type;
-        using ReadsT = typename system_reads<T>::type;
-        using ExcludesT = typename system_excludes<T>::type;
-        using DependsT = typename system_depends_on<T>::type;
+        using WritesT = typename SystemWrites<T>::type;
+        using ReadsT = typename SystemReads<T>::type;
+        using ExcludesT = typename SystemExcludes<T>::type;
+        using DependsT = typename SystemDependsOn<T>::type;
 
         const void* write_keys[system_pack_count_v<WritesT> + 1]{};
         const void* read_keys[system_pack_count_v<ReadsT> + 1]{};
@@ -81,19 +81,19 @@ public:
         std::size_t ne = 0;
         std::size_t nd = 0;
 
-        system_for_each_type<WritesT>::apply([&](auto tag) {
+        SystemForEachType<WritesT>::apply([&](auto tag) {
             using C = typename decltype(tag)::type;
             write_keys[nw++] = component_type_key<C>();
         });
-        system_for_each_type<ReadsT>::apply([&](auto tag) {
+        SystemForEachType<ReadsT>::apply([&](auto tag) {
             using C = typename decltype(tag)::type;
             read_keys[nr++] = component_type_key<C>();
         });
-        system_for_each_type<ExcludesT>::apply([&](auto tag) {
+        SystemForEachType<ExcludesT>::apply([&](auto tag) {
             using C = typename decltype(tag)::type;
             exclude_keys[ne++] = component_type_key<C>();
         });
-        system_for_each_type<DependsT>::apply([&](auto tag) {
+        SystemForEachType<DependsT>::apply([&](auto tag) {
             using S = typename decltype(tag)::type;
             depend_keys[nd++] = system_type_key<S>();
         });
@@ -401,7 +401,7 @@ private:
 
 template <typename Term>
 decltype(auto) World::query_fetch_ref(std::uint32_t arch, std::uint32_t row) {
-    using Traits = query_term<Term>;
+    using Traits = QueryTerm<Term>;
     using C = typename Traits::component;
     ComponentTypeId id = 0;
     static_cast<void>(query_resolve_type(component_type_key<C>(), id));
@@ -425,7 +425,7 @@ void World::query_invoke_term(Fn&& fn,
                               std::uint32_t arch,
                               std::uint32_t row,
                               Acc&&... acc) {
-    if constexpr (query_term<Term>::is_exclude) {
+    if constexpr (QueryTerm<Term>::is_exclude) {
         if constexpr (sizeof...(Rest) == 0) {
             query_invoke<Rest...>(std::forward<Fn>(fn), e, arch, row, std::forward<Acc>(acc)...);
         } else {
@@ -464,7 +464,7 @@ std::size_t World::query_count() const {
 
     auto collect = [&](auto tag) {
         using Term = typename decltype(tag)::type;
-        using Traits = query_term<Term>;
+        using Traits = QueryTerm<Term>;
         using C = typename Traits::component;
         ComponentTypeId id = 0;
         if (!query_resolve_type(component_type_key<C>(), id)) {
@@ -507,7 +507,7 @@ void World::query_each(Fn&& fn) {
 
     auto collect = [&](auto tag) {
         using Term = typename decltype(tag)::type;
-        using Traits = query_term<Term>;
+        using Traits = QueryTerm<Term>;
         using C = typename Traits::component;
         ComponentTypeId id = 0;
         if (!query_resolve_type(component_type_key<C>(), id)) {
