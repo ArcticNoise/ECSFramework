@@ -3,6 +3,9 @@
 #include <ecs/ComponentTraits.hpp>
 #include <ecs/EComponentFlags.hpp>
 #include <ecs/EPhase.hpp>
+#include <ecs/ERelationCleanup.hpp>
+#include <ecs/ERelationFlags.hpp>
+#include <ecs/RelationTraits.hpp>
 
 #include <cstdint>
 #include <type_traits>
@@ -35,6 +38,32 @@
                      static_cast<ecs::EComponentFlags>(                                            \
                          static_cast<std::uint8_t>(ecs::EComponentFlags::OneFrame) |               \
                          static_cast<std::uint8_t>(ecs::EComponentFlags::Singleton)))
+
+#define ECS_RELATION_EX(Type, CleanupExpr, FlagsExpr)                                              \
+    template <>                                                                                    \
+    struct ecs::RelationTraits<Type>                                                               \
+    {                                                                                              \
+        static constexpr const char* name()                                                        \
+        {                                                                                          \
+            return #Type;                                                                          \
+        }                                                                                          \
+        static constexpr ecs::ERelationCleanup cleanup()                                           \
+        {                                                                                          \
+            return (CleanupExpr);                                                                  \
+        }                                                                                          \
+        static constexpr ecs::ERelationFlags flags()                                               \
+        {                                                                                          \
+            return (FlagsExpr);                                                                    \
+        }                                                                                          \
+    };                                                                                             \
+    static_assert(std::is_trivially_copyable_v<Type>);                                             \
+    static_assert(std::is_trivially_destructible_v<Type>)
+
+#define ECS_RELATION(Type)                                                                         \
+    ECS_RELATION_EX(Type, ecs::ERelationCleanup::RemoveLink, ecs::ERelationFlags::None)
+
+#define ECS_RELATION_CHILD(Type)                                                                   \
+    ECS_RELATION_EX(Type, ecs::ERelationCleanup::DestroySource, ecs::ERelationFlags::Exclusive)
 
 #define ECS_SYSTEM_NAME(Type) static constexpr const char* ecs_name = #Type
 

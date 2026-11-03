@@ -20,6 +20,8 @@ namespace ecs
         EStatus remove(Entity entity, ComponentTypeId type);
         EStatus set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
         EStatus remove_singleton(ComponentTypeId type);
+        EStatus add_relation(Entity source, Entity target, ComponentTypeId relation);
+        EStatus remove_relation(Entity source, Entity target, ComponentTypeId relation);
         void note_pending(Entity pending, Entity real);
 
     private:

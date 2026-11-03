@@ -29,7 +29,9 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/command_buffer.cpp
     src/component_registry.cpp
     src/entity_pool.cpp
+    src/relation_store.cpp
     src/scheduler.cpp
+    src/world_relation.cpp
     src/thread_pool.cpp
     src/world.cpp
     src/world_component.cpp

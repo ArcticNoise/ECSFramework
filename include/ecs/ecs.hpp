@@ -8,6 +8,8 @@
 #include <ecs/DependsOn.hpp>
 #include <ecs/EComponentFlags.hpp>
 #include <ecs/EPhase.hpp>
+#include <ecs/ERelationCleanup.hpp>
+#include <ecs/ERelationFlags.hpp>
 #include <ecs/EStatus.hpp>
 #include <ecs/Entity.hpp>
 #include <ecs/EntityGeneration.hpp>
@@ -18,11 +20,15 @@
 #include <ecs/ObserverId.hpp>
 #include <ecs/OnAdded.hpp>
 #include <ecs/OnModified.hpp>
+#include <ecs/OnRelationAdded.hpp>
+#include <ecs/OnRelationModified.hpp>
+#include <ecs/OnRelationRemoved.hpp>
 #include <ecs/OnRemoved.hpp>
 #include <ecs/Optional.hpp>
 #include <ecs/Query.hpp>
 #include <ecs/QueryTerm.hpp>
 #include <ecs/Reads.hpp>
+#include <ecs/RelationTraits.hpp>
 #include <ecs/Result.hpp>
 #include <ecs/SystemContext.hpp>
 #include <ecs/SystemDependsOn.hpp>

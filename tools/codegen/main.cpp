@@ -29,6 +29,7 @@ namespace
     struct ScanResult
     {
         std::vector<std::string> components;
+        std::vector<std::string> relations;
         std::vector<std::string> systems;
     };
 
@@ -60,6 +61,11 @@ namespace
                 }
 
                 if (skip_string_or_char())
+                {
+                    continue;
+                }
+
+                if (try_relation_macro(result.relations))
                 {
                     continue;
                 }
@@ -347,6 +353,25 @@ namespace
             return true;
         }
 
+        bool try_relation_macro(std::vector<std::string>& out)
+        {
+            static constexpr std::string_view kMacros[] = {
+                "ECS_RELATION_CHILD",
+                "ECS_RELATION_EX",
+                "ECS_RELATION",
+            };
+
+            for (const std::string_view macro : kMacros)
+            {
+                if (try_named_call(macro, out))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         bool try_component_macro(std::vector<std::string>& out)
         {
             static constexpr std::string_view kMacros[] = {
@@ -525,6 +550,7 @@ namespace
 
     [[nodiscard]] std::string generate(const std::vector<std::string>& includes,
                                        const std::vector<std::string>& components,
+                                       const std::vector<std::string>& relations,
                                        const std::vector<std::string>& systems)
     {
         std::string out;
@@ -549,6 +575,13 @@ namespace
         {
             out += "    world.register_component<";
             out += component;
+            out += ">();\n";
+        }
+
+        for (const std::string& relation : relations)
+        {
+            out += "    world.register_relation<";
+            out += relation;
             out += ">();\n";
         }
 
@@ -626,6 +659,7 @@ int main(int argc, char** argv)
     std::vector<std::string> includes;
     std::vector<std::string> include_paths;
     std::vector<std::string> components;
+    std::vector<std::string> relations;
     std::vector<std::string> systems;
     includes.reserve(inputs.size());
     include_paths.reserve(inputs.size());
@@ -664,14 +698,16 @@ int main(int argc, char** argv)
 
         const ScanResult scanned = Scanner{text}.scan();
         components.insert(components.end(), scanned.components.begin(), scanned.components.end());
+        relations.insert(relations.end(), scanned.relations.begin(), scanned.relations.end());
         systems.insert(systems.end(), scanned.systems.begin(), scanned.systems.end());
     }
 
     sort_unique(includes);
     sort_unique(components);
+    sort_unique(relations);
     sort_unique(systems);
 
-    const std::string generated = generate(includes, components, systems);
+    const std::string generated = generate(includes, components, relations, systems);
 
     if (!write_file(output, generated))
     {

@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,8 @@ namespace ecs
             void remove(Entity entity, ComponentTypeId type);
             void set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
             void remove_singleton(ComponentTypeId type);
+            void add_relation(Entity source, Entity target, ComponentTypeId relation);
+            void remove_relation(Entity source, Entity target, ComponentTypeId relation);
             void set_pending_origin(SystemId origin);
 
             template <typename Sink>
@@ -80,6 +83,40 @@ namespace ecs
                     case EKind::RemoveSingleton:
                         s = sink.remove_singleton(cmd.type);
                         break;
+                    case EKind::AddRelation:
+                    {
+                        Entity target{};
+                        const void* bytes = payload(cmd);
+
+                        if (bytes == nullptr || cmd.size < sizeof(Entity))
+                        {
+                            s = EStatus::InvalidEntity;
+                        }
+                        else
+                        {
+                            std::memcpy(&target, bytes, sizeof(Entity));
+                            s = sink.add_relation(remap(cmd.entity), remap(target), cmd.type);
+                        }
+
+                        break;
+                    }
+                    case EKind::RemoveRelation:
+                    {
+                        Entity target{};
+                        const void* bytes = payload(cmd);
+
+                        if (bytes == nullptr || cmd.size < sizeof(Entity))
+                        {
+                            s = EStatus::InvalidEntity;
+                        }
+                        else
+                        {
+                            std::memcpy(&target, bytes, sizeof(Entity));
+                            s = sink.remove_relation(remap(cmd.entity), remap(target), cmd.type);
+                        }
+
+                        break;
+                    }
                     }
 
                     statuses_[i] = s;
@@ -106,6 +143,8 @@ namespace ecs
                 Remove,
                 SetSingleton,
                 RemoveSingleton,
+                AddRelation,
+                RemoveRelation,
             };
 
             struct Command

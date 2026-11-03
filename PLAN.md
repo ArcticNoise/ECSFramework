@@ -1352,7 +1352,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 **Contract:** `docs/design.md` Relationships. Pairs are not archetype columns. `RemoveLink` drops pairs when the target is destroyed. `DestroySource` destroys sources. No dangling ids. Command buffer, observers, Added/Changed side lists, cross-world rejection, and 1 vs N `state_hash`. Worlds that never register a relation do not touch `each` / `add` / `remove` / OneFrame.
 
-- [ ] Failing tests, then implementation, then green. The model test checks cleanup against an oracle over many seeds. The thread test compares `state_hash` at 1 and N.
+- [x] Failing tests, then implementation, then green. The model test checks cleanup against an oracle over many seeds. The thread test compares `state_hash` at 1 and N.
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |

@@ -1,0 +1,128 @@
+#pragma once
+
+#include <ecs/ERelationCleanup.hpp>
+#include <ecs/ERelationFlags.hpp>
+#include <ecs/EStatus.hpp>
+#include <ecs/Entity.hpp>
+
+#include <cstdint>
+#include <vector>
+
+namespace ecs::detail
+{
+    class RelationStore
+    {
+    public:
+        static constexpr std::uint32_t kObserverCeiling = 1000000;
+
+        struct Desc
+        {
+            const void* key = nullptr;
+            const char* name = nullptr;
+            ERelationCleanup cleanup = ERelationCleanup::RemoveLink;
+            ERelationFlags flags = ERelationFlags::None;
+        };
+
+        struct Touch
+        {
+            std::uint16_t relation = 0;
+            Entity source{};
+            Entity target{};
+        };
+
+        EStatus register_type(const Desc& desc);
+        EStatus build();
+        [[nodiscard]] bool built() const;
+        [[nodiscard]] std::uint16_t type_count() const;
+        [[nodiscard]] bool find_id(const void* key, std::uint16_t& id) const;
+        [[nodiscard]] bool find_name(const char* name, std::uint16_t& id) const;
+        [[nodiscard]] const void* key_at(std::uint16_t id) const;
+        [[nodiscard]] const char* name_at(std::uint16_t id) const;
+        [[nodiscard]] ERelationCleanup cleanup_at(std::uint16_t id) const;
+        [[nodiscard]] bool exclusive_at(std::uint16_t id) const;
+
+        void set_track_added(std::uint16_t id);
+        void set_track_changed(std::uint16_t id);
+
+        struct AddOutcome
+        {
+            EStatus status = EStatus::Ok;
+            bool replaced = false;
+            Entity previous{};
+        };
+
+        [[nodiscard]] AddOutcome add(std::uint16_t id, Entity source, Entity target);
+        [[nodiscard]] EStatus remove(std::uint16_t id, Entity source, Entity target);
+        [[nodiscard]] bool has(std::uint16_t id, Entity source, Entity target) const;
+        [[nodiscard]] Entity first_target(std::uint16_t id, Entity source) const;
+        [[nodiscard]] std::size_t pair_count() const;
+        [[nodiscard]] bool empty() const;
+
+        void each_pairs(std::uint16_t id, void* user, void (*fn)(void*, Entity, Entity)) const;
+        void each_from(std::uint16_t id,
+                       Entity source,
+                       void* user,
+                       void (*fn)(void*, Entity)) const;
+        void each_to(std::uint16_t id, Entity target, void* user, void (*fn)(void*, Entity)) const;
+        void each_added(std::uint16_t id, void* user, void (*fn)(void*, Entity, Entity)) const;
+        void each_changed(std::uint16_t id, void* user, void (*fn)(void*, Entity, Entity)) const;
+        void visit_pairs(void* user, void (*fn)(void*, std::uint16_t, Entity, Entity)) const;
+
+        void collect_dependents(Entity target, std::vector<Entity>& out) const;
+        [[nodiscard]] bool next_touch(Entity entity, Touch& out) const;
+        [[nodiscard]] EStatus unlink(const Touch& touch);
+
+        [[nodiscard]] bool cascade_contains(EntityIndex index) const;
+        void cascade_push(EntityIndex index);
+        void cascade_pop();
+
+        void clear_marks();
+
+    private:
+        struct End
+        {
+            EntityIndex index = 0;
+            EntityGeneration generation = 0;
+        };
+
+        struct Pair
+        {
+            End source{};
+            End target{};
+        };
+
+        struct Type
+        {
+            const void* key = nullptr;
+            const char* name = nullptr;
+            ERelationCleanup cleanup = ERelationCleanup::RemoveLink;
+            ERelationFlags flags = ERelationFlags::None;
+            std::uint16_t id = 0;
+        };
+
+        [[nodiscard]] static End end_of(Entity entity);
+        [[nodiscard]] static Entity entity_of(End end);
+        [[nodiscard]] static bool end_less(End a, End b);
+        [[nodiscard]] static bool end_eq(End a, End b);
+        [[nodiscard]] static bool out_less(const Pair& a, const Pair& b);
+        [[nodiscard]] static bool in_less(const Pair& a, const Pair& b);
+        [[nodiscard]] static bool pair_eq(const Pair& a, const Pair& b);
+        [[nodiscard]] const std::vector<Pair>* outgoing(std::uint16_t id) const;
+        [[nodiscard]] std::vector<Pair>* outgoing(std::uint16_t id);
+        [[nodiscard]] const std::vector<Pair>* incoming(std::uint16_t id) const;
+        [[nodiscard]] std::vector<Pair>* incoming(std::uint16_t id);
+        void erase_pair(std::uint16_t id, const Pair& pair);
+        void note_added(std::uint16_t id, const Pair& pair);
+        void note_changed(std::uint16_t id, const Pair& pair);
+
+        std::vector<Type> types_;
+        std::vector<std::vector<Pair>> outgoing_;
+        std::vector<std::vector<Pair>> incoming_;
+        std::vector<std::vector<Pair>> added_;
+        std::vector<std::vector<Pair>> changed_;
+        std::vector<std::uint8_t> track_added_;
+        std::vector<std::uint8_t> track_changed_;
+        std::vector<EntityIndex> cascade_;
+        bool built_ = false;
+    };
+} // namespace ecs::detail

@@ -87,6 +87,28 @@ namespace ecs::detail
         commands_.push_back(cmd);
     }
 
+    void CommandBuffer::add_relation(Entity source, Entity target, ComponentTypeId relation)
+    {
+        Command cmd;
+        cmd.kind = EKind::AddRelation;
+        cmd.entity = source;
+        cmd.type = relation;
+        cmd.size = static_cast<std::uint32_t>(sizeof(Entity));
+        cmd.data_offset = append_bytes(&target, cmd.size);
+        commands_.push_back(cmd);
+    }
+
+    void CommandBuffer::remove_relation(Entity source, Entity target, ComponentTypeId relation)
+    {
+        Command cmd;
+        cmd.kind = EKind::RemoveRelation;
+        cmd.entity = source;
+        cmd.type = relation;
+        cmd.size = static_cast<std::uint32_t>(sizeof(Entity));
+        cmd.data_offset = append_bytes(&target, cmd.size);
+        commands_.push_back(cmd);
+    }
+
     void CommandBuffer::set_pending_origin(SystemId origin)
     {
         origin_ = origin;

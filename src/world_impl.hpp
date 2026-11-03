@@ -4,6 +4,7 @@
 #include "command_buffer.hpp"
 #include "component_registry.hpp"
 #include "entity_pool.hpp"
+#include "relation_store.hpp"
 #include "scheduler.hpp"
 #include "thread_pool.hpp"
 
@@ -809,6 +810,8 @@ namespace ecs
             }
         }
 
+        void fire_relation(EObserverKind kind, const void* type_key, Entity source, Entity target);
+
         [[nodiscard]] bool is_one_frame(ComponentTypeId type) const
         {
             if (type >= components_.type_count())
@@ -926,6 +929,9 @@ namespace ecs
         bool in_update_ = false;
         bool draining_ = false;
         bool stripping_ = false;
+        std::uint32_t relation_fire_depth_ = 0;
+        bool relation_fire_overflow_ = false;
+        std::unique_ptr<detail::RelationStore> relations_;
 
         [[nodiscard]] std::uint32_t resolved_threads() const
         {

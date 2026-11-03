@@ -218,6 +218,34 @@ namespace ecs
         }
     }
 
+    bool World::relation_mark_interested(const void* key, bool changed, bool added) const
+    {
+        if (key == nullptr)
+        {
+            return false;
+        }
+
+        for (const MarkInterest& interest : mark_interests())
+        {
+            if (interest.key != key)
+            {
+                continue;
+            }
+
+            if (changed && interest.changed)
+            {
+                return true;
+            }
+
+            if (added && interest.added)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     EStatus World::build()
     {
         impl_->last_error_.clear();
@@ -359,6 +387,33 @@ namespace ecs
             impl_->last_error_ = impl_->scheduler_.last_error();
             impl_->built_ = false;
             return baked;
+        }
+
+        if (impl_->relations_ != nullptr)
+        {
+            const EStatus relations = impl_->relations_->build();
+
+            if (relations != EStatus::Ok)
+            {
+                return relations;
+            }
+
+            const std::uint16_t relation_count = impl_->relations_->type_count();
+
+            for (std::uint16_t id = 0; id < relation_count; ++id)
+            {
+                const void* key = impl_->relations_->key_at(id);
+
+                if (relation_mark_interested(key, false, true))
+                {
+                    impl_->relations_->set_track_added(id);
+                }
+
+                if (relation_mark_interested(key, true, false))
+                {
+                    impl_->relations_->set_track_changed(id);
+                }
+            }
         }
 
         impl_->built_ = true;
@@ -608,6 +663,12 @@ namespace ecs
         }
 
         impl_->store_.clear_change_marks();
+
+        if (impl_->relations_ != nullptr)
+        {
+            impl_->relations_->clear_marks();
+        }
+
         ++impl_->frame_;
         return EStatus::Ok;
     }

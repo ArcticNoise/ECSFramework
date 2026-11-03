@@ -4,6 +4,8 @@
 #include <ecs/ComponentTypeId.hpp>
 #include <ecs/EComponentFlags.hpp>
 #include <ecs/EPhase.hpp>
+#include <ecs/ERelationCleanup.hpp>
+#include <ecs/ERelationFlags.hpp>
 #include <ecs/EStatus.hpp>
 #include <ecs/Entity.hpp>
 #include <ecs/EntityIndex.hpp>
@@ -11,9 +13,13 @@
 #include <ecs/ObserverId.hpp>
 #include <ecs/OnAdded.hpp>
 #include <ecs/OnModified.hpp>
+#include <ecs/OnRelationAdded.hpp>
+#include <ecs/OnRelationModified.hpp>
+#include <ecs/OnRelationRemoved.hpp>
 #include <ecs/OnRemoved.hpp>
 #include <ecs/Query.hpp>
 #include <ecs/QueryTerm.hpp>
+#include <ecs/RelationTraits.hpp>
 #include <ecs/Result.hpp>
 #include <ecs/SystemContext.hpp>
 #include <ecs/SystemDependsOn.hpp>
@@ -249,10 +255,21 @@ namespace ecs
             void* storage = ::operator new(bytes, std::align_val_t{align});
             ::new (storage) D(std::forward<Fn>(fn));
             ObserverId id = kNullObserver;
+            void (*invoke)(void*, Entity, const void*) = nullptr;
+
+            if constexpr (Traits::is_relation)
+            {
+                invoke = &relation_observer_invoke<D>;
+            }
+            else
+            {
+                invoke = &observer_invoke<D, C>;
+            }
+
             const EStatus status = observer_impl(Traits::kind,
                                                  component_type_key<C>(),
                                                  storage,
-                                                 &observer_invoke<D, C>,
+                                                 invoke,
                                                  &observer_destroy<D>,
                                                  &id);
 
@@ -265,6 +282,103 @@ namespace ecs
         }
 
         EStatus remove_observer(ObserverId id);
+
+        template <typename R>
+        EStatus register_relation()
+        {
+            static_assert(std::is_trivially_copyable_v<R>);
+            static_assert(std::is_trivially_destructible_v<R>);
+            return register_relation_impl(component_type_key<R>(),
+                                          RelationTraits<R>::name(),
+                                          RelationTraits<R>::cleanup(),
+                                          RelationTraits<R>::flags());
+        }
+
+        template <typename R>
+        EStatus add_relation(Entity source, Entity target)
+        {
+            return add_relation_impl(component_type_key<R>(), source, target);
+        }
+
+        template <typename R>
+        EStatus remove_relation(Entity source, Entity target)
+        {
+            return remove_relation_impl(component_type_key<R>(), source, target);
+        }
+
+        template <typename R>
+        [[nodiscard]] bool has_relation(Entity source, Entity target) const
+        {
+            return has_relation_impl(component_type_key<R>(), source, target);
+        }
+
+        template <typename R>
+        [[nodiscard]] Entity relation_target(Entity source) const
+        {
+            return relation_target_impl(component_type_key<R>(), source);
+        }
+
+        template <typename R, typename Fn>
+        void each_relation(Fn&& fn) const
+        {
+            each_relation_impl(component_type_key<R>(),
+                               &fn,
+                               [](void* user, Entity source, Entity target)
+                               {
+                                   (*static_cast<std::remove_reference_t<Fn>*>(user))(source,
+                                                                                      target);
+                               });
+        }
+
+        template <typename R, typename Fn>
+        void each_relation_to(Entity target, Fn&& fn) const
+        {
+            each_relation_to_impl(component_type_key<R>(),
+                                  target,
+                                  &fn,
+                                  [](void* user, Entity source)
+                                  {
+                                      (*static_cast<std::remove_reference_t<Fn>*>(user))(source);
+                                  });
+        }
+
+        template <typename R, typename Fn>
+        void each_relation_from(Entity source, Fn&& fn) const
+        {
+            each_relation_from_impl(component_type_key<R>(),
+                                    source,
+                                    &fn,
+                                    [](void* user, Entity target)
+                                    {
+                                        (*static_cast<std::remove_reference_t<Fn>*>(user))(target);
+                                    });
+        }
+
+        template <typename R, typename Fn>
+        void each_relation_added(Fn&& fn)
+        {
+            static_cast<void>(kInterestAdded<R>);
+            each_relation_added_impl(component_type_key<R>(),
+                                     &fn,
+                                     [](void* user, Entity source, Entity target)
+                                     {
+                                         (*static_cast<std::remove_reference_t<Fn>*>(user))(source,
+                                                                                            target);
+                                     });
+        }
+
+        template <typename R, typename Fn>
+        void each_relation_changed(Fn&& fn)
+        {
+            static_cast<void>(kInterestChanged<R>);
+            each_relation_changed_impl(
+                component_type_key<R>(),
+                &fn,
+                [](void* user, Entity source, Entity target)
+                {
+                    (*static_cast<std::remove_reference_t<Fn>*>(user))(source, target);
+                });
+        }
 
         template <typename T>
         EStatus set_system_enabled(bool enabled)
@@ -296,6 +410,7 @@ namespace ecs
         {
             using component = T;
             static constexpr EObserverKind kind = EObserverKind::Added;
+            static constexpr bool is_relation = false;
         };
 
         template <typename T>
@@ -303,6 +418,7 @@ namespace ecs
         {
             using component = T;
             static constexpr EObserverKind kind = EObserverKind::Modified;
+            static constexpr bool is_relation = false;
         };
 
         template <typename T>
@@ -310,6 +426,31 @@ namespace ecs
         {
             using component = T;
             static constexpr EObserverKind kind = EObserverKind::Removed;
+            static constexpr bool is_relation = false;
+        };
+
+        template <typename T>
+        struct observer_event_traits<OnRelationAdded<T>>
+        {
+            using component = T;
+            static constexpr EObserverKind kind = EObserverKind::Added;
+            static constexpr bool is_relation = true;
+        };
+
+        template <typename T>
+        struct observer_event_traits<OnRelationModified<T>>
+        {
+            using component = T;
+            static constexpr EObserverKind kind = EObserverKind::Modified;
+            static constexpr bool is_relation = true;
+        };
+
+        template <typename T>
+        struct observer_event_traits<OnRelationRemoved<T>>
+        {
+            using component = T;
+            static constexpr EObserverKind kind = EObserverKind::Removed;
+            static constexpr bool is_relation = true;
         };
 
         struct SystemRegDesc
@@ -482,6 +623,13 @@ namespace ecs
         }
 
         template <typename D>
+        static void relation_observer_invoke(void* fn, Entity source, const void* bytes)
+        {
+            const Entity target = *static_cast<const Entity*>(bytes);
+            (*static_cast<D*>(fn))(source, target);
+        }
+
+        template <typename D>
         static void observer_destroy(void* fn)
         {
             static_cast<D*>(fn)->~D();
@@ -558,6 +706,39 @@ namespace ecs
         EStatus set_singleton_impl(const void* type_key, const void* bytes, std::uint32_t size);
         EStatus remove_singleton_impl(const void* type_key);
         bool has_singleton_impl(const void* type_key) const;
+        EStatus register_relation_impl(const void* type_key,
+                                       const char* name,
+                                       ERelationCleanup cleanup,
+                                       ERelationFlags flags);
+        EStatus add_relation_impl(const void* type_key, Entity source, Entity target);
+        EStatus remove_relation_impl(const void* type_key, Entity source, Entity target);
+        [[nodiscard]] bool has_relation_impl(const void* type_key,
+                                             Entity source,
+                                             Entity target) const;
+        [[nodiscard]] Entity relation_target_impl(const void* type_key, Entity source) const;
+        void each_relation_impl(const void* type_key,
+                                void* user,
+                                void (*fn)(void*, Entity, Entity)) const;
+        void each_relation_to_impl(const void* type_key,
+                                   Entity target,
+                                   void* user,
+                                   void (*fn)(void*, Entity)) const;
+        void each_relation_from_impl(const void* type_key,
+                                     Entity source,
+                                     void* user,
+                                     void (*fn)(void*, Entity)) const;
+        void each_relation_added_impl(const void* type_key,
+                                      void* user,
+                                      void (*fn)(void*, Entity, Entity));
+        void each_relation_changed_impl(const void* type_key,
+                                        void* user,
+                                        void (*fn)(void*, Entity, Entity));
+        EStatus cleanup_relations(Entity entity);
+        EStatus apply_add_relation(ComponentTypeId relation, Entity source, Entity target);
+        EStatus apply_remove_relation(ComponentTypeId relation, Entity source, Entity target);
+        [[nodiscard]] bool relation_mark_interested(const void* key,
+                                                    bool changed,
+                                                    bool added) const;
         const void* singleton_impl(const void* type_key) const;
         void* singleton_mut_impl(const void* type_key);
 
@@ -1285,5 +1466,27 @@ namespace ecs
         }
 
         return world_->remove<T>(entity);
+    }
+
+    template <typename R>
+    EStatus SystemContext::add_relation(Entity source, Entity target)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->add_relation<R>(source, target);
+    }
+
+    template <typename R>
+    EStatus SystemContext::remove_relation(Entity source, Entity target)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->remove_relation<R>(source, target);
     }
 } // namespace ecs

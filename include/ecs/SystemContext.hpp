@@ -44,6 +44,12 @@ namespace ecs
         template <typename T>
         EStatus remove(Entity entity);
 
+        template <typename R>
+        EStatus add_relation(Entity source, Entity target);
+
+        template <typename R>
+        EStatus remove_relation(Entity source, Entity target);
+
         template <typename Fn>
         void each(Fn&& fn)
         {

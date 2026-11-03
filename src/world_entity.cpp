@@ -178,6 +178,18 @@ namespace ecs
         world_->note_pending(pending, real);
     }
 
+    EStatus World::CommandSink::add_relation(Entity source, Entity target, ComponentTypeId relation)
+    {
+        return world_->apply_add_relation(relation, source, target);
+    }
+
+    EStatus World::CommandSink::remove_relation(Entity source,
+                                                Entity target,
+                                                ComponentTypeId relation)
+    {
+        return world_->apply_remove_relation(relation, source, target);
+    }
+
     EStatus World::play_commands(Commands* commands)
     {
         if (commands == nullptr)
@@ -238,6 +250,21 @@ namespace ecs
         if (!impl_->pool_.alive(entity) || impl_->doomed(entity))
         {
             return EStatus::InvalidEntity;
+        }
+
+        if (impl_->relations_ != nullptr)
+        {
+            if (impl_->relations_->cascade_contains(entity.index))
+            {
+                return EStatus::Ok;
+            }
+
+            const EStatus relations = cleanup_relations(entity);
+
+            if (relations != EStatus::Ok)
+            {
+                return relations;
+            }
         }
 
         if (!impl_->has_kind(EObserverKind::Removed))
@@ -338,6 +365,26 @@ namespace ecs
             {
                 fnv1a_feed(hash, slot.data.get(), slot.size);
             }
+        }
+
+        if (impl_->relations_ != nullptr && !impl_->relations_->empty())
+        {
+            struct Feed
+            {
+                std::uint64_t* hash = nullptr;
+            };
+            Feed feed{&hash};
+            impl_->relations_->visit_pairs(
+                &feed,
+                [](void* user, std::uint16_t id, Entity source, Entity target)
+                {
+                    auto* state = static_cast<Feed*>(user);
+                    fnv1a_feed(*state->hash, &id, sizeof(id));
+                    fnv1a_feed(*state->hash, &source.index, sizeof(source.index));
+                    fnv1a_feed(*state->hash, &source.generation, sizeof(source.generation));
+                    fnv1a_feed(*state->hash, &target.index, sizeof(target.index));
+                    fnv1a_feed(*state->hash, &target.generation, sizeof(target.generation));
+                });
         }
 
         return hash;
