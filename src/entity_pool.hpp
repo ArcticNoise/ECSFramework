@@ -1,14 +1,18 @@
 #pragma once
 
-#include <ecs/entity.hpp>
-#include <ecs/status.hpp>
+#include <ecs/EStatus.hpp>
+#include <ecs/Entity.hpp>
+#include <ecs/EntityGeneration.hpp>
+#include <ecs/EntityIndex.hpp>
 
 #include <cstdint>
 #include <vector>
 
-namespace ecs::detail {
+namespace ecs::detail
+{
 
-class EntityPool {
+class EntityPool
+{
 public:
     explicit EntityPool(EntityIndex max_entities);
 
@@ -20,8 +24,8 @@ public:
 
     [[nodiscard]] Entity create();
     [[nodiscard]] Entity reserve();
-    Status commit(Entity entity);
-    Status destroy(Entity entity);
+    EStatus commit(Entity entity);
+    EStatus destroy(Entity entity);
     [[nodiscard]] bool alive(Entity entity) const;
     [[nodiscard]] EntityIndex living_count() const;
     [[nodiscard]] EntityIndex high_water() const;

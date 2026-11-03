@@ -1,12 +1,14 @@
 #include "archetype.hpp"
 
-#include <ecs/entity.hpp>
+#include <ecs/ComponentTypeId.hpp>
+#include <ecs/Entity.hpp>
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
 
-TEST(Archetype, EmptySignatureExists) {
+TEST(Archetype, EmptySignatureExists)
+{
     ecs::detail::ComponentInfo infos[] = {
         {0, 4, 4},
         {1, 12, 4},
@@ -16,7 +18,8 @@ TEST(Archetype, EmptySignatureExists) {
     EXPECT_EQ(store.entity_count(0), 0u);
 }
 
-TEST(Archetype, AddComponentMovesEntityAndBuildsEdge) {
+TEST(Archetype, AddComponentMovesEntityAndBuildsEdge)
+{
     ecs::detail::ComponentInfo infos[] = {
         {0, 4, 4},
         {1, 12, 4},
@@ -78,7 +81,8 @@ TEST(Archetype, AddComponentMovesEntityAndBuildsEdge) {
     EXPECT_EQ(store.archetype_count(), archetypes_after_first);
 }
 
-TEST(Archetype, ChunkCapacityAtLeastOne) {
+TEST(Archetype, ChunkCapacityAtLeastOne)
+{
     const std::uint32_t chunk_bytes = 16384;
     ecs::detail::ComponentInfo infos[] = {
         {0, chunk_bytes / 2, 16},
@@ -94,7 +98,8 @@ TEST(Archetype, ChunkCapacityAtLeastOne) {
     ASSERT_NE(store.column(id, 0), nullptr);
 }
 
-TEST(Archetype, SwapRemoveKeepsPackedRows) {
+TEST(Archetype, SwapRemoveKeepsPackedRows)
+{
     ecs::detail::ComponentInfo infos[] = {
         {0, 4, 4},
     };
@@ -122,7 +127,8 @@ TEST(Archetype, SwapRemoveKeepsPackedRows) {
     EXPECT_EQ(store.entity_at(id, 1), c);
 }
 
-TEST(Archetype, SoAColumnsAligned16) {
+TEST(Archetype, SoAColumnsAligned16)
+{
     ecs::detail::ComponentInfo infos[] = {
         {0, 1, 1},
         {1, 12, 4},

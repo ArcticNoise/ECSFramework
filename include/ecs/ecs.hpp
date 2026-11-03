@@ -1,15 +1,40 @@
 #pragma once
 
-#include <ecs/component.hpp>
-#include <ecs/config.hpp>
-#include <ecs/entity.hpp>
+#include <ecs/CommandSink.hpp>
+#include <ecs/ComponentTraits.hpp>
+#include <ecs/ComponentTypeId.hpp>
+#include <ecs/DependsOn.hpp>
+#include <ecs/EComponentFlags.hpp>
+#include <ecs/EPhase.hpp>
+#include <ecs/EStatus.hpp>
+#include <ecs/Entity.hpp>
+#include <ecs/EntityGeneration.hpp>
+#include <ecs/EntityIndex.hpp>
+#include <ecs/Exclude.hpp>
+#include <ecs/Excludes.hpp>
+#include <ecs/FrameIndex.hpp>
+#include <ecs/OnAdded.hpp>
+#include <ecs/OnModified.hpp>
+#include <ecs/OnRemoved.hpp>
+#include <ecs/Query.hpp>
+#include <ecs/QueryTerm.hpp>
+#include <ecs/Reads.hpp>
+#include <ecs/Result.hpp>
+#include <ecs/SystemContext.hpp>
+#include <ecs/SystemDependsOn.hpp>
+#include <ecs/SystemExcludes.hpp>
+#include <ecs/SystemForEachType.hpp>
+#include <ecs/SystemId.hpp>
+#include <ecs/SystemReads.hpp>
+#include <ecs/SystemTraits.hpp>
+#include <ecs/SystemWrites.hpp>
+#include <ecs/TickIndex.hpp>
+#include <ecs/World.hpp>
+#include <ecs/WorldConfig.hpp>
+#include <ecs/Writes.hpp>
 #include <ecs/macros.hpp>
-#include <ecs/observer.hpp>
-#include <ecs/query.hpp>
-#include <ecs/status.hpp>
-#include <ecs/system.hpp>
-#include <ecs/world.hpp>
 
-namespace ecs {
+namespace ecs
+{
 inline constexpr const char* kLibraryName = "ECSFramework";
 }

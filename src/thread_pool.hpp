@@ -8,11 +8,14 @@
 #include <thread>
 #include <vector>
 
-namespace ecs::detail {
+namespace ecs::detail
+{
 
-class ThreadPool {
+class ThreadPool
+{
 public:
-    struct Task {
+    struct Task
+    {
         void (*fn)(void*) = nullptr;
         void* user = nullptr;
     };

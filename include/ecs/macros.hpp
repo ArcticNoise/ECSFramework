@@ -1,10 +1,43 @@
 #pragma once
 
-#include <ecs/config.hpp>
+#include <ecs/ComponentTraits.hpp>
+#include <ecs/EComponentFlags.hpp>
+#include <ecs/EPhase.hpp>
 
-// Member macros for system structs. No static constructors / registration side effects.
+#include <cstdint>
+#include <type_traits>
+
+// Member macros for system and component types. No static constructors / registration side effects.
+#define ECS_COMPONENT_EX(Type, FlagsExpr)                                                          \
+    template <>                                                                                    \
+    struct ecs::ComponentTraits<Type>                                                              \
+    {                                                                                              \
+        static constexpr const char* name()                                                        \
+        {                                                                                          \
+            return #Type;                                                                          \
+        }                                                                                          \
+        static constexpr ecs::EComponentFlags flags()                                              \
+        {                                                                                          \
+            return (FlagsExpr);                                                                    \
+        }                                                                                          \
+    };                                                                                             \
+    static_assert(std::is_trivially_copyable_v<Type>);                                             \
+    static_assert(std::is_trivially_destructible_v<Type>)
+
+#define ECS_COMPONENT(Type) ECS_COMPONENT_EX(Type, ecs::EComponentFlags::None)
+
+#define ECS_COMPONENT_ONEFRAME(Type) ECS_COMPONENT_EX(Type, ecs::EComponentFlags::OneFrame)
+
+#define ECS_COMPONENT_SINGLETON(Type) ECS_COMPONENT_EX(Type, ecs::EComponentFlags::Singleton)
+
+#define ECS_COMPONENT_ONEFRAME_SINGLETON(Type)                                                     \
+    ECS_COMPONENT_EX(Type,                                                                         \
+                     static_cast<ecs::EComponentFlags>(                                            \
+                         static_cast<std::uint8_t>(ecs::EComponentFlags::OneFrame) |               \
+                         static_cast<std::uint8_t>(ecs::EComponentFlags::Singleton)))
+
 #define ECS_SYSTEM_NAME(Type) static constexpr const char* ecs_name = #Type
 
 #define ECS_SYSTEM(Type, PhaseExpr)                                                                \
     static constexpr const char* ecs_name = #Type;                                                 \
-    static constexpr ecs::Phase phase = (PhaseExpr)
+    static constexpr ecs::EPhase phase = (PhaseExpr)

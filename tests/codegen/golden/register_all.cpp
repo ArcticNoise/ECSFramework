@@ -4,7 +4,8 @@
 
 #include <ecs/ecs.hpp>
 
-void ecs_register_all(ecs::World& world) {
+void ecs_register_all(ecs::World& world)
+{
     world.register_component<ExtraTag>();
     world.register_component<FrameTick>();
     world.register_component<Health>();

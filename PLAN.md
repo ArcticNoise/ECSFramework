@@ -4,7 +4,7 @@
 
 **Goal:** Implement a deterministic archetype ECS (C++20, CMake, Google Test) with Early/Update/Late phases, a parallel scheduler, OneFrame/singleton, observers, and delivery as a CMake package.
 
-**Architecture:** Public API only in `include/ecs`. Storage is archetypes and SoA chunks. Type ids are assigned in `World::build()` by sorting names. The scheduler builds waves inside a phase, serializes write/read conflicts deterministically, and returns cycles as `Status::CycleDetected` with a path. `thread_count` does not affect `state_hash()`.
+**Architecture:** Public API only in `include/ecs`. Storage is archetypes and SoA chunks. Type ids are assigned in `World::build()` by sorting names. The scheduler builds waves inside a phase, serializes write/read conflicts deterministically, and returns cycles as `EStatus::CycleDetected` with a path. `thread_count` does not affect `state_hash()`.
 
 **Tech Stack:** C++20, MSVC 2022 and Clang, CMake ≥ 3.24, Google Test (tests only), STL, no production dependencies.
 
@@ -25,7 +25,7 @@
 
 ## File map
 
-Created as tasks need them (not as empty placeholders ahead of time):
+Created as tasks need them (not as empty placeholders ahead of time). Header names below match `docs/design.md`.
 
 | Path | Responsibility |
 |------|----------------|
@@ -35,16 +35,7 @@ Created as tasks need them (not as empty placeholders ahead of time):
 | `tools/githooks/pre-commit` | already exists — blocks commits if clang-format dirty or tests fail |
 | `CMakeLists.txt` | root, options, install |
 | `cmake/ECSFrameworkConfig.cmake.in` | find_package |
-| `include/ecs/status.hpp` | `Status`, `Result<T>` |
-| `include/ecs/entity.hpp` | `Entity`, ids |
-| `include/ecs/config.hpp` | `WorldConfig`, `Phase` |
-| `include/ecs/component.hpp` | flags, traits, `ECS_COMPONENT` |
-| `include/ecs/world.hpp` | `World` |
-| `include/ecs/query.hpp` | `Query`, `Exclude` |
-| `include/ecs/system.hpp` | system traits, `SystemContext`, `ECS_SYSTEM` |
-| `include/ecs/observer.hpp` | `OnAdded`/`OnModified`/`OnRemoved` |
-| `include/ecs/macros.hpp` | macro umbrella |
-| `include/ecs/ecs.hpp` | umbrella |
+| `include/ecs/*.hpp` | one public type per header; names match the types (`World.hpp`, `EPhase.hpp`, `EStatus.hpp`). Umbrella `ecs.hpp`. Macros in `macros.hpp`. Full list in `docs/design.md` |
 | `src/*.cpp` + private headers under `src/` | implementation |
 | `tests/test_*.cpp` | Google Test |
 | `tools/codegen/` | registration codegen |
@@ -186,27 +177,29 @@ git commit -m "build: CMake library skeleton and Google Test smoke"
 
 ---
 
-### Task 2: Status, Entity, WorldConfig
+### Task 2: EStatus, Entity, WorldConfig
 
 **Files:**
-- Create: `include/ecs/status.hpp`
-- Create: `include/ecs/entity.hpp`
-- Create: `include/ecs/config.hpp`
+- Create: `include/ecs/EStatus.hpp`, `include/ecs/Result.hpp`
+- Create: `include/ecs/Entity.hpp`, `include/ecs/EntityIndex.hpp`, `include/ecs/EntityGeneration.hpp`, `include/ecs/ComponentTypeId.hpp`, `include/ecs/SystemId.hpp`, `include/ecs/FrameIndex.hpp`, `include/ecs/TickIndex.hpp`
+- Create: `include/ecs/EPhase.hpp`, `include/ecs/WorldConfig.hpp`
 - Create: `tests/test_entity.cpp`
 - Modify: `include/ecs/ecs.hpp` (include the new headers)
 - Modify: `tests/CMakeLists.txt` if sources are globbed; otherwise add `test_entity.cpp`
 
 **Interfaces:**
 - Consumes: Task 1 targets
-- Produces: `ecs::Status`, `ecs::Result<T>`, `ecs::Entity`, `ecs::kNullEntity`, id aliases, `ecs::Phase`, `ecs::WorldConfig` — signatures **exactly** as in `docs/design.md`
+- Produces: `ecs::EStatus`, `ecs::Result<T>`, `ecs::Entity`, `ecs::kNullEntity`, id aliases, `ecs::EPhase`, `ecs::WorldConfig` — signatures **exactly** as in `docs/design.md`
 
 - [ ] **Step 1: Write the failing tests**
 
 ```cpp
 #include <gtest/gtest.h>
-#include <ecs/entity.hpp>
-#include <ecs/status.hpp>
-#include <ecs/config.hpp>
+#include <ecs/Entity.hpp>
+#include <ecs/EPhase.hpp>
+#include <ecs/EStatus.hpp>
+#include <ecs/Result.hpp>
+#include <ecs/WorldConfig.hpp>
 
 TEST(Entity, NullIsIndexZero) {
     EXPECT_TRUE(ecs::kNullEntity.is_null());
@@ -223,8 +216,8 @@ TEST(Entity, EqualityAndOrder) {
     EXPECT_TRUE(a < d);
 }
 
-TEST(Status, OkIsZero) {
-    EXPECT_EQ(static_cast<std::uint8_t>(ecs::Status::Ok), 0);
+TEST(EStatus, OkIsZero) {
+    EXPECT_EQ(static_cast<std::uint8_t>(ecs::EStatus::Ok), 0);
 }
 
 TEST(Result, OkHoldsValue) {
@@ -234,17 +227,17 @@ TEST(Result, OkHoldsValue) {
 }
 
 TEST(Result, ErrHoldsStatus) {
-    ecs::Result<int> r = ecs::Result<int>::err(ecs::Status::InvalidEntity, "stale");
+    ecs::Result<int> r = ecs::Result<int>::err(ecs::EStatus::InvalidEntity, "stale");
     EXPECT_FALSE(r.has_value());
-    EXPECT_EQ(r.status(), ecs::Status::InvalidEntity);
+    EXPECT_EQ(r.status(), ecs::EStatus::InvalidEntity);
     EXPECT_STREQ(r.message(), "stale");
 }
 
-TEST(Phase, OrderEarlyUpdateLate) {
-    EXPECT_LT(static_cast<std::uint8_t>(ecs::Phase::Early),
-              static_cast<std::uint8_t>(ecs::Phase::Update));
-    EXPECT_LT(static_cast<std::uint8_t>(ecs::Phase::Update),
-              static_cast<std::uint8_t>(ecs::Phase::Late));
+TEST(EPhase, OrderEarlyUpdateLate) {
+    EXPECT_LT(static_cast<std::uint8_t>(ecs::EPhase::Early),
+              static_cast<std::uint8_t>(ecs::EPhase::Update));
+    EXPECT_LT(static_cast<std::uint8_t>(ecs::EPhase::Update),
+              static_cast<std::uint8_t>(ecs::EPhase::Late));
 }
 
 TEST(WorldConfig, DefaultsMatchSpec) {
@@ -266,21 +259,21 @@ Implement the types **literally** from "Core types" and "Error policy" in `docs/
 
 - [ ] **Step 4: Run tests — PASS**
 
-- [ ] **Step 5: Commit** `feat: add Status, Entity, Phase, WorldConfig`
+- [ ] **Step 5: Commit** `feat: add EStatus, Entity, EPhase, WorldConfig`
 
 ---
 
 ### Task 3: Entity pool (create / destroy / generation)
 
 **Files:**
-- Create: `include/ecs/world.hpp` (entity API only at this step)
+- Create: `include/ecs/World.hpp` (entity API only at this step)
 - Create: `src/entity_pool.hpp`, `src/entity_pool.cpp`
 - Modify: `src/world.cpp`
 - Create: `tests/test_entity_pool.cpp`
 - Modify: `CMakeLists.txt` (add the cpp)
 
 **Interfaces:**
-- Consumes: `Entity`, `WorldConfig`, `Status`
+- Consumes: `Entity`, `WorldConfig`, `EStatus`
 - Produces:
 
 ```cpp
@@ -294,14 +287,14 @@ public:
     ~World();
 
     [[nodiscard]] Entity create();
-    Status destroy(Entity);
+    EStatus destroy(Entity);
     [[nodiscard]] bool alive(Entity) const;
     [[nodiscard]] const WorldConfig& config() const;
     [[nodiscard]] EntityIndex living_count() const;
 };
 ```
 
-`create()` returns `kNullEntity` when full. Index 0 is never issued. `max_entities == 0` still constructs, but `create()` is always null. The spec does **not** say `max_entities == 0` is rejected: a constructor cannot return `Status` without exceptions, so it must not rewrite the config into a valid one. When `max_entities < 1`, `create()` is always null and `config().max_entities` stays as given; test `MaxEntitiesZeroRejectsCreate`. When `max_entities == 1`, live entities are 0 (only slot 0).
+`create()` returns `kNullEntity` when full. Index 0 is never issued. `max_entities == 0` still constructs, but `create()` is always null. The spec does **not** say `max_entities == 0` is rejected: a constructor cannot return `EStatus` without exceptions, so it must not rewrite the config into a valid one. When `max_entities < 1`, `create()` is always null and `config().max_entities` stays as given; test `MaxEntitiesZeroRejectsCreate`. When `max_entities == 1`, live entities are 0 (only slot 0).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -321,9 +314,9 @@ TEST(EntityPool, CreateDestroyRecycleGeneration) {
     EXPECT_EQ(a.index, 1u);
     EXPECT_EQ(b.index, 2u);
     EXPECT_TRUE(w.alive(a));
-    EXPECT_EQ(w.destroy(a), ecs::Status::Ok);
+    EXPECT_EQ(w.destroy(a), ecs::EStatus::Ok);
     EXPECT_FALSE(w.alive(a));
-    EXPECT_EQ(w.destroy(a), ecs::Status::InvalidEntity);
+    EXPECT_EQ(w.destroy(a), ecs::EStatus::InvalidEntity);
     auto c = w.create();
     EXPECT_EQ(c.index, a.index);
     EXPECT_EQ(c.generation, a.generation + 1);
@@ -352,7 +345,7 @@ TEST(EntityPool, CapacityFull) {
 
 TEST(EntityPool, DestroyNullIsInvalid) {
     ecs::World w;
-    EXPECT_EQ(w.destroy(ecs::kNullEntity), ecs::Status::InvalidEntity);
+    EXPECT_EQ(w.destroy(ecs::kNullEntity), ecs::EStatus::InvalidEntity);
 }
 ```
 
@@ -369,17 +362,17 @@ TEST(EntityPool, DestroyNullIsInvalid) {
 ### Task 4: Component type registry
 
 **Files:**
-- Create: `include/ecs/component.hpp`
+- Create: `include/ecs/EComponentFlags.hpp`, `include/ecs/ComponentTraits.hpp`
 - Create: `src/component_registry.hpp`, `src/component_registry.cpp`
 - Create: `tests/test_component_registry.cpp`
 - Modify: `World` — `register_component<T>()`, `build()` starts assigning ids
 
 **Interfaces:**
-- Consumes: `Status`, `ComponentTypeId`
+- Consumes: `EStatus`, `ComponentTypeId`
 - Produces:
 
 ```cpp
-enum class ComponentFlags : std::uint8_t {
+enum class EComponentFlags : std::uint8_t {
     None = 0,
     OneFrame = 1 << 0,
     Singleton = 1 << 1,
@@ -388,7 +381,7 @@ enum class ComponentFlags : std::uint8_t {
 template <typename T>
 struct ComponentTraits {
     static constexpr const char* name() { return T::ecs_name; }
-    static constexpr ComponentFlags flags() { return T::ecs_flags; }
+    static constexpr EComponentFlags flags() { return T::ecs_flags; }
 };
 
 #define ECS_COMPONENT(Type, ...) /* see macros below */
@@ -404,7 +397,7 @@ Macro:
     /* specialize ComponentTraits<Type> with name #Type and flags from __VA_ARGS__ */
 ```
 
-The macro must accept zero or more flags: `OneFrame`, `Singleton`. Use `ecs::ComponentFlags` identifiers in the arguments: `ECS_COMPONENT(DamageEvent, ecs::ComponentFlags::OneFrame)`.
+The macro must accept zero or more flags: `OneFrame`, `Singleton`. Use `ecs::EComponentFlags` identifiers in the arguments: `ECS_COMPONENT(DamageEvent, ecs::EComponentFlags::OneFrame)`.
 
 Minimum working form without preprocessor flag magic:
 
@@ -412,19 +405,19 @@ Minimum working form without preprocessor flag magic:
 template <typename T>
 struct ComponentTraits {
     static constexpr const char* name() { return "UNREGISTERED"; }
-    static constexpr ComponentFlags flags() { return ComponentFlags::None; }
+    static constexpr EComponentFlags flags() { return EComponentFlags::None; }
 };
 
 #define ECS_COMPONENT_EX(Type, FlagsExpr)                                      \
     template <>                                                                \
     struct ecs::ComponentTraits<Type> {                                        \
         static constexpr const char* name() { return #Type; }                  \
-        static constexpr ecs::ComponentFlags flags() { return (FlagsExpr); }   \
+        static constexpr ecs::EComponentFlags flags() { return (FlagsExpr); }   \
     };                                                                         \
     static_assert(std::is_trivially_copyable_v<Type>);                         \
     static_assert(std::is_trivially_destructible_v<Type>)
 
-#define ECS_COMPONENT(Type) ECS_COMPONENT_EX(Type, ecs::ComponentFlags::None)
+#define ECS_COMPONENT(Type) ECS_COMPONENT_EX(Type, ecs::EComponentFlags::None)
 ```
 
 Plus separate macros `ECS_COMPONENT_ONEFRAME(Type)`, `ECS_COMPONENT_SINGLETON(Type)`, `ECS_COMPONENT_ONEFRAME_SINGLETON(Type)`. That is the v1 macro set; a generalized varargs form is Task 15.
@@ -452,10 +445,10 @@ ECS_COMPONENT(Zebra);
 
 TEST(ComponentRegistry, BuildAssignsIdsBySortedName) {
     ecs::World w;
-    ASSERT_EQ(w.register_component<Zebra>(), ecs::Status::Ok);
-    ASSERT_EQ(w.register_component<Health>(), ecs::Status::Ok);
-    ASSERT_EQ(w.register_component<Position>(), ecs::Status::Ok);
-    ASSERT_EQ(w.build(), ecs::Status::Ok);
+    ASSERT_EQ(w.register_component<Zebra>(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.register_component<Health>(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.register_component<Position>(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.build(), ecs::EStatus::Ok);
     EXPECT_EQ(w.component_id<Health>().value(), 0);    // Health < Position < Zebra
     EXPECT_EQ(w.component_id<Position>().value(), 1);
     EXPECT_EQ(w.component_id<Zebra>().value(), 2);
@@ -463,19 +456,19 @@ TEST(ComponentRegistry, BuildAssignsIdsBySortedName) {
 
 TEST(ComponentRegistry, ZeroComponentsBuildOk) {
     ecs::World w;
-    EXPECT_EQ(w.build(), ecs::Status::Ok);
+    EXPECT_EQ(w.build(), ecs::EStatus::Ok);
 }
 
 TEST(ComponentRegistry, DuplicateRejected) {
     ecs::World w;
-    ASSERT_EQ(w.register_component<Health>(), ecs::Status::Ok);
-    EXPECT_EQ(w.register_component<Health>(), ecs::Status::DuplicateRegistration);
+    ASSERT_EQ(w.register_component<Health>(), ecs::EStatus::Ok);
+    EXPECT_EQ(w.register_component<Health>(), ecs::EStatus::DuplicateRegistration);
 }
 
 TEST(ComponentRegistry, UnregisteredTraitsRejected) {
     struct Ghost { int x; }; // no ECS_COMPONENT
     ecs::World w;
-    EXPECT_EQ(w.register_component<Ghost>(), ecs::Status::InvalidComponent);
+    EXPECT_EQ(w.register_component<Ghost>(), ecs::EStatus::InvalidComponent);
 }
 
 TEST(ComponentRegistry, OneFrameAndSingletonFlags) {
@@ -484,11 +477,11 @@ TEST(ComponentRegistry, OneFrameAndSingletonFlags) {
     struct Sc { int x; };
     ECS_COMPONENT_SINGLETON(Sc);
     ecs::World w;
-    ASSERT_EQ(w.register_component<Ev>(), ecs::Status::Ok);
-    ASSERT_EQ(w.register_component<Sc>(), ecs::Status::Ok);
-    ASSERT_EQ(w.build(), ecs::Status::Ok);
-    EXPECT_TRUE(ecs::has_flag(ecs::ComponentTraits<Ev>::flags(), ecs::ComponentFlags::OneFrame));
-    EXPECT_TRUE(ecs::has_flag(ecs::ComponentTraits<Sc>::flags(), ecs::ComponentFlags::Singleton));
+    ASSERT_EQ(w.register_component<Ev>(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.register_component<Sc>(), ecs::EStatus::Ok);
+    ASSERT_EQ(w.build(), ecs::EStatus::Ok);
+    EXPECT_TRUE(ecs::has_flag(ecs::ComponentTraits<Ev>::flags(), ecs::EComponentFlags::OneFrame));
+    EXPECT_TRUE(ecs::has_flag(ecs::ComponentTraits<Sc>::flags(), ecs::EComponentFlags::Singleton));
 }
 ```
 
@@ -561,7 +554,7 @@ Write the exact test bodies against the real `detail` API, which the agent fixes
 ### Task 6: World component CRUD
 
 **Files:**
-- Modify: `include/ecs/world.hpp`, `src/world.cpp`
+- Modify: `include/ecs/World.hpp`, `src/world.cpp`
 - Create: `tests/test_world_components.cpp`
 
 **Interfaces:**
@@ -588,29 +581,29 @@ TEST(WorldComponents, AddHasGetRemove) {
     auto w = make();
     auto e = w.create();
     EXPECT_FALSE(w.has<Position>(e));
-    ASSERT_EQ(w.add<Position>(e, {1, 2, 3}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<Position>(e, {1, 2, 3}), ecs::EStatus::Ok);
     EXPECT_TRUE(w.has<Position>(e));
     ASSERT_NE(w.get<Position>(e), nullptr);
     EXPECT_EQ(w.get<Position>(e)->x, 1);
-    ASSERT_EQ(w.add<Position>(e, {0, 0, 0}), ecs::Status::AlreadyExists);
-    ASSERT_EQ(w.set<Position>(e, {9, 0, 0}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<Position>(e, {0, 0, 0}), ecs::EStatus::AlreadyExists);
+    ASSERT_EQ(w.set<Position>(e, {9, 0, 0}), ecs::EStatus::Ok);
     EXPECT_EQ(w.get<Position>(e)->x, 9);
     *w.get_mut<Position>(e) = {4, 5, 6};
     EXPECT_EQ(w.get<Position>(e)->x, 4);
-    ASSERT_EQ(w.remove<Position>(e), ecs::Status::Ok);
+    ASSERT_EQ(w.remove<Position>(e), ecs::EStatus::Ok);
     EXPECT_FALSE(w.has<Position>(e));
-    EXPECT_EQ(w.remove<Position>(e), ecs::Status::NotFound);
+    EXPECT_EQ(w.remove<Position>(e), ecs::EStatus::NotFound);
 }
 
 TEST(WorldComponents, TwoComponentsMoveArchetype) {
     auto w = make();
     auto e = w.create();
-    ASSERT_EQ(w.add<Position>(e, {1, 0, 0}), ecs::Status::Ok);
-    ASSERT_EQ(w.add<Velocity>(e, {0, 1, 0}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<Position>(e, {1, 0, 0}), ecs::EStatus::Ok);
+    ASSERT_EQ(w.add<Velocity>(e, {0, 1, 0}), ecs::EStatus::Ok);
     EXPECT_TRUE(w.has<Position>(e));
     EXPECT_TRUE(w.has<Velocity>(e));
     EXPECT_EQ(w.get<Velocity>(e)->y, 1);
-    ASSERT_EQ(w.remove<Position>(e), ecs::Status::Ok);
+    ASSERT_EQ(w.remove<Position>(e), ecs::EStatus::Ok);
     EXPECT_FALSE(w.has<Position>(e));
     EXPECT_TRUE(w.has<Velocity>(e));
 }
@@ -626,7 +619,7 @@ TEST(WorldComponents, InvalidEntity) {
     auto w = make();
     auto e = w.create();
     w.destroy(e);
-    EXPECT_EQ(w.add<Position>(e, {}), ecs::Status::InvalidEntity);
+    EXPECT_EQ(w.add<Position>(e, {}), ecs::EStatus::InvalidEntity);
     EXPECT_EQ(w.get<Position>(e), nullptr);
 }
 
@@ -651,10 +644,10 @@ TEST(WorldComponents, DestroyRemovesComponents) {
 ### Task 7: Queries
 
 **Files:**
-- Create: `include/ecs/query.hpp`
+- Create: `include/ecs/Query.hpp`, `include/ecs/QueryTerm.hpp`, `include/ecs/Exclude.hpp`
 - Create: `src/query.cpp` if needed
 - Create: `tests/test_query.cpp`
-- Modify: `world.hpp` — `query<Cs...>()`
+- Modify: `World.hpp` — `query<Cs...>()`
 
 **Interfaces:**
 
@@ -715,7 +708,7 @@ TEST(Query, ConstDoesNotNeedMut) {
 ### Task 8: Singletons
 
 **Files:**
-- Modify: `world.hpp` / `world.cpp`
+- Modify: `World.hpp` / `world.cpp`
 - Create: `tests/test_singleton.cpp`
 
 **Interfaces:** `set_singleton` / `remove_singleton` / `has_singleton` / `singleton` / `singleton_mut` from the spec.
@@ -731,14 +724,14 @@ TEST(Singleton, SetGetRemove) {
     w.register_component<Time>();
     w.build();
     EXPECT_FALSE(w.has_singleton<Time>());
-    ASSERT_EQ(w.set_singleton<Time>({0.16f}), ecs::Status::Ok);
+    ASSERT_EQ(w.set_singleton<Time>({0.16f}), ecs::EStatus::Ok);
     ASSERT_NE(w.singleton<Time>(), nullptr);
     EXPECT_FLOAT_EQ(w.singleton<Time>()->dt, 0.16f);
     w.singleton_mut<Time>()->dt = 0.5f;
     EXPECT_FLOAT_EQ(w.singleton<Time>()->dt, 0.5f);
-    ASSERT_EQ(w.remove_singleton<Time>(), ecs::Status::Ok);
+    ASSERT_EQ(w.remove_singleton<Time>(), ecs::EStatus::Ok);
     EXPECT_FALSE(w.has_singleton<Time>());
-    EXPECT_EQ(w.remove_singleton<Time>(), ecs::Status::NotFound);
+    EXPECT_EQ(w.remove_singleton<Time>(), ecs::EStatus::NotFound);
 }
 
 TEST(Singleton, CannotAddToEntity) {
@@ -746,12 +739,12 @@ TEST(Singleton, CannotAddToEntity) {
     w.register_component<Time>();
     w.build();
     auto e = w.create();
-    EXPECT_EQ(w.add<Time>(e, {}), ecs::Status::IsSingleton);
+    EXPECT_EQ(w.add<Time>(e, {}), ecs::EStatus::IsSingleton);
 }
 
 TEST(Singleton, RegularComponentNotSingletonApi) {
     auto w = make();
-    EXPECT_EQ(w.set_singleton<Position>({1, 2, 3}), ecs::Status::NotSingleton);
+    EXPECT_EQ(w.set_singleton<Position>({1, 2, 3}), ecs::EStatus::NotSingleton);
 }
 
 TEST(Singleton, QueryIgnoresSingletonType) {
@@ -775,7 +768,7 @@ TEST(Singleton, QueryIgnoresSingletonType) {
 Systems do not exist yet. Introduce `World::begin_frame()` / `end_frame()` as the inside of `update`. A public test hook is unnecessary if an empty `update(float)` exists immediately.
 
 **Files:**
-- Modify: `world.hpp` — `Status update(float dt); FrameIndex frame() const;`
+- Modify: `World.hpp` — `EStatus update(float dt); FrameIndex frame() const;`
 - Create: `src/command_buffer.hpp`, `src/command_buffer.cpp`
 - Create: `tests/test_command_buffer.cpp`
 
@@ -828,9 +821,9 @@ TEST(OneFrame, RemovedAtEndOfUpdate) {
     w.register_component<Hit>();
     w.build();
     auto e = w.create();
-    ASSERT_EQ(w.add<Hit>(e, {5}), ecs::Status::Ok);
+    ASSERT_EQ(w.add<Hit>(e, {5}), ecs::EStatus::Ok);
     EXPECT_TRUE(w.has<Hit>(e));
-    ASSERT_EQ(w.update(0.016f), ecs::Status::Ok);
+    ASSERT_EQ(w.update(0.016f), ecs::EStatus::Ok);
     EXPECT_FALSE(w.has<Hit>(e));
 }
 
@@ -855,7 +848,7 @@ TEST(OneFrame, ZeroEntitiesNoCrash) {
     ecs::World w;
     w.register_component<Hit>();
     w.build();
-    EXPECT_EQ(w.update(0.016f), ecs::Status::Ok);
+    EXPECT_EQ(w.update(0.016f), ecs::EStatus::Ok);
 }
 ```
 
@@ -871,8 +864,8 @@ Observers for OneFrame are Task 14; this task only strips.
 ### Task 11: Systems + phases
 
 **Files:**
-- Create: `include/ecs/system.hpp`
-- Modify: `world.hpp` — `register_system<T>()`, `system_id<T>()`
+- Create: `include/ecs/Reads.hpp`, `include/ecs/Writes.hpp`, `include/ecs/Excludes.hpp`, `include/ecs/DependsOn.hpp`, `include/ecs/SystemReads.hpp`, `include/ecs/SystemWrites.hpp`, `include/ecs/SystemExcludes.hpp`, `include/ecs/SystemDependsOn.hpp`, `include/ecs/SystemForEachType.hpp`, `include/ecs/SystemTraits.hpp`, `include/ecs/SystemContext.hpp`
+- Modify: `World.hpp` — `register_system<T>()`, `system_id<T>()`
 - Create: `src/scheduler.hpp` (stub waves: serial per phase)
 - Create: `tests/test_systems.cpp`
 
@@ -888,7 +881,7 @@ class SystemContext { /* spec */ };
 
 // System type example in tests:
 struct EarlySys {
-    static constexpr ecs::Phase phase = ecs::Phase::Early;
+    static constexpr ecs::EPhase phase = ecs::EPhase::Early;
     using Writes = ecs::Writes<Position>;
     inline static int ran = 0;
     void update(ecs::SystemContext& ctx) {
@@ -904,16 +897,16 @@ struct EarlySys {
 template <typename T>
 struct SystemTraits {
     static constexpr const char* name() { return T::ecs_name; }
-    static constexpr Phase phase() {
+    static constexpr EPhase phase() {
         if constexpr (requires { T::phase; }) return T::phase;
-        else return Phase::Update;
+        else return EPhase::Update;
     }
 };
 ```
 
 In tests, `static constexpr const char* ecs_name = "EarlySys";`.
 
-Phase order: append markers to an array when the system runs.
+EPhase order: append markers to an array when the system runs.
 
 - [ ] **Step 1: Failing tests**
 
@@ -958,7 +951,7 @@ Deferral test: `living_count()` during `update`, read from the system through `c
 - Modify: `src/scheduler.cpp`
 - Create: `tests/test_dependencies.cpp`
 
-**Interfaces:** `DependsOn<Other...>`. `build()` / `update` → `CycleDetected`. `Result`/`Status` message: `"A -> B -> C -> A"`. Add `const char* World::last_error() const`.
+**Interfaces:** `DependsOn<Other...>`. `build()` / `update` → `CycleDetected`. `Result`/`EStatus` message: `"A -> B -> C -> A"`. Add `const char* World::last_error() const`.
 
 - [ ] **Step 1: Failing tests**
 
@@ -975,7 +968,7 @@ TEST(Deps, CycleTwo) {
     // A depends B, B depends A
     ecs::World w;
     // register...
-    EXPECT_EQ(w.build(), ecs::Status::CycleDetected);
+    EXPECT_EQ(w.build(), ecs::EStatus::CycleDetected);
     EXPECT_STREQ(w.last_error(), "A -> B -> A"); // names from traits, sorted cycle start = lexicographically smallest name on the cycle
 }
 
@@ -1042,7 +1035,7 @@ TEST(Parallel, ConflictingWritersSerializedBySystemId) {
 
 TEST(Parallel, StrictUnspecifiedConflictFailsBuild) {
     cfg.strict_unspecified_conflicts = true;
-    EXPECT_EQ(w.build(), ecs::Status::Internal); // or a dedicated status — use Internal only if spec has no other; spec does not have Conflict. Add Status::AccessConflict in this task and document in design.md.
+    EXPECT_EQ(w.build(), ecs::EStatus::Internal); // or a dedicated status — use Internal only if spec has no other; spec does not have Conflict. Add EStatus::AccessConflict in this task and document in design.md.
 }
 
 TEST(StateHash, EmptyWorldStable) {
@@ -1055,7 +1048,7 @@ TEST(StateHash, ComponentBytesChangeHash) {
 }
 ```
 
-Add `Status::AccessConflict` to `status.hpp` and to the spec table.
+Add `EStatus::AccessConflict` to `EStatus.hpp` and to the spec table.
 
 - [ ] **Step 2: FAIL**
 - [ ] **Step 3: Implement greedy waves (spec scheduler algorithm step 5). Thread pool with packed task array, join after wave. TLS command buffers merged by SystemId.** No `rand`. Hash: FNV-1a 64 as in the spec.
@@ -1067,8 +1060,8 @@ Add `Status::AccessConflict` to `status.hpp` and to the spec table.
 ### Task 14: Observers OnAdded / OnModified / OnRemoved
 
 **Files:**
-- Create: `include/ecs/observer.hpp`
-- Modify: `world.hpp` — `observer<Event, Fn>`
+- Create: `include/ecs/OnAdded.hpp`, `include/ecs/OnModified.hpp`, `include/ecs/OnRemoved.hpp`
+- Modify: `World.hpp` — `observer<Event, Fn>`
 - Create: `tests/test_observers.cpp`
 
 **Interfaces:** as in the spec. Destroy: the entity is alive during every OnRemoved, and the generation bumps after. OnModified does not fire on add. OneFrame strip fires OnRemoved.
@@ -1113,7 +1106,7 @@ Each TEST has a full body: register components, attach a lambda that pushes into
 // User code:
 struct MovementSystem {
     ECS_SYSTEM_NAME(MovementSystem);
-    static constexpr ecs::Phase phase = ecs::Phase::Update;
+    static constexpr ecs::EPhase phase = ecs::EPhase::Update;
     using Reads = ecs::Reads<Velocity>;
     using Writes = ecs::Writes<Position>;
     using DependsOn = ecs::DependsOn<InputSystem>;
@@ -1127,7 +1120,7 @@ Additionally, one macro that generates the using-aliases:
 #define ECS_SYSTEM(Type, PhaseExpr, ...) \
     struct Type { \
         static constexpr const char* ecs_name = #Type; \
-        static constexpr ecs::Phase phase = (PhaseExpr); \
+        static constexpr ecs::EPhase phase = (PhaseExpr); \
         /* __VA_ARGS__ are using-declarations already written by user? keep simple */ \
         void update(ecs::SystemContext& ctx); \
     }
@@ -1160,7 +1153,8 @@ Do not grow the macro into a DSL. v1 canon: `ECS_COMPONENT*` (already present) +
 // AUTOGENERATED — do not edit
 #include <ecs/ecs.hpp>
 #include "..."
-void ecs_register_all(ecs::World& world) {
+void ecs_register_all(ecs::World& world)
+{
     world.register_component<Health>();
     world.register_component<Position>();
     // sorted
@@ -1297,4 +1291,4 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Consume without internals | 17 |
 | Skill | 19 |
 
-Contract clarifications a task adds to the design (do them in that same task): cycle-string normalization; `Status::AccessConflict`; `last_error()`; internal `register_component_desc`.
+Contract clarifications a task adds to the design (do them in that same task): cycle-string normalization; `EStatus::AccessConflict`; `last_error()`; internal `register_component_desc`.

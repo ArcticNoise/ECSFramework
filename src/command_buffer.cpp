@@ -1,20 +1,25 @@
 #include "command_buffer.hpp"
 
-#include <ecs/world.hpp>
+#include <ecs/World.hpp>
 
-namespace ecs::detail {
+namespace ecs::detail
+{
 
-Entity CommandBuffer::create(World& world) {
+Entity CommandBuffer::create(World& world)
+{
     const EntityIndex max_entities = world.config().max_entities;
-    if (max_entities < 2) {
+    if (max_entities < 2)
+    {
         return kNullEntity;
     }
     const EntityIndex live_cap = max_entities - 1;
     const EntityIndex living = world.living_count();
-    if (living >= live_cap || pending_creates_ >= live_cap - living) {
+    if (living >= live_cap || pending_creates_ >= live_cap - living)
+    {
         return kNullEntity;
     }
-    if (next_pending_ == 0 || next_pending_ >= kPendingFlag) {
+    if (next_pending_ == 0 || next_pending_ >= kPendingFlag)
+    {
         return kNullEntity;
     }
     Entity pending;
@@ -23,25 +28,24 @@ Entity CommandBuffer::create(World& world) {
     ++next_pending_;
     ++pending_creates_;
     Command cmd;
-    cmd.kind = Kind::Create;
+    cmd.kind = EKind::Create;
     cmd.entity = pending;
     commands_.push_back(cmd);
     return pending;
 }
 
-void CommandBuffer::destroy(Entity entity) {
+void CommandBuffer::destroy(Entity entity)
+{
     Command cmd;
-    cmd.kind = Kind::Destroy;
+    cmd.kind = EKind::Destroy;
     cmd.entity = entity;
     commands_.push_back(cmd);
 }
 
-void CommandBuffer::add(Entity entity,
-                        ComponentTypeId type,
-                        const void* bytes,
-                        std::uint32_t size) {
+void CommandBuffer::add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size)
+{
     Command cmd;
-    cmd.kind = Kind::Add;
+    cmd.kind = EKind::Add;
     cmd.entity = entity;
     cmd.type = type;
     cmd.size = size;
@@ -49,46 +53,54 @@ void CommandBuffer::add(Entity entity,
     commands_.push_back(cmd);
 }
 
-void CommandBuffer::remove(Entity entity, ComponentTypeId type) {
+void CommandBuffer::remove(Entity entity, ComponentTypeId type)
+{
     Command cmd;
-    cmd.kind = Kind::Remove;
+    cmd.kind = EKind::Remove;
     cmd.entity = entity;
     cmd.type = type;
     commands_.push_back(cmd);
 }
 
-void CommandBuffer::set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size) {
+void CommandBuffer::set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size)
+{
     Command cmd;
-    cmd.kind = Kind::SetSingleton;
+    cmd.kind = EKind::SetSingleton;
     cmd.type = type;
     cmd.size = size;
     cmd.data_offset = append_bytes(bytes, size);
     commands_.push_back(cmd);
 }
 
-void CommandBuffer::remove_singleton(ComponentTypeId type) {
+void CommandBuffer::remove_singleton(ComponentTypeId type)
+{
     Command cmd;
-    cmd.kind = Kind::RemoveSingleton;
+    cmd.kind = EKind::RemoveSingleton;
     cmd.type = type;
     commands_.push_back(cmd);
 }
 
-void CommandBuffer::set_pending_origin(SystemId origin) {
+void CommandBuffer::set_pending_origin(SystemId origin)
+{
     origin_ = origin;
 }
 
-std::size_t CommandBuffer::size() const {
+std::size_t CommandBuffer::size() const
+{
     return commands_.size();
 }
 
-Status CommandBuffer::status_at(std::size_t index) const {
-    if (index >= statuses_.size()) {
-        return Status::Internal;
+EStatus CommandBuffer::status_at(std::size_t index) const
+{
+    if (index >= statuses_.size())
+    {
+        return EStatus::Internal;
     }
     return statuses_[index];
 }
 
-void CommandBuffer::clear() {
+void CommandBuffer::clear()
+{
     commands_.clear();
     data_.clear();
     statuses_.clear();
@@ -96,28 +108,36 @@ void CommandBuffer::clear() {
     pending_creates_ = 0;
 }
 
-std::uint32_t CommandBuffer::append_bytes(const void* bytes, std::uint32_t size) {
+std::uint32_t CommandBuffer::append_bytes(const void* bytes, std::uint32_t size)
+{
     const auto offset = static_cast<std::uint32_t>(data_.size());
-    if (bytes != nullptr && size > 0) {
+    if (bytes != nullptr && size > 0)
+    {
         const auto* src = static_cast<const std::byte*>(bytes);
         data_.insert(data_.end(), src, src + size);
     }
     return offset;
 }
 
-const void* CommandBuffer::payload(const Command& cmd) const {
-    if (cmd.size == 0 || cmd.data_offset >= data_.size()) {
+const void* CommandBuffer::payload(const Command& cmd) const
+{
+    if (cmd.size == 0 || cmd.data_offset >= data_.size())
+    {
         return nullptr;
     }
     return data_.data() + cmd.data_offset;
 }
 
-Entity CommandBuffer::remap(Entity entity) const {
-    if (!is_pending(entity)) {
+Entity CommandBuffer::remap(Entity entity) const
+{
+    if (!is_pending(entity))
+    {
         return entity;
     }
-    for (const auto& pair : realized_) {
-        if (pair.first == entity) {
+    for (const auto& pair : realized_)
+    {
+        if (pair.first == entity)
+        {
             return pair.second;
         }
     }

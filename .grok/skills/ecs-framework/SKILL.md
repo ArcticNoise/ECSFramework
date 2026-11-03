@@ -27,6 +27,14 @@ target_link_libraries(app PRIVATE ECSFramework::ECSFramework)
 - Do not mix Debug and Release artifacts.
 - The package also exports `ecs_generate_registration` (`EcsRegister.cmake`) and, when that target was built, `ECSFramework::ecs_codegen`.
 
+## Public names
+
+Enumerations are `EPhase`, `EStatus`, and `EComponentFlags`. Each public class, struct, enum, tag, and distinct type alias has its own header, and the file name matches the type (`World.hpp`, `Entity.hpp`, `EPhase.hpp`, `EStatus.hpp`, `OnAdded.hpp`, `Reads.hpp`, `Writes.hpp`, `Excludes.hpp`, `DependsOn.hpp`, `Query.hpp`, `SystemContext.hpp`, and the rest of `include/ecs/`). `World::CommandSink` is `CommandSink.hpp`.
+
+`#include <ecs/ecs.hpp>` includes every public header. `ECS_COMPONENT` / `ECS_SYSTEM` / `ECS_SYSTEM_NAME` live in `macros.hpp`, which the umbrella includes.
+
+A header includes another header only when it needs a complete type; otherwise it forward-declares. Library sources use Allman braces (`BreakBeforeBraces: Allman`). Short functions, lambdas, blocks, `if`s, and loops put the brace on the next line. One public type per header. Private helpers under `src/` may stay grouped. Query access is `T` (write), `const T` (read), and `Exclude<T>`.
+
 ## Components
 
 v1: trivially copyable **and** trivially destructible (`static_assert` on the macros and on `register_component<T>`).
@@ -37,7 +45,7 @@ ECS_COMPONENT(Position);
 ECS_COMPONENT_ONEFRAME(DamageEvent);
 ECS_COMPONENT_SINGLETON(Clock);
 ECS_COMPONENT_ONEFRAME_SINGLETON(FrameEvent);
-ECS_COMPONENT_EX(Tag, ecs::ComponentFlags::None);
+ECS_COMPONENT_EX(Tag, ecs::EComponentFlags::None);
 ```
 
 - Regular: stored on entities (archetype SoA). Singleton: at most one per `World`; use `set_singleton` / `singleton` / `singleton_mut`, never `add<T>(entity)` (`IsSingleton`). OneFrame may combine with Singleton.
@@ -47,11 +55,11 @@ ECS_COMPONENT_EX(Tag, ecs::ComponentFlags::None);
 
 ## Systems
 
-Default-constructible type with `void update(ecs::SystemContext&)`. Missing `update` fails to compile. Phase defaults to `Update`.
+Default-constructible type with `void update(ecs::SystemContext&)`. Missing `update` fails to compile. EPhase defaults to `Update`.
 
 ```cpp
 struct MovementSystem {
-    ECS_SYSTEM(MovementSystem, ecs::Phase::Update);
+    ECS_SYSTEM(MovementSystem, ecs::EPhase::Update);
     using Reads     = ecs::Reads<Velocity>;
     using Writes    = ecs::Writes<Position>;
     using Excludes  = ecs::Excludes<Disabled>;
@@ -68,13 +76,13 @@ struct MovementSystem {
 
 Phases are a hard happens-before, only three:
 
-| Phase | Systems |
+| EPhase | Systems |
 |-------|---------|
 | `Early` | input, spawning, structural setup |
 | `Update` | main simulation logic |
 | `Late` | presentation and output, rendering-like consumers, cleanup |
 
-The framework resolves `DependsOn`. Cycle → `Status::CycleDetected`; `world.last_error()` is the path (`"A -> B -> C -> A"`, canonical form in the spec). Do not invent extra phases.
+The framework resolves `DependsOn`. Cycle → `EStatus::CycleDetected`; `world.last_error()` is the path (`"A -> B -> C -> A"`, canonical form in the spec). Do not invent extra phases.
 
 During `update()`, `ctx.create` / `destroy` / `add` / `remove` are deferred. Reads see the world after previous waves, not sibling writes in the same wave. `get_mut` on a type not in `Writes` is a contract violation. `ctx.each` and `ctx.world().query` both apply the system's `Excludes`.
 

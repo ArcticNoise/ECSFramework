@@ -18,16 +18,16 @@ ReferenceAlignment: Pointer
 DerivePointerAlignment: false
 QualifierAlignment: Left
 
-BreakBeforeBraces: Attach
+BreakBeforeBraces: Allman
 AlwaysBreakTemplateDeclarations: Yes
 BreakConstructorInitializers: BeforeColon
 ConstructorInitializerAllOnOneLineOrOnePerLine: true
 PackConstructorInitializers: Never
 AllowShortBlocksOnASingleLine: Never
 AllowShortCaseLabelsOnASingleLine: false
-AllowShortFunctionsOnASingleLine: Inline
+AllowShortFunctionsOnASingleLine: None
 AllowShortIfStatementsOnASingleLine: Never
-AllowShortLambdasOnASingleLine: Inline
+AllowShortLambdasOnASingleLine: None
 AllowShortLoopsOnASingleLine: false
 AllowShortEnumsOnASingleLine: false
 

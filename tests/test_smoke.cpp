@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
-TEST(Smoke, LibraryLinksAndNamespaceExists) {
+TEST(Smoke, LibraryLinksAndNamespaceExists)
+{
     EXPECT_STREQ(ecs::kLibraryName, "ECSFramework");
 }

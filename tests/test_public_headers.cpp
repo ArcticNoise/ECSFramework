@@ -8,29 +8,37 @@
 #include <iterator>
 #include <string>
 
-struct PublicPos {
+struct PublicPos
+{
     float x;
     float y;
 };
 ECS_COMPONENT(PublicPos);
 
-struct PublicMoveSys {
-    ECS_SYSTEM(PublicMoveSys, ecs::Phase::Update);
+struct PublicMoveSys
+{
+    ECS_SYSTEM(PublicMoveSys, ecs::EPhase::Update);
     using Writes = ecs::Writes<PublicPos>;
-    void update(ecs::SystemContext& ctx) {
-        ctx.each([&](ecs::Entity, PublicPos& p) { p.x += 1.0f; });
+    void update(ecs::SystemContext& ctx)
+    {
+        ctx.each(
+            [&](ecs::Entity, PublicPos& p)
+            {
+                p.x += 1.0f;
+            });
     }
 };
 
-TEST(PublicHeaders, UmbrellaOnlyCreatesAndUpdatesWorld) {
+TEST(PublicHeaders, UmbrellaOnlyCreatesAndUpdatesWorld)
+{
     ecs::World world;
-    ASSERT_EQ(world.register_component<PublicPos>(), ecs::Status::Ok);
-    ASSERT_EQ(world.register_system<PublicMoveSys>(), ecs::Status::Ok);
-    ASSERT_EQ(world.build(), ecs::Status::Ok);
+    ASSERT_EQ(world.register_component<PublicPos>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<PublicMoveSys>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
 
     const ecs::Entity e = world.create();
-    ASSERT_EQ(world.add<PublicPos>(e, {0.0f, 0.0f}), ecs::Status::Ok);
-    ASSERT_EQ(world.update(0.016f), ecs::Status::Ok);
+    ASSERT_EQ(world.add<PublicPos>(e, {0.0f, 0.0f}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
 
     ASSERT_NE(world.get<PublicPos>(e), nullptr);
     EXPECT_EQ(world.get<PublicPos>(e)->x, 1.0f);
@@ -42,18 +50,21 @@ concept HasPublicRegisterComponentDesc = requires(T& world) {
     world.register_component_desc("Name",
                                   std::uint32_t{1},
                                   std::uint32_t{1},
-                                  ecs::ComponentFlags::None);
+                                  ecs::EComponentFlags::None);
 };
 
 static_assert(!HasPublicRegisterComponentDesc<ecs::World>);
 
-TEST(PublicHeaders, HeadersDoNotNameDetail) {
+TEST(PublicHeaders, HeadersDoNotNameDetail)
+{
     const auto include_ecs =
         std::filesystem::path{__FILE__}.parent_path().parent_path() / "include" / "ecs";
     ASSERT_TRUE(std::filesystem::is_directory(include_ecs)) << include_ecs.string();
     int headers = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(include_ecs)) {
-        if (entry.path().extension() != ".hpp") {
+    for (const auto& entry : std::filesystem::directory_iterator(include_ecs))
+    {
+        if (entry.path().extension() != ".hpp")
+        {
             continue;
         }
         ++headers;

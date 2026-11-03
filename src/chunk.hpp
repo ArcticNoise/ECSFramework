@@ -1,6 +1,7 @@
 #pragma once
 
-#include <ecs/entity.hpp>
+#include <ecs/ComponentTypeId.hpp>
+#include <ecs/Entity.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -8,15 +9,18 @@
 #include <new>
 #include <vector>
 
-namespace ecs::detail {
+namespace ecs::detail
+{
 
-struct ComponentInfo {
+struct ComponentInfo
+{
     ComponentTypeId id = 0;
     std::uint32_t size = 0;
     std::uint32_t align = 0;
 };
 
-class Chunk {
+class Chunk
+{
 public:
     Chunk(std::uint32_t chunk_bytes, const ComponentInfo* components, std::size_t component_count);
 
@@ -41,11 +45,14 @@ public:
     void clear_dirty();
 
 private:
-    struct AlignedDeleter {
+    struct AlignedDeleter
+    {
         std::size_t alignment = 16;
 
-        void operator()(std::byte* ptr) const noexcept {
-            if (ptr != nullptr) {
+        void operator()(std::byte* ptr) const noexcept
+        {
+            if (ptr != nullptr)
+            {
                 ::operator delete(ptr, std::align_val_t{alignment});
             }
         }

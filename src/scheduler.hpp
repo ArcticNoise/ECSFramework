@@ -1,20 +1,23 @@
 #pragma once
 
-#include <ecs/config.hpp>
-#include <ecs/entity.hpp>
-#include <ecs/status.hpp>
+#include <ecs/ComponentTypeId.hpp>
+#include <ecs/EPhase.hpp>
+#include <ecs/EStatus.hpp>
+#include <ecs/SystemId.hpp>
 
 #include <cstddef>
 #include <string>
 #include <vector>
 
-namespace ecs::detail {
+namespace ecs::detail
+{
 
 inline constexpr std::size_t kMaxSystems = 65535;
 
-struct ScheduleEntry {
+struct ScheduleEntry
+{
     SystemId id = 0;
-    Phase phase = Phase::Update;
+    EPhase phase = EPhase::Update;
     std::size_t index = 0;
     const char* name = "";
     std::vector<SystemId> depends_on;
@@ -22,19 +25,30 @@ struct ScheduleEntry {
     std::vector<ComponentTypeId> reads;
 };
 
-struct ScheduleWave {
-    Phase phase = Phase::Update;
+struct ScheduleWave
+{
+    EPhase phase = EPhase::Update;
     std::vector<ScheduleEntry> systems;
 };
 
-class Scheduler {
+class Scheduler
+{
 public:
-    Status bake(std::vector<ScheduleEntry> entries,
-                bool strict_unspecified_conflicts = false,
-                const std::vector<const char*>& component_names = {});
-    [[nodiscard]] const std::vector<ScheduleEntry>& order() const { return order_; }
-    [[nodiscard]] const std::vector<ScheduleWave>& waves() const { return waves_; }
-    [[nodiscard]] const char* last_error() const { return last_error_.c_str(); }
+    EStatus bake(std::vector<ScheduleEntry> entries,
+                 bool strict_unspecified_conflicts = false,
+                 const std::vector<const char*>& component_names = {});
+    [[nodiscard]] const std::vector<ScheduleEntry>& order() const
+    {
+        return order_;
+    }
+    [[nodiscard]] const std::vector<ScheduleWave>& waves() const
+    {
+        return waves_;
+    }
+    [[nodiscard]] const char* last_error() const
+    {
+        return last_error_.c_str();
+    }
     void clear();
 
 private:
