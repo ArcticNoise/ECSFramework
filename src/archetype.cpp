@@ -11,71 +11,6 @@ namespace
     using ecs::detail::ArchetypeStore;
     using ecs::detail::Chunk;
 
-    struct StoreMarks
-    {
-        std::uint8_t present = 0;
-        std::vector<std::vector<std::unique_ptr<Chunk::MarkStorage>>> pages;
-    };
-
-    [[gnu::cold]] std::vector<std::pair<const ArchetypeStore*, StoreMarks*>>& mark_table()
-    {
-        static std::vector<std::pair<const ArchetypeStore*, StoreMarks*>> table;
-        return table;
-    }
-
-    [[gnu::cold]] StoreMarks* find_marks(const ArchetypeStore* store)
-    {
-        for (const std::pair<const ArchetypeStore*, StoreMarks*>& entry : mark_table())
-        {
-            if (entry.first == store)
-            {
-                return entry.second;
-            }
-        }
-
-        return nullptr;
-    }
-
-    [[gnu::cold]] StoreMarks& ensure_marks(const ArchetypeStore* store)
-    {
-        if (StoreMarks* found = find_marks(store))
-        {
-            return *found;
-        }
-
-        auto* created = new StoreMarks();
-        mark_table().push_back({store, created});
-        return *created;
-    }
-
-    [[gnu::cold]] void drop_marks(const ArchetypeStore* store)
-    {
-        std::vector<std::pair<const ArchetypeStore*, StoreMarks*>>& table = mark_table();
-
-        for (std::size_t i = 0; i < table.size(); ++i)
-        {
-            if (table[i].first == store)
-            {
-                delete table[i].second;
-                table[i] = table.back();
-                table.pop_back();
-                return;
-            }
-        }
-    }
-
-    [[gnu::cold]] void rekey_marks(const ArchetypeStore* from, const ArchetypeStore* to)
-    {
-        for (std::pair<const ArchetypeStore*, StoreMarks*>& entry : mark_table())
-        {
-            if (entry.first == from)
-            {
-                entry.first = to;
-                return;
-            }
-        }
-    }
-
     constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
     constexpr std::uint64_t kFnvPrime = 1099511628211ull;
 
@@ -881,10 +816,9 @@ namespace ecs::detail
         {
             chunks.pop_back();
 
-            if (StoreMarks* marks = find_marks(this);
-                marks != nullptr && id < marks->pages.size() && !marks->pages[id].empty())
+            if (id < mark_pages_.size() && !mark_pages_[id].empty())
             {
-                marks->pages[id].pop_back();
+                mark_pages_[id].pop_back();
             }
         }
     }
@@ -962,8 +896,6 @@ namespace ecs::detail
 
             chunk.fill_mark(component_index, 0, rows, mark, *storage);
         }
-
-        note_marks_present();
     }
 
     bool ArchetypeStore::test_mark(ArchetypeId id,
@@ -1032,70 +964,14 @@ namespace ecs::detail
                                   mark);
     }
 
-    ArchetypeStore::ArchetypeStore(ArchetypeStore&& other) noexcept
-        : chunk_bytes_(other.chunk_bytes_),
-          track_hot_(other.track_hot_),
-          infos_(std::move(other.infos_)),
-          archetypes_(std::move(other.archetypes_)),
-          by_hash_(std::move(other.by_hash_))
-    {
-        other.track_hot_ = 0;
-        rekey_marks(&other, this);
-    }
-
-    ArchetypeStore& ArchetypeStore::operator=(ArchetypeStore&& other) noexcept
-    {
-        if (this != &other)
-        {
-            drop_marks(this);
-            chunk_bytes_ = other.chunk_bytes_;
-            track_hot_ = other.track_hot_;
-            infos_ = std::move(other.infos_);
-            archetypes_ = std::move(other.archetypes_);
-            by_hash_ = std::move(other.by_hash_);
-            other.track_hot_ = 0;
-            rekey_marks(&other, this);
-        }
-
-        return *this;
-    }
-
-    ArchetypeStore::~ArchetypeStore()
-    {
-        drop_marks(this);
-    }
-
-    void ArchetypeStore::note_marks_present()
-    {
-        std::atomic_ref<std::uint8_t>(ensure_marks(this).present)
-            .store(1, std::memory_order_relaxed);
-    }
-
-    bool ArchetypeStore::side_marks_present() const
-    {
-        const StoreMarks* marks = find_marks(this);
-
-        if (marks == nullptr)
-        {
-            return false;
-        }
-
-        return std::atomic_ref<const std::uint8_t>(marks->present)
-                   .load(std::memory_order_relaxed) != 0;
-    }
-
     void ArchetypeStore::clear_change_marks()
     {
-        StoreMarks* marks = find_marks(this);
-
-        if (marks == nullptr)
+        if (track_hot_ == 0)
         {
             return;
         }
 
-        std::atomic_ref<std::uint8_t>(marks->present).store(0, std::memory_order_relaxed);
-
-        for (std::vector<std::unique_ptr<Chunk::MarkStorage>>& pages : marks->pages)
+        for (std::vector<std::unique_ptr<Chunk::MarkStorage>>& pages : mark_pages_)
         {
             for (std::unique_ptr<Chunk::MarkStorage>& storage : pages)
             {
@@ -1123,19 +999,18 @@ namespace ecs::detail
         }
 
         track_hot_ = 1;
-        StoreMarks& marks = ensure_marks(this);
-        marks.pages.clear();
-        marks.pages.resize(archetypes_.size());
+        mark_pages_.clear();
+        mark_pages_.resize(archetypes_.size());
 
         for (std::size_t id = 0; id < archetypes_.size(); ++id)
         {
             const std::size_t chunk_count = archetypes_[id].chunks.size();
-            marks.pages[id].resize(chunk_count);
+            mark_pages_[id].resize(chunk_count);
 
             for (std::size_t chunk = 0; chunk < chunk_count; ++chunk)
             {
                 const Chunk& chunk_ref = archetypes_[id].chunks[chunk];
-                marks.pages[id][chunk] =
+                mark_pages_[id][chunk] =
                     Chunk::make_mark_storage(chunk_ref.column_count(), chunk_ref.capacity());
             }
         }
@@ -1148,15 +1023,13 @@ namespace ecs::detail
             return;
         }
 
-        StoreMarks& marks = ensure_marks(this);
-
-        if (marks.pages.size() <= id)
+        if (mark_pages_.size() <= id)
         {
-            marks.pages.resize(static_cast<std::size_t>(id) + 1u);
+            mark_pages_.resize(static_cast<std::size_t>(id) + 1u);
         }
 
         const Chunk& chunk_ref = archetypes_[id].chunks.back();
-        marks.pages[id].push_back(
+        mark_pages_[id].push_back(
             Chunk::make_mark_storage(chunk_ref.column_count(), chunk_ref.capacity()));
     }
 
@@ -1164,19 +1037,12 @@ namespace ecs::detail
                                                   std::uint32_t chunk,
                                                   bool create) const
     {
-        if (track_hot_ == 0)
+        if (track_hot_ == 0 || id >= mark_pages_.size())
         {
             return nullptr;
         }
 
-        StoreMarks* marks = find_marks(this);
-
-        if (marks == nullptr || id >= marks->pages.size())
-        {
-            return nullptr;
-        }
-
-        std::vector<std::unique_ptr<Chunk::MarkStorage>>& pages = marks->pages[id];
+        std::vector<std::unique_ptr<Chunk::MarkStorage>>& pages = mark_pages_[id];
 
         if (chunk >= pages.size())
         {
@@ -1248,10 +1114,9 @@ namespace ecs::detail
         {
             archetype.chunks.pop_back();
 
-            if (StoreMarks* marks = find_marks(this);
-                marks != nullptr && id < marks->pages.size() && !marks->pages[id].empty())
+            if (id < mark_pages_.size() && !mark_pages_[id].empty())
             {
-                marks->pages[id].pop_back();
+                mark_pages_[id].pop_back();
             }
         }
 

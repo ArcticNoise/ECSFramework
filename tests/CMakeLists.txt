@@ -30,6 +30,7 @@ add_executable(ecs_tests
     test_system_enable.cpp
     test_query_terms.cpp
     test_mark_model.cpp
+    test_mark_threads.cpp
     test_macros.cpp
     test_public_headers.cpp
     test_limits.cpp

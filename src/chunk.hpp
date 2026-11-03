@@ -116,8 +116,8 @@ namespace ecs::detail
 
             return false;
         }
-        [[gnu::cold]] void erase_swap_marks(std::uint32_t row, MarkStorage& storage);
-        [[gnu::cold]] void discard_suffix_marks(std::uint32_t n, MarkStorage& storage);
+        void erase_swap_marks(std::uint32_t row, MarkStorage& storage);
+        void discard_suffix_marks(std::uint32_t n, MarkStorage& storage);
         void set_mark(std::uint32_t column,
                       std::uint32_t local,
                       EColumnMark mark,
@@ -203,15 +203,15 @@ namespace ecs::detail
                 storage.changed_filled[column] = (begin == 0 && end >= count_) ? count_ : 0u;
             }
         }
-        [[gnu::cold]] void copy_mark_range(std::uint32_t src_column,
-                                           std::uint32_t src_local,
-                                           std::uint32_t count,
-                                           const MarkStorage& src_storage,
-                                           Chunk& dst,
-                                           std::uint32_t dst_column,
-                                           std::uint32_t dst_local,
-                                           MarkStorage& dst_storage,
-                                           EColumnMark mark) const;
+        void copy_mark_range(std::uint32_t src_column,
+                             std::uint32_t src_local,
+                             std::uint32_t count,
+                             const MarkStorage& src_storage,
+                             Chunk& dst,
+                             std::uint32_t dst_column,
+                             std::uint32_t dst_local,
+                             MarkStorage& dst_storage,
+                             EColumnMark mark) const;
         void move_mark_row(std::uint32_t from, std::uint32_t to, MarkStorage& storage)
         {
             if (from == to)
@@ -266,8 +266,8 @@ namespace ecs::detail
                 dst.set_mark(dst_column, dst_local, EColumnMark::Added, true, dst_storage);
             }
         }
-        [[gnu::cold]] void clear_mark_row(std::uint32_t local, MarkStorage& storage);
-        [[gnu::cold]] void clear_marks(MarkStorage& storage);
+        void clear_mark_row(std::uint32_t local, MarkStorage& storage);
+        void clear_marks(MarkStorage& storage);
         [[nodiscard]] static bool column_live(const MarkStorage& storage,
                                               EColumnMark mark,
                                               std::uint32_t column)
@@ -368,8 +368,6 @@ namespace ecs::detail
                 write_bit(bits, from, false);
             }
         }
-        [[gnu::cold]] void clear_mark_span(std::uint32_t begin,
-                                           std::uint32_t end,
-                                           MarkStorage& storage);
+        void clear_mark_span(std::uint32_t begin, std::uint32_t end, MarkStorage& storage);
     };
 } // namespace ecs::detail

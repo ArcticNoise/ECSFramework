@@ -5,10 +5,10 @@
 #include <ecs/ComponentTypeId.hpp>
 #include <ecs/Entity.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -24,16 +24,16 @@ namespace ecs::detail
                        std::size_t info_count);
         ArchetypeStore(const ArchetypeStore&) = delete;
         ArchetypeStore& operator=(const ArchetypeStore&) = delete;
-        [[gnu::cold]] ArchetypeStore(ArchetypeStore&& other) noexcept;
-        [[gnu::cold]] ArchetypeStore& operator=(ArchetypeStore&& other) noexcept;
-        [[gnu::cold]] ~ArchetypeStore();
+        ArchetypeStore(ArchetypeStore&&) noexcept = default;
+        ArchetypeStore& operator=(ArchetypeStore&&) noexcept = default;
+        ~ArchetypeStore() = default;
 
         [[nodiscard]] ArchetypeId create_or_get(const ComponentTypeId* sorted_ids,
                                                 std::size_t count);
         [[nodiscard]] ArchetypeId edge_add(ArchetypeId from, ComponentTypeId type);
         [[nodiscard]] ArchetypeId edge_remove(ArchetypeId from, ComponentTypeId type);
 
-        [[gnu::aligned(64)]] std::uint32_t insert(ArchetypeId id, Entity entity);
+        std::uint32_t insert(ArchetypeId id, Entity entity);
         Entity erase_swap(ArchetypeId id, std::uint32_t row);
         Entity erase_swap_tracked(ArchetypeId id, std::uint32_t row);
 
@@ -47,10 +47,10 @@ namespace ecs::detail
                       std::uint32_t from_row,
                       ArchetypeId to,
                       std::uint32_t to_row);
-        [[gnu::cold]] void copy_row_marks(ArchetypeId from,
-                                          std::uint32_t from_row,
-                                          ArchetypeId to,
-                                          std::uint32_t to_row);
+        void copy_row_marks(ArchetypeId from,
+                            std::uint32_t from_row,
+                            ArchetypeId to,
+                            std::uint32_t to_row);
         [[nodiscard]] bool has_type(ArchetypeId id, ComponentTypeId type) const;
         [[nodiscard]] Entity entity_at(ArchetypeId id, std::uint32_t row) const;
         [[nodiscard]] const std::vector<ComponentTypeId>& signature(ArchetypeId id) const;
@@ -148,49 +148,41 @@ namespace ecs::detail
             }
 
             archetype.chunks[chunk_index].set_mark(column, local, mark, value, *storage);
-            note_marks_present();
         }
-        [[gnu::cold]] void fill_mark(ArchetypeId id,
+        void fill_mark(ArchetypeId id,
+                       std::uint32_t chunk,
+                       std::uint32_t component_index,
+                       std::uint32_t count,
+                       EColumnMark mark);
+        void fill_column(ArchetypeId id, std::uint32_t component_index, EColumnMark mark);
+        [[nodiscard]] bool test_mark(ArchetypeId id,
                                      std::uint32_t chunk,
                                      std::uint32_t component_index,
-                                     std::uint32_t count,
-                                     EColumnMark mark);
-        [[gnu::cold]] void fill_column(ArchetypeId id,
-                                       std::uint32_t component_index,
-                                       EColumnMark mark);
-        [[nodiscard]] [[gnu::cold]] bool test_mark(ArchetypeId id,
-                                                   std::uint32_t chunk,
-                                                   std::uint32_t component_index,
-                                                   std::uint32_t local,
-                                                   EColumnMark mark) const;
-        [[gnu::cold]] void copy_mark_range(ArchetypeId src,
-                                           std::uint32_t src_chunk,
-                                           std::uint32_t src_column,
-                                           std::uint32_t src_local,
-                                           std::uint32_t count,
-                                           ArchetypeId dst,
-                                           std::uint32_t dst_row,
-                                           std::uint32_t dst_column,
-                                           EColumnMark mark);
-        [[gnu::cold]] void clear_change_marks();
+                                     std::uint32_t local,
+                                     EColumnMark mark) const;
+        void copy_mark_range(ArchetypeId src,
+                             std::uint32_t src_chunk,
+                             std::uint32_t src_column,
+                             std::uint32_t src_local,
+                             std::uint32_t count,
+                             ArchetypeId dst,
+                             std::uint32_t dst_row,
+                             std::uint32_t dst_column,
+                             EColumnMark mark);
+        void clear_change_marks();
         [[nodiscard]] bool tracks() const
         {
             return track_hot_ != 0;
         }
         [[nodiscard]] bool marks_present() const
         {
-            if (track_hot_ == 0)
-            {
-                return false;
-            }
-
-            return side_marks_present();
+            return track_hot_ != 0;
         }
-        [[gnu::cold]] void request_mark_storage() const;
-        [[nodiscard]] [[gnu::cold]] Chunk::MarkStorage* mark_page(ArchetypeId id,
-                                                                  std::uint32_t chunk,
-                                                                  bool create) const;
-        [[gnu::cold]] void note_chunk_added(ArchetypeId id) const;
+        void request_mark_storage() const;
+        [[nodiscard]] Chunk::MarkStorage* mark_page(ArchetypeId id,
+                                                    std::uint32_t chunk,
+                                                    bool create) const;
+        void note_chunk_added(ArchetypeId id) const;
 
     private:
         struct Archetype
@@ -216,13 +208,12 @@ namespace ecs::detail
         std::vector<ComponentInfo> infos_;
         std::vector<Archetype> archetypes_;
         std::map<std::uint64_t, std::vector<ArchetypeId>> by_hash_;
+        mutable std::vector<std::vector<std::unique_ptr<Chunk::MarkStorage>>> mark_pages_;
 
-        [[gnu::cold]] void note_marks_present();
-        [[nodiscard]] [[gnu::cold]] bool side_marks_present() const;
-        [[gnu::cold]] void trim_empty_chunks_tracked(ArchetypeId id);
-        [[gnu::cold]] void discard_suffix_tracked(Chunk& chunk_ref,
-                                                  ArchetypeId id,
-                                                  std::uint32_t chunk,
-                                                  std::uint32_t n);
+        void trim_empty_chunks_tracked(ArchetypeId id);
+        void discard_suffix_tracked(Chunk& chunk_ref,
+                                    ArchetypeId id,
+                                    std::uint32_t chunk,
+                                    std::uint32_t n);
     };
 } // namespace ecs::detail

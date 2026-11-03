@@ -885,8 +885,8 @@ namespace ecs
         {
             return store_.tracks();
         }
-        [[gnu::cold]] void move_to_tracked(Entity entity, detail::ArchetypeId dst);
-        [[gnu::cold]] void detach_tracked(Entity entity);
+        void move_to_tracked(Entity entity, detail::ArchetypeId dst);
+        void detach_tracked(Entity entity);
         FrameIndex frame_ = 0;
         float dt_ = 0.f;
         bool built_ = false;

@@ -3,13 +3,6 @@
 #include <algorithm>
 #include <cstring>
 
-// Keeps Chunk::count the same i-cache set distance from ArchetypeStore::insert
-// as a build that has no mark code between them. The fill is never executed.
-asm(".pushsection .text\n"
-    ".balign 1\n"
-    ".fill 2224, 1, 0x90\n"
-    ".popsection\n");
-
 namespace
 {
     using ecs::Entity;
