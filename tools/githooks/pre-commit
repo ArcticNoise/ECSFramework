@@ -36,14 +36,36 @@ is_cpp() {
   esac
 }
 
+# The Microsoft Store python3 stub is on PATH but is not a Python runtime.
+python_runs() {
+  "$@" -c 'import sys' >/dev/null 2>&1
+}
+
 find_python() {
   if command -v python3 >/dev/null 2>&1; then
-    command -v python3
-    return 0
+    candidate=$(command -v python3)
+    if python_runs "$candidate"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
   fi
   if command -v python >/dev/null 2>&1; then
-    command -v python
-    return 0
+    candidate=$(command -v python)
+    if python_runs "$candidate"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  fi
+  # Windows py launcher. Resolve to sys.executable so the caller can exec one path.
+  if command -v py >/dev/null 2>&1 && python_runs py -3; then
+    resolved=$(py -3 -c 'import sys; print(sys.executable)' 2>/dev/null || true)
+    if [ -n "${resolved:-}" ]; then
+      resolved=$(to_unix "$resolved")
+      if python_runs "$resolved"; then
+        printf '%s\n' "$resolved"
+        return 0
+      fi
+    fi
   fi
   return 1
 }

@@ -88,8 +88,11 @@ class Lex:
 
 
 def physical_lines(text: str) -> list[str]:
-    """Split like str.splitlines(), but keep a trailing empty line only when
-    the file ends with a blank line (two newlines), not for a single final newline.
+    """Return text.splitlines().
+
+    The empty string is []. Line breaks are dropped. A final newline does not
+    add an empty entry ("a\\n" is ["a"]); a blank line before that newline is
+    kept ("a\\n\\n" is ["a", ""]).
     """
     if text == "":
         return []
@@ -353,8 +356,14 @@ def check_anonymous_namespaces(lexed: Lex) -> list[Violation]:
                 pending = "named"
             i += 1
             continue
-        if tok.text == "{" and pending is not None:
-            stack.append(pending)
+        if tok.text == "{":
+            # Every brace is a frame. Popping only namespace frames lets a
+            # class, function, or lambda '}' drop the enclosing namespace, so
+            # a later anonymous namespace looks like it is at file scope.
+            if pending in {"anon", "named"}:
+                stack.append(pending)
+            else:
+                stack.append("brace")
             pending = None
             i += 1
             continue
@@ -364,8 +373,6 @@ def check_anonymous_namespaces(lexed: Lex) -> list[Violation]:
         if tok.text == "}":
             if stack:
                 stack.pop()
-            pending = None
-        elif tok.text != "{" and pending == "anon":
             pending = None
         i += 1
     return violations
@@ -782,9 +789,33 @@ def _self_test() -> int:
         "namespace ecs::detail\n{\n    namespace\n    {\n        void f();\n    }\n}\n",
         {"anon_nested"},
     )
+    expect(
+        "anon after class in namespace",
+        "namespace ecs { struct A { }; namespace { void f(); } }\n",
+        {"anon_nested"},
+    )
+    expect(
+        "anon after function in namespace",
+        "namespace ecs { void helper() { } namespace { void f(); } }\n",
+        {"anon_nested"},
+    )
+    expect(
+        "anon after lambda in namespace",
+        "namespace ecs { auto g = []() { }; namespace { void f(); } }\n",
+        {"anon_nested"},
+    )
+    expect(
+        "anon inside function",
+        "void helper() { namespace { void f(); } }\n",
+        {"anon_nested"},
+    )
     expect_clean(
         "file scope anon",
         "namespace\n{\n    void f();\n}\n\nnamespace ecs\n{\n    void g();\n}\n",
+    )
+    expect_clean(
+        "file scope anon after class",
+        "struct A { };\n\nnamespace { void f(); }\n",
     )
     expect_clean("using namespace", "using namespace ecs;\n")
     expect_clean("namespace alias", "namespace foo = ecs;\n")
@@ -919,7 +950,7 @@ def main(argv: list[str]) -> int:
     if args.self_test:
         return _self_test()
     if args.stdin:
-        text = sys.stdin.read()
+        text = sys.stdin.buffer.read().decode("utf-8")
         messages = check_text(args.filename, text)
         for message in messages:
             print(message, file=sys.stderr)
