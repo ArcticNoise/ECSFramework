@@ -435,8 +435,15 @@ namespace ecs
         out.u32(free_count);
         out.u32(static_cast<std::uint32_t>(entities.size()));
         out.u32(singleton_count);
+        std::vector<detail::PrefabStore::SavedGraph> prefabs;
+
+        if (impl_->prefabs_ != nullptr)
+        {
+            impl_->prefabs_->export_graphs(prefabs);
+        }
+
         out.u32(static_cast<std::uint32_t>(relations.size()));
-        out.u32(0);
+        out.u32(static_cast<std::uint32_t>(prefabs.size()));
 
         for (std::size_t i = 0; i < type_count; ++i)
         {
@@ -549,6 +556,40 @@ namespace ecs
             out.u32(record.target.generation);
         }
 
+        for (const detail::PrefabStore::SavedGraph& graph : prefabs)
+        {
+            out.u32(graph.index);
+            out.u32(graph.generation);
+            out.u16(static_cast<std::uint16_t>(graph.nodes.size()));
+
+            for (const detail::PrefabStore::SavedNode& node : graph.nodes)
+            {
+                out.u32(node.index);
+                out.u32(node.generation);
+                out.u16(static_cast<std::uint16_t>(node.components.size()));
+
+                for (const detail::PrefabStore::ComponentBlob& blob : node.components)
+                {
+                    out.u16(blob.type);
+                    out.u32(static_cast<std::uint32_t>(blob.bytes.size()));
+                    out.raw(blob.bytes.data(), static_cast<std::uint32_t>(blob.bytes.size()));
+                }
+
+                out.u16(static_cast<std::uint16_t>(node.relations.size()));
+
+                for (const detail::PrefabStore::RelationLink& link : node.relations)
+                {
+                    const char* name = impl_->relations_ != nullptr
+                                           ? impl_->relations_->name_at(link.relation)
+                                           : "";
+                    const auto length = static_cast<std::uint16_t>(std::strlen(name));
+                    out.u16(length);
+                    out.raw(name, length);
+                    out.u32(link.target);
+                }
+            }
+        }
+
         note_status(EStatus::Ok, "");
         return Result<std::vector<std::byte>>::ok(std::move(out.bytes));
     }
@@ -592,9 +633,9 @@ namespace ecs
         const std::uint32_t relation_count = in.u32();
         const std::uint32_t prefab_count = in.u32();
 
-        if (!in.ok || prefab_count != 0 || component_count > 65535u || alive_count > 10'000'000u ||
-            relation_count > 10'000'000u || slot_count > impl_->config_.max_entities ||
-            free_count > impl_->config_.max_entities)
+        if (!in.ok || prefab_count > 10'000'000u || component_count > 65535u ||
+            alive_count > 10'000'000u || relation_count > 10'000'000u ||
+            slot_count > impl_->config_.max_entities || free_count > impl_->config_.max_entities)
         {
             note_status(EStatus::CorruptData, "CorruptData");
             return EStatus::CorruptData;
@@ -840,10 +881,142 @@ namespace ecs
             relations.push_back(std::move(record));
         }
 
+        std::vector<detail::PrefabStore::SavedGraph> prefabs;
+        prefabs.reserve(prefab_count);
+
+        for (std::uint32_t g = 0; g < prefab_count; ++g)
+        {
+            detail::PrefabStore::SavedGraph graph;
+            graph.index = in.u32();
+            graph.generation = in.u32();
+            const std::uint16_t node_count = in.u16();
+
+            if (!in.ok || node_count == 0)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            for (std::uint16_t n = 0; n < node_count; ++n)
+            {
+                detail::PrefabStore::SavedNode node;
+                node.index = in.u32();
+                node.generation = in.u32();
+                const std::uint16_t comp_count = in.u16();
+
+                if (!in.ok || comp_count > component_count)
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                for (std::uint16_t c = 0; c < comp_count; ++c)
+                {
+                    detail::PrefabStore::ComponentBlob blob;
+                    const std::uint16_t dir = in.u16();
+                    const std::uint32_t nbytes = in.u32();
+
+                    if (!in.ok || dir >= directory.size() || nbytes > kMaxBlobField ||
+                        nbytes > in.left() || directory[dir].singleton)
+                    {
+                        note_status(EStatus::CorruptData, "CorruptData");
+                        return EStatus::CorruptData;
+                    }
+
+                    std::vector<std::byte> encoded(nbytes);
+
+                    if (nbytes != 0 && !in.take(encoded.data(), nbytes))
+                    {
+                        note_status(EStatus::CorruptData, "CorruptData");
+                        return EStatus::CorruptData;
+                    }
+
+                    std::vector<std::byte> decoded;
+                    const EStatus decoded_status =
+                        decode_component(impl_->components_.type_at(directory[dir].id).size,
+                                         encoded,
+                                         decoded,
+                                         serializer_for(directory[dir].id));
+
+                    if (decoded_status != EStatus::Ok)
+                    {
+                        note_status(decoded_status, "load");
+                        return decoded_status;
+                    }
+
+                    blob.type = directory[dir].id;
+                    blob.bytes = std::move(decoded);
+                    node.components.push_back(std::move(blob));
+                }
+
+                const std::uint16_t rel_count = in.u16();
+
+                if (!in.ok)
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                for (std::uint16_t r = 0; r < rel_count; ++r)
+                {
+                    const std::uint16_t length = in.u16();
+
+                    if (!in.ok || length > kMaxName || length > in.left())
+                    {
+                        note_status(EStatus::CorruptData, "CorruptData");
+                        return EStatus::CorruptData;
+                    }
+
+                    std::string name(length, '\0');
+
+                    if (length != 0 && !in.take(name.data(), length))
+                    {
+                        note_status(EStatus::CorruptData, "CorruptData");
+                        return EStatus::CorruptData;
+                    }
+
+                    std::uint16_t relation = 0;
+
+                    if (impl_->relations_ == nullptr ||
+                        !impl_->relations_->find_name(name.c_str(), relation))
+                    {
+                        note_status(EStatus::InvalidComponent, "InvalidComponent");
+                        return EStatus::InvalidComponent;
+                    }
+
+                    detail::PrefabStore::RelationLink link;
+                    link.relation = relation;
+                    link.target = in.u32();
+                    link.exclusive = impl_->relations_->exclusive_at(relation);
+                    node.relations.push_back(link);
+                }
+
+                graph.nodes.push_back(std::move(node));
+            }
+
+            prefabs.push_back(std::move(graph));
+        }
+
         if (!in.ok || in.at != in.size)
         {
             note_status(EStatus::CorruptData, "CorruptData");
             return EStatus::CorruptData;
+        }
+
+        if (!prefabs.empty() && impl_->prefabs_ == nullptr)
+        {
+            impl_->prefabs_ = std::make_unique<detail::PrefabStore>();
+        }
+
+        for (const detail::PrefabStore::SavedGraph& graph : prefabs)
+        {
+            const EStatus imported = impl_->prefabs_->import_graph(graph);
+
+            if (imported != EStatus::Ok)
+            {
+                note_status(imported, "load");
+                return imported;
+            }
         }
 
         std::vector<std::pair<Entity, Entity>> remap;

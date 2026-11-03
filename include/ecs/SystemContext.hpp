@@ -3,6 +3,7 @@
 #include <ecs/EStatus.hpp>
 #include <ecs/Entity.hpp>
 #include <ecs/FrameIndex.hpp>
+#include <ecs/PrefabId.hpp>
 
 #include <type_traits>
 #include <utility>
@@ -49,6 +50,9 @@ namespace ecs
 
         template <typename R>
         EStatus remove_relation(Entity source, Entity target);
+
+        [[nodiscard]] Entity instantiate(PrefabId id);
+        EStatus instantiate_n(PrefabId id, std::uint32_t count, Entity* out);
 
         template <typename Fn>
         void each(Fn&& fn)

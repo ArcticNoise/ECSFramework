@@ -19,6 +19,7 @@
 #include <ecs/OnRelationModified.hpp>
 #include <ecs/OnRelationRemoved.hpp>
 #include <ecs/OnRemoved.hpp>
+#include <ecs/PrefabId.hpp>
 #include <ecs/Query.hpp>
 #include <ecs/QueryTerm.hpp>
 #include <ecs/RelationTraits.hpp>
@@ -169,6 +170,34 @@ namespace ecs
         [[nodiscard]] Result<std::vector<std::byte>> save(
             const SaveSelection& selection = {}) const;
         EStatus load(std::span<const std::byte> bytes, ELoadMode mode = ELoadMode::RestoreIds);
+
+        [[nodiscard]] PrefabId create_prefab();
+        [[nodiscard]] Result<PrefabId> prefab_add_node(PrefabId member);
+        EStatus destroy_prefab(PrefabId id);
+
+        template <typename T>
+        EStatus prefab_set(PrefabId id, const T& value)
+        {
+            return prefab_set_impl(id,
+                                   component_type_key<T>(),
+                                   &value,
+                                   static_cast<std::uint32_t>(sizeof(T)));
+        }
+
+        template <typename T>
+        EStatus prefab_remove(PrefabId id)
+        {
+            return prefab_remove_impl(id, component_type_key<T>());
+        }
+
+        template <typename R>
+        EStatus prefab_relate(PrefabId source, PrefabId target)
+        {
+            return prefab_relate_impl(source, target, component_type_key<R>());
+        }
+
+        [[nodiscard]] Entity instantiate(PrefabId id);
+        EStatus instantiate_n(PrefabId id, std::uint32_t count, Entity* out);
 
         template <typename T>
         EStatus add(Entity entity, const T& value = {})
@@ -757,6 +786,13 @@ namespace ecs
         [[nodiscard]] const ComponentSerializer* serializer_for(ComponentTypeId id) const;
         EStatus place_restored_entity(Entity entity);
         EStatus note_restored_hole(EntityIndex index, EntityGeneration generation);
+        EStatus prefab_set_impl(PrefabId id,
+                                const void* type_key,
+                                const void* bytes,
+                                std::uint32_t size);
+        EStatus prefab_remove_impl(PrefabId id, const void* type_key);
+        EStatus prefab_relate_impl(PrefabId source, PrefabId target, const void* type_key);
+        Entity instantiate_now(PrefabId id, EStatus& status);
         const void* singleton_impl(const void* type_key) const;
         void* singleton_mut_impl(const void* type_key);
 
@@ -1506,5 +1542,20 @@ namespace ecs
         }
 
         return world_->remove_relation<R>(source, target);
+    }
+
+    inline Entity SystemContext::instantiate(PrefabId id)
+    {
+        return world_ != nullptr ? world_->instantiate(id) : kNullEntity;
+    }
+
+    inline EStatus SystemContext::instantiate_n(PrefabId id, std::uint32_t count, Entity* out)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->instantiate_n(id, count, out);
     }
 } // namespace ecs

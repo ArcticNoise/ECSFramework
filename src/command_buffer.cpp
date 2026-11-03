@@ -2,6 +2,9 @@
 
 #include <ecs/World.hpp>
 
+#include <cstring>
+#include <vector>
+
 namespace ecs::detail
 {
     Entity CommandBuffer::create(World& world)
@@ -85,6 +88,76 @@ namespace ecs::detail
         cmd.kind = EKind::RemoveSingleton;
         cmd.type = type;
         commands_.push_back(cmd);
+    }
+
+    EStatus CommandBuffer::instantiate(World& world,
+                                       std::uint32_t index,
+                                       std::uint32_t generation,
+                                       std::uint32_t count,
+                                       std::uint32_t extra,
+                                       Entity* out)
+    {
+        if (out == nullptr || count == 0)
+        {
+            return EStatus::InvalidEntity;
+        }
+
+        const EntityIndex max_entities = world.config().max_entities;
+
+        if (max_entities < 2)
+        {
+            return EStatus::CapacityExceeded;
+        }
+
+        const EntityIndex live_cap = max_entities - 1;
+        const EntityIndex living = world.living_count();
+        const EntityIndex need = count + extra;
+
+        if (living >= live_cap || pending_creates_ > live_cap - living ||
+            need > live_cap - living - pending_creates_)
+        {
+            return EStatus::CapacityExceeded;
+        }
+
+        if (next_pending_ == 0 || next_pending_ + count >= kPendingFlag)
+        {
+            return EStatus::CapacityExceeded;
+        }
+
+        std::vector<Entity> pendings;
+        pendings.reserve(count);
+
+        for (std::uint32_t n = 0; n < count; ++n)
+        {
+            Entity pending;
+            pending.index = kPendingFlag | next_pending_;
+            pending.generation = origin_;
+            ++next_pending_;
+            ++pending_creates_;
+            pendings.push_back(pending);
+            out[n] = pending;
+        }
+
+        pending_creates_ += extra;
+        struct Header
+        {
+            std::uint32_t index = 0;
+            std::uint32_t generation = 0;
+            std::uint32_t count = 0;
+        };
+        Header header{index, generation, count};
+        std::vector<std::byte> blob(sizeof(Header) + pendings.size() * sizeof(Entity));
+        std::memcpy(blob.data(), &header, sizeof(Header));
+        std::memcpy(blob.data() + sizeof(Header),
+                    pendings.data(),
+                    pendings.size() * sizeof(Entity));
+        Command cmd;
+        cmd.kind = EKind::Instantiate;
+        cmd.entity = pendings.front();
+        cmd.size = static_cast<std::uint32_t>(blob.size());
+        cmd.data_offset = append_bytes(blob.data(), cmd.size);
+        commands_.push_back(cmd);
+        return EStatus::Ok;
     }
 
     void CommandBuffer::add_relation(Entity source, Entity target, ComponentTypeId relation)

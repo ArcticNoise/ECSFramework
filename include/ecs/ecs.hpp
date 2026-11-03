@@ -27,6 +27,7 @@
 #include <ecs/OnRelationRemoved.hpp>
 #include <ecs/OnRemoved.hpp>
 #include <ecs/Optional.hpp>
+#include <ecs/PrefabId.hpp>
 #include <ecs/Query.hpp>
 #include <ecs/QueryTerm.hpp>
 #include <ecs/Reads.hpp>

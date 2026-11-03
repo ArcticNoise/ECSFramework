@@ -39,6 +39,18 @@ struct BenchHit
 };
 ECS_COMPONENT_ONEFRAME(BenchHit);
 
+#if defined(ECS_BENCH_FEATURES)
+struct BenchLink
+{
+};
+ECS_RELATION(BenchLink);
+
+struct BenchChild
+{
+};
+ECS_RELATION_CHILD(BenchChild);
+#endif
+
 struct BenchDelta
 {
     float x;
@@ -49,7 +61,7 @@ ECS_COMPONENT(BenchDelta);
 
 namespace
 {
-    constexpr int kRounds = 8;
+    constexpr int kRounds = 10;
     constexpr int kQueryEntities = 1000000;
     constexpr int kStructuralEntities = 100000;
     constexpr int kOneFrameEntities = 250000;
@@ -316,6 +328,88 @@ namespace
                 }
             });
     }
+
+#if defined(ECS_BENCH_FEATURES)
+    ecs::World* g_relation = nullptr;
+    std::vector<ecs::Entity>* g_relation_entities = nullptr;
+    ecs::PrefabId g_prefab{};
+    ecs::World* g_prefab_world = nullptr;
+
+    void prepare_features()
+    {
+        if (g_relation != nullptr)
+        {
+            return;
+        }
+
+        static ecs::World relation = make_world();
+        static_cast<void>(relation.register_component<BenchPosition>());
+        static_cast<void>(relation.register_relation<BenchLink>());
+        static_cast<void>(relation.build());
+        static std::vector<ecs::Entity> entities;
+        entities.reserve(static_cast<std::size_t>(kPlainEntities));
+
+        for (int i = 0; i < kPlainEntities; ++i)
+        {
+            const ecs::Entity entity = relation.create();
+            static_cast<void>(
+                relation.add<BenchPosition>(entity, {static_cast<float>(i), 0.f, 0.f}));
+            entities.push_back(entity);
+        }
+
+        g_relation = &relation;
+        g_relation_entities = &entities;
+
+        static ecs::World prefab_world = make_world();
+        static_cast<void>(prefab_world.register_component<BenchPosition>());
+        static_cast<void>(prefab_world.register_relation<BenchLink>());
+        static_cast<void>(prefab_world.build());
+        g_prefab = prefab_world.create_prefab();
+        const ecs::Result<ecs::PrefabId> child = prefab_world.prefab_add_node(g_prefab);
+        static_cast<void>(prefab_world.prefab_set<BenchPosition>(g_prefab, {1.f, 2.f, 3.f}));
+        static_cast<void>(prefab_world.prefab_set<BenchPosition>(child.value(), {4.f, 5.f, 6.f}));
+        static_cast<void>(prefab_world.prefab_relate<BenchChild>(child.value(), g_prefab));
+        g_prefab_world = &prefab_world;
+    }
+
+    void run_relation()
+    {
+        prepare_features();
+
+        for (ecs::Entity entity : *g_relation_entities)
+        {
+            static_cast<void>(g_relation->add_relation<BenchLink>(entity, entity));
+        }
+
+        for (ecs::Entity entity : *g_relation_entities)
+        {
+            static_cast<void>(g_relation->remove_relation<BenchLink>(entity, entity));
+        }
+    }
+
+    void run_prefab()
+    {
+        prepare_features();
+        ecs::Entity roots[32]{};
+        static_cast<void>(g_prefab_world->instantiate_n(g_prefab, 32, roots));
+
+        for (ecs::Entity root : roots)
+        {
+            static_cast<void>(g_prefab_world->destroy(root));
+        }
+    }
+
+    void run_save()
+    {
+        prepare_features();
+        const auto saved = g_relation->save();
+        ecs::World loaded = make_world();
+        static_cast<void>(loaded.register_component<BenchPosition>());
+        static_cast<void>(loaded.register_relation<BenchLink>());
+        static_cast<void>(loaded.build());
+        static_cast<void>(loaded.load(saved.value()));
+    }
+#endif
 } // namespace
 
 int main()
@@ -330,6 +424,11 @@ int main()
         {"pair_rw", &prepare_plain, &run_pair},
         {"changed", &prepare_plain, &run_changed},
         {"optional", &prepare_plain, &run_optional},
+#if defined(ECS_BENCH_FEATURES)
+        {"relation_add_remove", &prepare_features, &run_relation},
+        {"prefab_instantiate", &prepare_features, &run_prefab},
+        {"save_roundtrip", &prepare_features, &run_save},
+#endif
     };
 
     for (int warm = 0; warm < 1; ++warm)

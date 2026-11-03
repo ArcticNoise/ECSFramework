@@ -22,6 +22,7 @@ namespace ecs
         EStatus remove_singleton(ComponentTypeId type);
         EStatus add_relation(Entity source, Entity target, ComponentTypeId relation);
         EStatus remove_relation(Entity source, Entity target, ComponentTypeId relation);
+        EStatus instantiate_prefab(std::uint32_t index, std::uint32_t generation, Entity& out);
         void note_pending(Entity pending, Entity real);
 
     private:

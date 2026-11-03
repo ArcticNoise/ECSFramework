@@ -35,6 +35,12 @@ namespace ecs
             void remove_singleton(ComponentTypeId type);
             void add_relation(Entity source, Entity target, ComponentTypeId relation);
             void remove_relation(Entity source, Entity target, ComponentTypeId relation);
+            EStatus instantiate(World& world,
+                                std::uint32_t index,
+                                std::uint32_t generation,
+                                std::uint32_t count,
+                                std::uint32_t extra,
+                                Entity* out);
             void set_pending_origin(SystemId origin);
 
             template <typename Sink>
@@ -117,6 +123,60 @@ namespace ecs
 
                         break;
                     }
+                    case EKind::Instantiate:
+                    {
+                        struct Header
+                        {
+                            std::uint32_t index = 0;
+                            std::uint32_t generation = 0;
+                            std::uint32_t count = 0;
+                        };
+                        Header header{};
+                        const void* bytes = payload(cmd);
+
+                        if (bytes == nullptr || cmd.size < sizeof(Header))
+                        {
+                            s = EStatus::CorruptData;
+                            break;
+                        }
+
+                        std::memcpy(&header, bytes, sizeof(Header));
+                        const auto* pendings = reinterpret_cast<const Entity*>(
+                            static_cast<const std::byte*>(bytes) + sizeof(Header));
+                        const std::uint32_t bytes_needed = static_cast<std::uint32_t>(
+                            sizeof(Header) + header.count * sizeof(Entity));
+
+                        if (header.count == 0 || cmd.size < bytes_needed)
+                        {
+                            s = EStatus::CorruptData;
+                            break;
+                        }
+
+                        for (std::uint32_t n = 0; n < header.count; ++n)
+                        {
+                            Entity real{};
+                            const EStatus step =
+                                sink.instantiate_prefab(header.index, header.generation, real);
+
+                            if (step != EStatus::Ok || real.is_null())
+                            {
+                                s = step == EStatus::Ok ? EStatus::CapacityExceeded : step;
+                                break;
+                            }
+
+                            Entity pending{};
+                            std::memcpy(&pending,
+                                        static_cast<const std::byte*>(bytes) + sizeof(Header) +
+                                            n * sizeof(Entity),
+                                        sizeof(Entity));
+                            realized_.push_back({pending, real});
+                            sink.note_pending(pending, real);
+                            s = EStatus::Ok;
+                        }
+
+                        static_cast<void>(pendings);
+                        break;
+                    }
                     }
 
                     statuses_[i] = s;
@@ -145,6 +205,7 @@ namespace ecs
                 RemoveSingleton,
                 AddRelation,
                 RemoveRelation,
+                Instantiate,
             };
 
             struct Command

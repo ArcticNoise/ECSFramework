@@ -4,6 +4,7 @@
 #include "command_buffer.hpp"
 #include "component_registry.hpp"
 #include "entity_pool.hpp"
+#include "prefab_store.hpp"
 #include "relation_store.hpp"
 #include "scheduler.hpp"
 #include "thread_pool.hpp"
@@ -933,6 +934,7 @@ namespace ecs
         std::uint32_t relation_fire_depth_ = 0;
         bool relation_fire_overflow_ = false;
         std::unique_ptr<detail::RelationStore> relations_;
+        std::unique_ptr<detail::PrefabStore> prefabs_;
 
         struct SerializerEntry
         {
