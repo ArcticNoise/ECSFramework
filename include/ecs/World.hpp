@@ -415,6 +415,50 @@ namespace ecs
             return &key;
         }
 
+        // Instantiating Changed<T> / Added<T> ODR-uses these flags. Their dynamic
+        // initializers run before main and record the type key for build().
+        static void note_mark_interest(const void* key, bool changed, bool added);
+        void apply_mark_interest();
+        void note_resolved_changed(ComponentTypeId id) const;
+        void note_resolved_added(ComponentTypeId id) const;
+
+        template <typename T>
+        static bool interest_changed_init()
+        {
+            note_mark_interest(component_type_key<T>(), true, false);
+            return true;
+        }
+
+        template <typename T>
+        static bool interest_added_init()
+        {
+            note_mark_interest(component_type_key<T>(), false, true);
+            return true;
+        }
+
+        template <typename T>
+        static inline const bool kInterestChanged = interest_changed_init<T>();
+
+        template <typename T>
+        static inline const bool kInterestAdded = interest_added_init<T>();
+
+        template <typename Term>
+        static void touch_mark_interest()
+        {
+            using Traits = QueryTerm<Term>;
+            using C = typename Traits::component;
+
+            if constexpr (Traits::is_changed)
+            {
+                static_cast<void>(kInterestChanged<C>);
+            }
+
+            if constexpr (Traits::is_added)
+            {
+                static_cast<void>(kInterestAdded<C>);
+            }
+        }
+
         template <typename T>
         static void system_construct(void* p)
         {
@@ -724,6 +768,7 @@ namespace ecs
         static_cast<void>(changed_count);
         static_cast<void>(added);
         static_cast<void>(added_count);
+        (touch_mark_interest<Cs>(), ...);
         bool resolved = true;
         auto collect = [&](auto tag)
         {
@@ -784,11 +829,13 @@ namespace ecs
             if constexpr (Traits::is_changed)
             {
                 changed[changed_count++] = id;
+                note_resolved_changed(id);
             }
 
             if constexpr (Traits::is_added)
             {
                 added[added_count++] = id;
+                note_resolved_added(id);
             }
         };
         (collect(std::type_identity<Cs>{}), ...);

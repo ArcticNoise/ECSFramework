@@ -122,7 +122,10 @@ namespace ecs::detail
 
         const ComponentInfo* comps =
             archetype.components.empty() ? nullptr : archetype.components.data();
-        archetype.chunks.emplace_back(chunk_bytes_, comps, archetype.components.size());
+        archetype.chunks.emplace_back(chunk_bytes_,
+                                      comps,
+                                      archetype.components.size(),
+                                      mark_storage_);
         archetype.chunk_capacity = archetype.chunks.back().capacity();
 
         const ArchetypeId id = archetype.id;
@@ -235,7 +238,10 @@ namespace ecs::detail
 
         const ComponentInfo* comps =
             archetype.components.empty() ? nullptr : archetype.components.data();
-        archetype.chunks.emplace_back(chunk_bytes_, comps, archetype.components.size());
+        archetype.chunks.emplace_back(chunk_bytes_,
+                                      comps,
+                                      archetype.components.size(),
+                                      mark_storage_);
         const std::uint32_t local = archetype.chunks.back().insert(entity);
         return static_cast<std::uint32_t>(archetype.chunks.size() - 1) * archetype.chunk_capacity +
                local;
@@ -276,7 +282,22 @@ namespace ecs::detail
             }
         }
 
-        chunk.erase_swap(local);
+        if (pending_marks_ && pending_from_ == id && pending_from_row_ == row)
+        {
+            const ArchetypeId to = pending_to_;
+            const std::uint32_t to_row = pending_to_row_;
+            pending_marks_ = false;
+            copy_row_marks(id, row, to, to_row);
+        }
+
+        if (marks_present())
+        {
+            chunk.erase_swap(local, true);
+        }
+        else
+        {
+            chunk.erase_swap_unmarked(local);
+        }
 
         while (archetype.chunks.size() > 1 && archetype.chunks.back().count() == 0)
         {
@@ -418,6 +439,21 @@ namespace ecs::detail
             std::memcpy(dst, src_ptr, info.size);
         }
 
+        if (marks_present())
+        {
+            pending_marks_ = true;
+            pending_from_ = from;
+            pending_from_row_ = from_row;
+            pending_to_ = to;
+            pending_to_row_ = to_row;
+        }
+    }
+
+    void ArchetypeStore::copy_row_marks(ArchetypeId from,
+                                        std::uint32_t from_row,
+                                        ArchetypeId to,
+                                        std::uint32_t to_row)
+    {
         if (from >= archetypes_.size() || to >= archetypes_.size())
         {
             return;
@@ -464,6 +500,7 @@ namespace ecs::detail
         const std::uint32_t dst_local = to_row % dst_cap;
         const Chunk& src_bits = src_chunks[src_chunk];
         Chunk& dst_bits = archetypes_[to].chunks[dst_chunk];
+        const Archetype& src = archetypes_[from];
         const std::vector<ComponentTypeId>& src_signature = src.signature;
 
         for (std::uint32_t src_column = 0; src_column < src_signature.size(); ++src_column)
@@ -675,7 +712,10 @@ namespace ecs::detail
         {
             const ComponentInfo* comps =
                 archetype.components.empty() ? nullptr : archetype.components.data();
-            archetype.chunks.emplace_back(chunk_bytes_, comps, archetype.components.size());
+            archetype.chunks.emplace_back(chunk_bytes_,
+                                          comps,
+                                          archetype.components.size(),
+                                          mark_storage_);
         }
 
         const std::uint32_t used = archetype.chunks.back().count();
@@ -790,6 +830,8 @@ namespace ecs::detail
 
             chunk.fill_mark(component_index, 0, rows, mark);
         }
+
+        note_marks_present();
     }
 
     bool ArchetypeStore::test_mark(ArchetypeId id,
@@ -850,6 +892,8 @@ namespace ecs::detail
 
     void ArchetypeStore::clear_change_marks()
     {
+        std::atomic_ref<std::uint8_t>(marks_present_).store(0, std::memory_order_relaxed);
+
         for (Archetype& archetype : archetypes_)
         {
             for (Chunk& chunk : archetype.chunks)

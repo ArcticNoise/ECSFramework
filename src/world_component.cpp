@@ -83,7 +83,12 @@ namespace ecs
 
         const detail::ArchetypeId dst = impl_->store_.edge_add(loc.archetype, type);
         impl_->move_to(entity, dst);
-        impl_->store_.set_mark(loc.archetype, loc.row, type, detail::EColumnMark::Added, true);
+
+        if (impl_->tracks_added(type))
+        {
+            impl_->store_.set_mark(loc.archetype, loc.row, type, detail::EColumnMark::Added, true);
+        }
+
         void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
 
         if (ptr != nullptr && bytes != nullptr && size != 0)
@@ -658,26 +663,29 @@ namespace ecs
                                          sizes.empty() ? nullptr : sizes.data(),
                                          dst_indices.size());
 
-                for (std::size_t column = 0; column < src_indices.size(); ++column)
+                if (store_.marks_present())
                 {
-                    store_.copy_mark_range(src,
-                                           chunk,
-                                           src_indices[column],
-                                           begin,
-                                           n,
-                                           dst,
-                                           row0,
-                                           dst_indices[column],
-                                           detail::EColumnMark::Changed);
-                    store_.copy_mark_range(src,
-                                           chunk,
-                                           src_indices[column],
-                                           begin,
-                                           n,
-                                           dst,
-                                           row0,
-                                           dst_indices[column],
-                                           detail::EColumnMark::Added);
+                    for (std::size_t column = 0; column < src_indices.size(); ++column)
+                    {
+                        store_.copy_mark_range(src,
+                                               chunk,
+                                               src_indices[column],
+                                               begin,
+                                               n,
+                                               dst,
+                                               row0,
+                                               dst_indices[column],
+                                               detail::EColumnMark::Changed);
+                        store_.copy_mark_range(src,
+                                               chunk,
+                                               src_indices[column],
+                                               begin,
+                                               n,
+                                               dst,
+                                               row0,
+                                               dst_indices[column],
+                                               detail::EColumnMark::Added);
+                    }
                 }
 
                 for (std::uint32_t i = 0; i < n; ++i)

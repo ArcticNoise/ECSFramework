@@ -278,7 +278,8 @@ namespace ecs
         {
             const Entity resolved = resolve_pending(entity);
 
-            if (impl_->pool_.alive(resolved) && resolved.index < impl_->locations_.size())
+            if (impl_->tracks_changed(type) && impl_->pool_.alive(resolved) &&
+                resolved.index < impl_->locations_.size())
             {
                 const Impl::Location& loc = impl_->locations_[resolved.index];
                 impl_->store_.set_mark(loc.archetype,

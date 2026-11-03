@@ -5,6 +5,7 @@
 #include <ecs/ComponentTypeId.hpp>
 #include <ecs/Entity.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -46,6 +47,10 @@ namespace ecs::detail
                       std::uint32_t from_row,
                       ArchetypeId to,
                       std::uint32_t to_row);
+        [[gnu::cold]] void copy_row_marks(ArchetypeId from,
+                                          std::uint32_t from_row,
+                                          ArchetypeId to,
+                                          std::uint32_t to_row);
         [[nodiscard]] bool has_type(ArchetypeId id, ComponentTypeId type) const;
         [[nodiscard]] Entity entity_at(ArchetypeId id, std::uint32_t row) const;
         [[nodiscard]] const std::vector<ComponentTypeId>& signature(ArchetypeId id) const;
@@ -136,6 +141,7 @@ namespace ecs::detail
             }
 
             archetype.chunks[chunk_index].set_mark(column, local, mark, value);
+            note_marks_present();
         }
         void fill_mark(ArchetypeId id,
                        std::uint32_t chunk,
@@ -158,6 +164,15 @@ namespace ecs::detail
                              std::uint32_t dst_column,
                              EColumnMark mark);
         void clear_change_marks();
+        [[nodiscard]] bool marks_present() const
+        {
+            return std::atomic_ref<const std::uint8_t>(marks_present_)
+                       .load(std::memory_order_relaxed) != 0;
+        }
+        void request_mark_storage() const
+        {
+            mark_storage_ = true;
+        }
 
     private:
         struct Archetype
@@ -179,6 +194,18 @@ namespace ecs::detail
                                   std::uint64_t hash);
 
         std::uint32_t chunk_bytes_ = 0;
+        std::uint8_t marks_present_ = 0;
+        mutable bool mark_storage_ = false;
+        bool pending_marks_ = false;
+        ArchetypeId pending_from_ = 0;
+        std::uint32_t pending_from_row_ = 0;
+        ArchetypeId pending_to_ = 0;
+        std::uint32_t pending_to_row_ = 0;
+
+        void note_marks_present()
+        {
+            std::atomic_ref<std::uint8_t>(marks_present_).store(1, std::memory_order_relaxed);
+        }
         std::vector<ComponentInfo> infos_;
         std::vector<Archetype> archetypes_;
         std::map<std::uint64_t, std::vector<ArchetypeId>> by_hash_;

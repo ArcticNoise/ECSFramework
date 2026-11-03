@@ -430,6 +430,18 @@ namespace ecs
 
     void World::query_fill_changed(std::uint32_t archetype, std::uint32_t column)
     {
+        if (!impl_->any_track_changed_)
+        {
+            return;
+        }
+
+        const std::vector<ComponentTypeId>& signature = impl_->store_.signature(archetype);
+
+        if (column >= signature.size() || !impl_->tracks_changed(signature[column]))
+        {
+            return;
+        }
+
         impl_->store_.fill_column(archetype, column, detail::EColumnMark::Changed);
     }
 

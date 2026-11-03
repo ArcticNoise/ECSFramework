@@ -1301,7 +1301,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 **Files:** `include/ecs/Changed.hpp`, `include/ecs/Added.hpp`, `src/chunk.hpp`, `src/chunk.cpp`, `src/archetype.hpp`, `src/archetype.cpp`, `src/world_query.cpp`, `tests/test_query_terms.cpp`
 
-**Contract:** per-column bitsets outside `chunk_bytes` (one bit per row), set on add vs mutable access, copied with the row on swap-remove and with column ranges on archetype moves and OneFrame range strips, cleared once at the end of a successful `update`. 1 vs N `state_hash` matches.
+**Contract:** per-column bitsets outside `chunk_bytes` (one bit per row). `build()` tracks every component type the program instantiates as `Changed<T>` or `Added<T>`; a later resolved query tracks a type `build()` missed. Marks are recorded only after that moment and are not backfilled. Untracked types skip bit fills and move-time copies. The flag is checked once per structural call or archetype fill, not per row. Tracked bits are copied with the row on swap-remove and with column ranges on archetype moves and OneFrame range strips, and cleared once at the end of a successful `update`. 1 vs N `state_hash` matches.
 
 - [x] Failing tests, then implementation, then green.
 

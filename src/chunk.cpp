@@ -172,7 +172,8 @@ namespace ecs::detail
 {
     Chunk::Chunk(std::uint32_t chunk_bytes,
                  const ComponentInfo* components,
-                 std::size_t component_count)
+                 std::size_t component_count,
+                 bool with_marks)
     {
         const ComponentInfo* comps = component_count == 0 ? nullptr : components;
         const std::uint32_t cap = find_capacity(chunk_bytes, comps, component_count);
@@ -213,13 +214,10 @@ namespace ecs::detail
             sizes_[i] = components[i].size;
         }
 
-        flag_bytes_ = capacity_ == 0 ? 0u : (capacity_ + 7u) / 8u;
-        const std::size_t mark_bytes = static_cast<std::size_t>(flag_bytes_) * component_count;
-        changed_bits_.assign(mark_bytes, 0);
-        added_bits_.assign(mark_bytes, 0);
-        changed_live_.assign(component_count, 0);
-        added_live_.assign(component_count, 0);
-        changed_filled_.assign(component_count, 0);
+        if (with_marks)
+        {
+            allocate_marks();
+        }
     }
 
     std::uint32_t Chunk::capacity() const
@@ -240,7 +238,7 @@ namespace ecs::detail
         return row;
     }
 
-    void Chunk::erase_swap(std::uint32_t row)
+    void Chunk::erase_swap_unmarked(std::uint32_t row)
     {
         if (row >= count_)
         {
@@ -267,20 +265,55 @@ namespace ecs::detail
                             bytes + static_cast<std::size_t>(last) * size,
                             size);
             }
-
-            if (marks_live())
-            {
-                move_mark_row(last, row);
-            }
         }
-        else if (marks_live())
+
+        --count_;
+    }
+
+    void Chunk::erase_swap(std::uint32_t row, bool touch_marks)
+    {
+        if (!touch_marks || !marks_live())
+        {
+            erase_swap_unmarked(row);
+            return;
+        }
+
+        if (row >= count_)
+        {
+            return;
+        }
+
+        const std::uint32_t last = count_ - 1;
+
+        if (row != last)
+        {
+            entities_[row] = entities_[last];
+
+            for (std::size_t i = 0; i < columns_.size(); ++i)
+            {
+                auto* bytes = static_cast<std::byte*>(columns_[i]);
+                const std::uint32_t size = sizes_[i];
+
+                if (size == 0)
+                {
+                    continue;
+                }
+
+                std::memcpy(bytes + static_cast<std::size_t>(row) * size,
+                            bytes + static_cast<std::size_t>(last) * size,
+                            size);
+            }
+
+            move_mark_row(last, row);
+        }
+        else
         {
             clear_mark_row(row);
         }
 
         --count_;
 
-        if (count_ == 0 && marks_live())
+        if (count_ == 0)
         {
             clear_marks();
         }
@@ -425,7 +458,7 @@ namespace ecs::detail
 
     void Chunk::clear_mark_span(std::uint32_t begin, std::uint32_t end)
     {
-        if (begin >= end || flag_bytes_ == 0)
+        if (marks_ == nullptr || begin >= end)
         {
             return;
         }
@@ -434,12 +467,12 @@ namespace ecs::detail
 
         for (std::uint32_t column = 0; column < columns; ++column)
         {
-            if (changed_live_[column] != 0)
+            if (marks_->changed_live[column] != 0)
             {
                 clear_bit_span(column_bits(EColumnMark::Changed, column), begin, end);
             }
 
-            if (added_live_[column] != 0)
+            if (marks_->added_live[column] != 0)
             {
                 clear_bit_span(column_bits(EColumnMark::Added, column), begin, end);
             }
@@ -454,12 +487,13 @@ namespace ecs::detail
                                 std::uint32_t dst_local,
                                 EColumnMark mark) const
     {
-        if (count == 0 || flag_bytes_ == 0 || dst.flag_bytes_ == 0 ||
-            src_column >= columns_.size() || dst_column >= dst.columns_.size() ||
-            !column_live(mark, src_column))
+        if (marks_ == nullptr || count == 0 || src_column >= columns_.size() ||
+            dst_column >= dst.columns_.size() || !column_live(mark, src_column))
         {
             return;
         }
+
+        dst.allocate_marks();
 
         copy_bit_span(column_bits(mark, src_column),
                       src_local,
@@ -468,9 +502,10 @@ namespace ecs::detail
                       count);
         dst.live_flags(mark)[dst_column] = 1;
 
-        if (mark == EColumnMark::Changed && dst_column < dst.changed_filled_.size())
+        if (mark == EColumnMark::Changed && dst.marks_ != nullptr &&
+            dst_column < dst.marks_->changed_filled.size())
         {
-            dst.changed_filled_[dst_column] = 0;
+            dst.marks_->changed_filled[dst_column] = 0;
         }
     }
 
@@ -493,18 +528,27 @@ namespace ecs::detail
 
     void Chunk::clear_marks()
     {
-        if (!changed_bits_.empty())
+        if (marks_ == nullptr)
         {
-            std::memset(changed_bits_.data(), 0, changed_bits_.size());
+            return;
         }
 
-        if (!added_bits_.empty())
+        if (!marks_->changed_bits.empty())
         {
-            std::memset(added_bits_.data(), 0, added_bits_.size());
+            std::memset(marks_->changed_bits.data(), 0, marks_->changed_bits.size());
         }
 
-        std::fill(changed_live_.begin(), changed_live_.end(), static_cast<std::uint8_t>(0));
-        std::fill(added_live_.begin(), added_live_.end(), static_cast<std::uint8_t>(0));
-        std::fill(changed_filled_.begin(), changed_filled_.end(), 0u);
+        if (!marks_->added_bits.empty())
+        {
+            std::memset(marks_->added_bits.data(), 0, marks_->added_bits.size());
+        }
+
+        std::fill(marks_->changed_live.begin(),
+                  marks_->changed_live.end(),
+                  static_cast<std::uint8_t>(0));
+        std::fill(marks_->added_live.begin(),
+                  marks_->added_live.end(),
+                  static_cast<std::uint8_t>(0));
+        std::fill(marks_->changed_filled.begin(), marks_->changed_filled.end(), 0u);
     }
 } // namespace ecs::detail

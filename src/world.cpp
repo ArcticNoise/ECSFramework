@@ -1,5 +1,21 @@
 #include "world_impl.hpp"
 
+namespace
+{
+    struct MarkInterest
+    {
+        const void* key = nullptr;
+        bool changed = false;
+        bool added = false;
+    };
+
+    std::vector<MarkInterest>& mark_interests()
+    {
+        static std::vector<MarkInterest> interests;
+        return interests;
+    }
+} // namespace
+
 namespace ecs
 {
     thread_local const World* World::t_running_world = nullptr;
@@ -140,6 +156,62 @@ namespace ecs
     World& World::operator=(World&&) noexcept = default;
     World::~World() = default;
 
+    void World::note_mark_interest(const void* key, bool changed, bool added)
+    {
+        if (key == nullptr)
+        {
+            return;
+        }
+
+        std::vector<MarkInterest>& interests = mark_interests();
+
+        for (MarkInterest& interest : interests)
+        {
+            if (interest.key == key)
+            {
+                interest.changed = interest.changed || changed;
+                interest.added = interest.added || added;
+                return;
+            }
+        }
+
+        interests.push_back(MarkInterest{key, changed, added});
+    }
+
+    void World::note_resolved_changed(ComponentTypeId id) const
+    {
+        impl_->note_track_changed(id);
+    }
+
+    void World::note_resolved_added(ComponentTypeId id) const
+    {
+        impl_->note_track_added(id);
+    }
+
+    void World::apply_mark_interest()
+    {
+        for (const MarkInterest& interest : mark_interests())
+        {
+            const Result<detail::ComponentRegistry::TypeInfo> info =
+                impl_->components_.type_info(interest.key);
+
+            if (!info.has_value())
+            {
+                continue;
+            }
+
+            if (interest.changed)
+            {
+                impl_->note_track_changed(info.value().id);
+            }
+
+            if (interest.added)
+            {
+                impl_->note_track_added(info.value().id);
+            }
+        }
+    }
+
     EStatus World::build()
     {
         impl_->last_error_.clear();
@@ -150,6 +222,7 @@ namespace ecs
             return s;
         }
 
+        apply_mark_interest();
         impl_->refresh_store_infos();
         impl_->refresh_singletons();
 

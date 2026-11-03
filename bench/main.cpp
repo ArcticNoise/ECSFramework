@@ -39,6 +39,14 @@ struct BenchHit
 };
 ECS_COMPONENT_ONEFRAME(BenchHit);
 
+struct BenchDelta
+{
+    float x;
+    float y;
+    float z;
+};
+ECS_COMPONENT(BenchDelta);
+
 namespace
 {
     constexpr int kRounds = 8;
@@ -221,19 +229,18 @@ namespace
         g_pair = &pair;
 
         static ecs::World changed = make_world();
-        static_cast<void>(changed.register_component<BenchPosition>());
+        static_cast<void>(changed.register_component<BenchDelta>());
         static_cast<void>(changed.build());
 
         for (int i = 0; i < kPlainEntities; ++i)
         {
             const ecs::Entity entity = changed.create();
-            static_cast<void>(
-                changed.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
+            static_cast<void>(changed.add<BenchDelta>(entity, {static_cast<float>(i), 1.f, 2.f}));
 
             if ((i % 2) == 0)
             {
                 static_cast<void>(
-                    changed.set<BenchPosition>(entity, {static_cast<float>(i) + 1.f, 1.f, 2.f}));
+                    changed.set<BenchDelta>(entity, {static_cast<float>(i) + 1.f, 1.f, 2.f}));
             }
         }
 
@@ -291,8 +298,8 @@ namespace
 
     void run_changed()
     {
-        g_changed->query<ecs::Changed<BenchPosition>>().each(
-            [](ecs::Entity, BenchPosition& position)
+        g_changed->query<ecs::Changed<BenchDelta>>().each(
+            [](ecs::Entity, BenchDelta& position)
             {
                 position.x += 1.f;
             });

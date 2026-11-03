@@ -39,6 +39,12 @@ struct ModelO2
 };
 ECS_COMPONENT_ONEFRAME(ModelO2);
 
+struct ModelU
+{
+    int v;
+};
+ECS_COMPONENT(ModelU);
+
 namespace
 {
     constexpr int kComponentCount = 5;
@@ -327,10 +333,21 @@ namespace
         world.register_component<ModelC2>();
         world.register_component<ModelO1>();
         world.register_component<ModelO2>();
+        world.register_component<ModelU>();
         world.register_system<ModelWriter>();
         ASSERT_TRUE(world.observer<ecs::OnRemoved<ModelO1>>(&on_strip<ModelO1>).has_value());
         ASSERT_TRUE(world.observer<ecs::OnRemoved<ModelO2>>(&on_strip<ModelO2>).has_value());
         ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+        static_cast<void>(world.query<ecs::Changed<const ModelC0>>().count());
+        static_cast<void>(world.query<ecs::Added<const ModelC0>>().count());
+        static_cast<void>(world.query<ecs::Changed<const ModelC1>>().count());
+        static_cast<void>(world.query<ecs::Added<const ModelC1>>().count());
+        static_cast<void>(world.query<ecs::Changed<const ModelC2>>().count());
+        static_cast<void>(world.query<ecs::Added<const ModelC2>>().count());
+        static_cast<void>(world.query<ecs::Changed<const ModelO1>>().count());
+        static_cast<void>(world.query<ecs::Added<const ModelO1>>().count());
+        static_cast<void>(world.query<ecs::Changed<const ModelO2>>().count());
+        static_cast<void>(world.query<ecs::Added<const ModelO2>>().count());
         std::vector<ecs::Entity> live;
 
         for (state.frame = 0; state.frame < frames && state.fails == 0; ++state.frame)
@@ -364,6 +381,11 @@ namespace
                             row.has[component] = true;
                             row.added[component] = true;
                         }
+                    }
+
+                    if ((entity.index % 2u) == 0u)
+                    {
+                        ASSERT_EQ(world.add<ModelU>(entity, {1}), ecs::EStatus::Ok);
                     }
 
                     state.model[entity] = row;
@@ -561,4 +583,42 @@ TEST(MarkModel, MoreSeedsMatchReference)
     run_model(2, 1, 2, 80);
     run_model(2, 4, 2, 80);
     run_model(3, 1, 2, 80);
+}
+
+TEST(MarkModel, UntrackedColumnKeepsTrackedMarks)
+{
+    ecs::World world;
+    world.register_component<ModelU>();
+    world.register_component<ModelC0>();
+    world.register_component<ModelC1>();
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::Entity first = world.create();
+    const ecs::Entity second = world.create();
+    ASSERT_EQ(world.add<ModelC0>(first, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<ModelU>(first, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<ModelC1>(first, {1}), ecs::EStatus::Ok);
+    ASSERT_NE(world.get_mut<ModelC0>(first), nullptr);
+    ASSERT_EQ(world.add<ModelC0>(second, {2}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<ModelU>(second, {2}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<ModelC1>(second, {2}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.remove<ModelC0>(first), ecs::EStatus::Ok);
+    EXPECT_EQ(world.query<ecs::Added<const ModelC0>>().count(), 1u);
+    EXPECT_EQ(world.query<ecs::Changed<const ModelC0>>().count(), 0u);
+    EXPECT_EQ(world.query<ecs::Added<const ModelC1>>().count(), 2u);
+    EXPECT_EQ(world.query<ecs::Changed<const ModelC1>>().count(), 0u);
+    int changed_hits = 0;
+    world.query<ecs::Changed<const ModelC0>>().each(
+        [&](ecs::Entity, const ModelC0&)
+        {
+            ++changed_hits;
+        });
+    EXPECT_EQ(changed_hits, 0);
+    ASSERT_EQ(world.remove<ModelU>(second), ecs::EStatus::Ok);
+    EXPECT_EQ(world.query<ecs::Added<const ModelC0>>().count(), 1u);
+    EXPECT_EQ(world.query<ecs::Added<const ModelC1>>().count(), 2u);
+    world.query<ecs::Added<const ModelC0>>().each(
+        [&](ecs::Entity entity, const ModelC0&)
+        {
+            EXPECT_EQ(entity, second);
+        });
 }

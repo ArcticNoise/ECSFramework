@@ -531,6 +531,9 @@ TEST(QueryTerms, AddedSurvivesMoveOntoLowerColumn)
     world.register_component<MarkB>();
     world.register_component<MarkC>();
     world.build();
+    EXPECT_EQ(world.query<ecs::Added<const MarkA>>().count(), 0u);
+    EXPECT_EQ(world.query<ecs::Added<const MarkB>>().count(), 0u);
+    EXPECT_EQ(world.query<ecs::Added<const MarkC>>().count(), 0u);
     const ecs::Entity entity = world.create();
     ASSERT_EQ(world.add<MarkB>(entity, {1}), ecs::EStatus::Ok);
     ASSERT_EQ(world.add<MarkC>(entity, {1}), ecs::EStatus::Ok);
@@ -546,6 +549,9 @@ TEST(QueryTerms, ChangedDoesNotLeakOntoSwappedRow)
     world.register_component<MarkB>();
     world.register_component<MarkC>();
     world.build();
+    EXPECT_EQ(world.query<ecs::Changed<const MarkC>>().count(), 0u);
+    EXPECT_EQ(world.query<ecs::Added<const MarkB>>().count(), 0u);
+    EXPECT_EQ(world.query<ecs::Added<const MarkC>>().count(), 0u);
     const ecs::Entity first = world.create();
     const ecs::Entity second = world.create();
     ASSERT_EQ(world.add<MarkB>(first, {1}), ecs::EStatus::Ok);

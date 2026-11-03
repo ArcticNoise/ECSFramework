@@ -827,6 +827,54 @@ namespace ecs
         std::vector<std::pair<Entity, Entity>> pending_realized_;
         mutable std::string last_error_;
         mutable EStatus last_status_ = EStatus::Ok;
+        mutable std::vector<std::uint8_t> track_changed_;
+        mutable std::vector<std::uint8_t> track_added_;
+        mutable bool any_track_changed_ = false;
+        mutable bool any_track_added_ = false;
+
+        void note_track_changed(ComponentTypeId id) const
+        {
+            if (track_changed_.size() <= id)
+            {
+                track_changed_.resize(static_cast<std::size_t>(id) + 1u, 0);
+            }
+
+            if (track_changed_[id] != 0)
+            {
+                return;
+            }
+
+            track_changed_[id] = 1;
+            any_track_changed_ = true;
+            store_.request_mark_storage();
+        }
+
+        void note_track_added(ComponentTypeId id) const
+        {
+            if (track_added_.size() <= id)
+            {
+                track_added_.resize(static_cast<std::size_t>(id) + 1u, 0);
+            }
+
+            if (track_added_[id] != 0)
+            {
+                return;
+            }
+
+            track_added_[id] = 1;
+            any_track_added_ = true;
+            store_.request_mark_storage();
+        }
+
+        [[nodiscard]] bool tracks_changed(ComponentTypeId id) const
+        {
+            return any_track_changed_ && id < track_changed_.size() && track_changed_[id] != 0;
+        }
+
+        [[nodiscard]] bool tracks_added(ComponentTypeId id) const
+        {
+            return any_track_added_ && id < track_added_.size() && track_added_[id] != 0;
+        }
         FrameIndex frame_ = 0;
         float dt_ = 0.f;
         bool built_ = false;
