@@ -1,62 +1,13 @@
-#include "testing.hpp"
 #include "world_impl.hpp"
 
 namespace ecs {
-namespace {
 
-struct SystemJob {
-    World* world = nullptr;
-    void (*update)(void*, SystemContext&) = nullptr;
-    void* instance = nullptr;
-    detail::CommandBuffer* commands = nullptr;
-    std::vector<ModifiedMark>* modified = nullptr;
-    const ComponentTypeId* excludes = nullptr;
-    std::size_t exclude_count = 0;
-    float dt = 0.f;
-};
-
-} // namespace
-
-thread_local detail::CommandBuffer* t_commands = nullptr;
 thread_local const ComponentTypeId* t_query_excludes = nullptr;
 thread_local std::size_t t_query_exclude_count = 0;
 thread_local std::vector<ModifiedMark>* t_modified = nullptr;
 
-namespace {
-
-using RegisterDescFn =
-    Status (*)(World&, const char*, std::uint32_t, std::uint32_t, ComponentFlags);
-
-RegisterDescFn& erased_component_registrar() {
-    static RegisterDescFn fn = nullptr;
-    return fn;
-}
-
-} // namespace
-
 World::World(WorldConfig config)
-    : impl_(std::make_unique<Impl>(config)) {
-    // The private registrar is reachable from ecs::testing in this translation unit.
-    erased_component_registrar() = [](World& world,
-                                      const char* name,
-                                      std::uint32_t size,
-                                      std::uint32_t align,
-                                      ComponentFlags flags) {
-        return world.register_component_desc(name, size, align, flags);
-    };
-}
-
-namespace testing {
-
-Status register_component_desc(World& world, ComponentDesc desc) {
-    const RegisterDescFn fn = erased_component_registrar();
-    if (fn == nullptr) {
-        return Status::Internal;
-    }
-    return fn(world, desc.name, desc.size, desc.align, desc.flags);
-}
-
-} // namespace testing
+    : impl_(std::make_unique<Impl>(config)) {}
 
 World::World(World&&) noexcept = default;
 World& World::operator=(World&&) noexcept = default;
@@ -164,12 +115,12 @@ Status World::build() {
 }
 
 void World::run_system_job(void* user) {
-    auto* job = static_cast<SystemJob*>(user);
+    auto* job = static_cast<Impl::SystemJob*>(user);
     if (job == nullptr || job->world == nullptr || job->commands == nullptr) {
         return;
     }
     job->commands->clear();
-    t_commands = job->commands;
+    Impl::t_commands = job->commands;
     t_modified = job->modified;
     t_query_excludes = job->excludes;
     t_query_exclude_count = job->exclude_count;
@@ -183,7 +134,7 @@ void World::run_system_job(void* user) {
     t_query_excludes = nullptr;
     t_query_exclude_count = 0;
     t_modified = nullptr;
-    t_commands = nullptr;
+    Impl::t_commands = nullptr;
 }
 
 Status World::update(float dt) {
@@ -202,7 +153,7 @@ Status World::update(float dt) {
     }
     const std::uint32_t threads = impl_->resolved_threads();
     for (const auto& wave : impl_->scheduler_.waves()) {
-        std::vector<SystemJob> jobs(wave.systems.size());
+        std::vector<Impl::SystemJob> jobs(wave.systems.size());
         for (std::size_t i = 0; i < wave.systems.size(); ++i) {
             Impl::SystemRecord& rec = impl_->systems_[wave.systems[i].index];
             rec.commands.clear();
@@ -228,7 +179,7 @@ Status World::update(float dt) {
         }
         const bool parallel = threads > 1 && wave.systems.size() > 1 && declared_access;
         if (!parallel) {
-            for (SystemJob& job : jobs) {
+            for (Impl::SystemJob& job : jobs) {
                 run_system_job(&job);
             }
         } else {
@@ -243,7 +194,7 @@ Status World::update(float dt) {
             impl_->thread_pool_->run(tasks.data(), tasks.size());
         }
 
-        t_commands = nullptr;
+        Impl::t_commands = nullptr;
         impl_->current_commands_ = nullptr;
         ++impl_->defer_observer_drain_;
         for (const auto& entry : wave.systems) {

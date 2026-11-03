@@ -60,13 +60,12 @@ Entity World::resolve_pending(Entity entity) const {
     return entity;
 }
 
-Status World::context_add(void* commands,
+Status World::context_add(Commands* commands,
                           Entity entity,
                           const void* type_key,
                           const void* bytes,
                           std::uint32_t size) {
-    auto* buf = static_cast<detail::CommandBuffer*>(commands);
-    if (buf == nullptr) {
+    if (commands == nullptr) {
         return Status::Internal;
     }
     if (entity.is_null()) {
@@ -80,13 +79,12 @@ Status World::context_add(void* commands,
     if (impl_->stripping_ && impl_->is_one_frame(id)) {
         return Status::Internal;
     }
-    buf->add(entity, id, bytes, size);
+    commands->add(entity, id, bytes, size);
     return Status::Ok;
 }
 
-Status World::context_remove(void* commands, Entity entity, const void* type_key) {
-    auto* buf = static_cast<detail::CommandBuffer*>(commands);
-    if (buf == nullptr) {
+Status World::context_remove(Commands* commands, Entity entity, const void* type_key) {
+    if (commands == nullptr) {
         return Status::Internal;
     }
     if (entity.is_null()) {
@@ -97,7 +95,7 @@ Status World::context_remove(void* commands, Entity entity, const void* type_key
     if (!impl_->resolve_regular(type_key, id, status)) {
         return status;
     }
-    buf->remove(entity, id);
+    commands->remove(entity, id);
     return Status::Ok;
 }
 
@@ -134,17 +132,16 @@ void World::CommandSink::note_pending(Entity pending, Entity real) {
     world_->note_pending(pending, real);
 }
 
-Status World::play_commands(void* commands) {
-    auto* buf = static_cast<detail::CommandBuffer*>(commands);
-    if (buf == nullptr) {
+Status World::play_commands(Commands* commands) {
+    if (commands == nullptr) {
         return Status::Internal;
     }
     CommandSink sink{*this};
-    return buf->playback(sink);
+    return commands->playback(sink);
 }
 
 Entity World::create() {
-    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+    if (Commands* buf = Impl::active_commands(impl_->current_commands_)) {
         return buf->create(*this);
     }
     const Entity e = impl_->pool_.create();
@@ -157,7 +154,7 @@ Entity World::create() {
 }
 
 Status World::destroy(Entity entity) {
-    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+    if (Commands* buf = Impl::active_commands(impl_->current_commands_)) {
         if (entity.is_null()) {
             return Status::InvalidEntity;
         }

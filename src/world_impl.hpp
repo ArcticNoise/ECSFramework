@@ -29,14 +29,9 @@ struct ModifiedMark {
     ComponentTypeId type = 0;
 };
 
-extern thread_local detail::CommandBuffer* t_commands;
 extern thread_local const ComponentTypeId* t_query_excludes;
 extern thread_local std::size_t t_query_exclude_count;
 extern thread_local std::vector<ModifiedMark>* t_modified;
-
-inline detail::CommandBuffer* active_commands(detail::CommandBuffer* fallback) {
-    return t_commands != nullptr ? t_commands : fallback;
-}
 
 class World::Impl {
 public:
@@ -251,9 +246,26 @@ public:
         std::vector<ComponentTypeId> writes;
         std::vector<ComponentTypeId> reads;
         std::vector<ComponentTypeId> excludes;
-        detail::CommandBuffer commands;
+        Commands commands;
         std::vector<ModifiedMark> modified;
     };
+
+    struct SystemJob {
+        World* world = nullptr;
+        void (*update)(void*, SystemContext&) = nullptr;
+        void* instance = nullptr;
+        Commands* commands = nullptr;
+        std::vector<ModifiedMark>* modified = nullptr;
+        const ComponentTypeId* excludes = nullptr;
+        std::size_t exclude_count = 0;
+        float dt = 0.f;
+    };
+
+    static inline thread_local Commands* t_commands = nullptr;
+
+    static Commands* active_commands(Commands* fallback) {
+        return t_commands != nullptr ? t_commands : fallback;
+    }
 
     void refresh_store_infos() {
         std::vector<detail::ComponentInfo> infos;
@@ -531,8 +543,8 @@ public:
     std::vector<SingletonSlot> singletons_;
     std::vector<SystemRecord> systems_;
     detail::Scheduler scheduler_;
-    detail::CommandBuffer commands_;
-    detail::CommandBuffer* current_commands_ = nullptr;
+    Commands commands_;
+    Commands* current_commands_ = nullptr;
     std::unique_ptr<detail::ThreadPool> thread_pool_;
     mutable std::mutex query_cache_mutex_;
     std::mutex entity_mutex_;
@@ -548,7 +560,7 @@ public:
     std::vector<ModifiedMark> modified_;
     std::vector<Entity> pending_destroy_;
     std::vector<Entity> destroy_batch_;
-    detail::CommandBuffer observer_commands_;
+    Commands observer_commands_;
     int defer_observer_drain_ = 0;
     bool in_update_ = false;
     bool draining_ = false;

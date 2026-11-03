@@ -124,7 +124,7 @@ Status World::drain_observers() {
                 impl_->fire(ev.kind, ev.entity, ev.type, bytes);
             }
             impl_->current_commands_ = nullptr;
-            t_commands = nullptr;
+            Impl::t_commands = nullptr;
 
             for (Entity e : impl_->destroy_batch_) {
                 if (impl_->pool_.alive(e)) {
@@ -192,7 +192,7 @@ Status World::drain_observers() {
                 impl_->fire(ObserverKind::Modified, e, m.type, ptr);
             }
             impl_->current_commands_ = nullptr;
-            t_commands = nullptr;
+            Impl::t_commands = nullptr;
             impl_->store_.clear_all_dirty();
 
             if (st != Status::Ok) {
@@ -204,7 +204,7 @@ Status World::drain_observers() {
         }
 
         if (have_commands) {
-            t_commands = nullptr;
+            Impl::t_commands = nullptr;
             impl_->current_commands_ = nullptr;
             static_cast<void>(play_commands(&impl_->observer_commands_));
             impl_->observer_commands_.clear();

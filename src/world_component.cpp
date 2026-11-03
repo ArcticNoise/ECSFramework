@@ -3,7 +3,7 @@
 namespace ecs {
 
 Status World::add_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size) {
-    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+    if (Commands* buf = Impl::active_commands(impl_->current_commands_)) {
         return context_add(buf, entity, type_key, bytes, size);
     }
     entity = resolve_pending(entity);
@@ -54,7 +54,7 @@ Status World::apply_add(Entity entity,
 }
 
 Status World::set_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size) {
-    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+    if (Commands* buf = Impl::active_commands(impl_->current_commands_)) {
         if (entity.is_null()) {
             return Status::InvalidEntity;
         }
@@ -102,7 +102,7 @@ Status World::set_impl(Entity entity, const void* type_key, const void* bytes, s
 }
 
 Status World::remove_impl(Entity entity, const void* type_key) {
-    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+    if (Commands* buf = Impl::active_commands(impl_->current_commands_)) {
         return context_remove(buf, entity, type_key);
     }
     entity = resolve_pending(entity);
@@ -190,7 +190,7 @@ Status World::set_singleton_impl(const void* type_key, const void* bytes, std::u
     if (!impl_->resolve_singleton(type_key, id, status)) {
         return status;
     }
-    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+    if (Commands* buf = Impl::active_commands(impl_->current_commands_)) {
         if (impl_->stripping_ && impl_->is_one_frame(id) &&
             (id >= impl_->singletons_.size() || !impl_->singletons_[id].present)) {
             return Status::Internal;
@@ -239,7 +239,7 @@ Status World::remove_singleton_impl(const void* type_key) {
     if (!impl_->resolve_singleton(type_key, id, status)) {
         return status;
     }
-    if (detail::CommandBuffer* buf = active_commands(impl_->current_commands_)) {
+    if (Commands* buf = Impl::active_commands(impl_->current_commands_)) {
         buf->remove_singleton(id);
         return Status::Ok;
     }
