@@ -1342,6 +1342,17 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | System enable | 21 |
 | Optional / Changed / Added / each | 22, 23, 24 |
 | Benchmark | 25 |
+| Relationships | 26 |
+
+---
+
+### Task 26: Entity relationships
+
+**Files:** `include/ecs/ERelationCleanup.hpp`, `include/ecs/ERelationFlags.hpp`, `include/ecs/RelationTraits.hpp`, `include/ecs/OnRelationAdded.hpp`, `include/ecs/OnRelationRemoved.hpp`, `include/ecs/OnRelationModified.hpp`, `include/ecs/macros.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/CommandSink.hpp`, `src/relation_store.hpp`, `src/relation_store.cpp`, `src/world_relation.cpp`, `src/command_buffer.hpp`, `src/command_buffer.cpp`, `tests/test_relations.cpp`, `tests/test_relation_model.cpp`
+
+**Contract:** `docs/design.md` Relationships. Pairs are not archetype columns. `RemoveLink` drops pairs when the target is destroyed. `DestroySource` destroys sources. No dangling ids. Command buffer, observers, Added/Changed side lists, cross-world rejection, and 1 vs N `state_hash`. Worlds that never register a relation do not touch `each` / `add` / `remove` / OneFrame.
+
+- [ ] Failing tests, then implementation, then green. The model test checks cleanup against an oracle over many seeds. The thread test compares `state_hash` at 1 and N.
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |

@@ -21,7 +21,7 @@ Standalone deterministic C++ ECS library, shipped as a CMake package. This file 
 - Reflection of arbitrary user structs beyond the component/system registry.
 - SIMD kernels inside the framework (chunk alignment is prepared for callers that vectorize their own systems).
 - Job-graph API beyond the system scheduler.
-- Hierarchical transforms, physics, or any domain simulation module.
+- Physics, or any domain simulation module. Entity-to-entity relationships are part of the framework (see Relationships). A transform hierarchy is not.
 
 ## Tech stack
 
@@ -321,7 +321,7 @@ public:
 };
 ```
 
-`state_hash()` exists for tests and regression checks. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`.
+`state_hash()` exists for tests and regression checks. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`. Relation pairs are fed after singletons only when at least one pair exists: relation id ascending, then source `Entity`, then target `Entity`. A world that has never registered a relation, or has registered relations but stores no pairs, feeds no extra bytes. Prefab definitions are not part of the hash. Change-filter marks are not part of the hash.
 
 ## Queries
 
@@ -476,6 +476,87 @@ Outside `update()`, structural ops apply immediately and fire observers immediat
 
 Playback still runs every recorded command. `last_status()` / `last_error()` report the first command that did not return `Ok`. `last_error()` is the enumerator name (`"InvalidEntity"`). Example: `destroy(e)` then `add<Q>(e)` inside `each` both return `Ok` while deferred; after the flush `e` is dead, `Q` was not added, and `last_status()` is `InvalidEntity`.
 
+`add_relation` / `remove_relation` are recorded the same way as `add` / `remove`. Playback remaps pending entities on both ends. A relation command does not run until playback, so a later `destroy` in the same buffer still sees the pair and applies cleanup then. Relation observers run when the pair is applied, before the wave's component-observer drain. Structural calls made from a relation observer during `update` are recorded on the observer command buffer and play in that drain.
+
+## Relationships
+
+A relation is a pair `(source, R, target)`: both ends are entities, `R` is a trivially copyable and trivially destructible type. The pair is not an archetype column. `each`, component `add` / `remove`, and the OneFrame strip do not consult relation storage. The storage is allocated on the first `register_relation`. A world that never registers one keeps a null store.
+
+```cpp
+enum class ERelationCleanup : std::uint8_t {
+    RemoveLink = 0,    // destroying the target drops pairs that point at it
+    DestroySource = 1, // destroying the target destroys each source (ChildOf)
+};
+
+enum class ERelationFlags : std::uint8_t {
+    None = 0,
+    Exclusive = 1 << 0, // at most one target per source
+};
+
+template <typename T>
+struct RelationTraits {
+    static constexpr const char* name();
+    static constexpr ERelationCleanup cleanup();
+    static constexpr ERelationFlags flags();
+};
+```
+
+```cpp
+ECS_RELATION(Likes);       // RemoveLink, not exclusive
+ECS_RELATION_CHILD(ChildOf); // Exclusive and DestroySource
+ECS_RELATION_EX(Type, ecs::ERelationCleanup::RemoveLink, ecs::ERelationFlags::None);
+```
+
+The macro specializes `RelationTraits` and `static_assert`s trivial copy and destruction. It does not register the type.
+
+```cpp
+world.register_relation<ChildOf>(); // before build(); after build → WorldNotBuilt
+world.add_relation<ChildOf>(child, parent);
+world.remove_relation<ChildOf>(child, parent);
+bool linked = world.has_relation<ChildOf>(child, parent);
+Entity parent_of = world.relation_target<ChildOf>(child); // lowest target, or null
+world.each_relation<ChildOf>([](Entity source, Entity target) {});
+world.each_relation_to<ChildOf>(parent, [](Entity source) {});
+world.each_relation_from<ChildOf>(child, [](Entity target) {});
+```
+
+`register_relation` assigns dense ids at `build()` by sorting relation names lexicographically. Those ids are not `ComponentTypeId`s and do not shift component ids. Duplicate type or duplicate name → `DuplicateRegistration`. The name `"UNREGISTERED"` → `InvalidComponent`. Cap is 65535 types.
+
+Rules:
+
+- Both ends must be alive. Null or stale → `InvalidEntity`. A source may link to itself.
+- Pairs and walks are ordered by `Entity` (`operator<`): source, then target. `each_relation_to` walks sources in that order. `relation_target` returns the first target, or `kNullEntity`.
+- A duplicate pair → `AlreadyExists`.
+- `Exclusive`: a second target replaces the first. The old pair is removed, then the new pair is inserted.
+- `add_relation` / `remove_relation` / the matching `SystemContext` methods defer inside `update` and inside `query().each`, like structural component edits. In-wave reads see the pre-wave graph. Two systems may record relation commands in one wave; playback merges buffers in `SystemId` order. Relation types are not scheduler accesses, so they add no conflict edge and no branch to component `add` / `remove`.
+- A running system that mutates relations on another `World` gets `AccessConflict` (`"<SystemName> cross-world"`) and does not write the other store. Reads (`has_relation`, `relation_target`, `each_relation*`) may read another world.
+
+Cleanup runs when `destroy` is applied (immediately, or when a deferred destroy plays). It runs even when the entity has no component `OnRemoved` observers.
+
+1. Snapshot sources of each `DestroySource` relation whose target is the dying entity, ordered by relation id, then source `Entity`. Destroy each source that is still alive and not already on this destroy stack (depth-first). A cycle does not loop: an entity already on the stack is skipped, then its pairs are still removed by the outer destroy.
+2. Remove every remaining pair that touches the entity, relation id ascending. Outgoing pairs (this entity is source) come before incoming pairs. Within a direction, the other end is `Entity` ascending. Each removal can fire `OnRelationRemoved`.
+3. Then the existing component `OnRemoved` path runs. The entity is still alive through relation callbacks and component `OnRemoved`. The generation bumps after those callbacks, as for component destroy.
+
+After step 2 the entity id is not stored on any pair. A recycled index does not see the previous generation's links.
+
+Observers:
+
+```cpp
+world.observer<OnRelationAdded<ChildOf>>([](Entity source, Entity target) {});
+world.observer<OnRelationRemoved<ChildOf>>([](Entity source, Entity target) {});
+world.observer<OnRelationModified<ChildOf>>([](Entity source, Entity target) {});
+```
+
+`OnRelationAdded` fires for a new pair. An exclusive replace fires `OnRelationRemoved` for the old target, then `OnRelationModified` for the new target (not a second `OnRelationAdded`). Callbacks run in `observer()` order, same as component observers, and may enqueue structural commands. They must not register systems. A recursive storm of relation observers above 1'000'000 nested calls returns `Internal`.
+
+Changed / Added:
+
+Relation pairs are not archetype rows, so `query<Added<R>>` / `query<Changed<R>>` do not iterate them and the archetype mark bits are not allocated for `R`. The same interest list is used. Instantiating `Added<R>`, `Changed<R>`, `each_relation_added<R>`, or `each_relation_changed<R>` records interest. `build()` copies that onto the relation type. A later `each_relation_added<R>` / `each_relation_changed<R>` turns the flag on if `build()` already ran. Pairs added or exclusively replaced after the flag is on are marked; earlier pairs are not reconstructed.
+
+- `each_relation_added<R>` walks pairs inserted since the last successful clear, source then target, skipping a pair that has since been removed.
+- `each_relation_changed<R>` walks exclusive replaces the same way (the new pair). The insert path sets `Added` only. The replace path sets `Changed` only.
+- Both clear once at the end of a successful `update`, on the caller, after the OneFrame strip, and only when a relation store exists. A failed `update` leaves the marks, same as column marks. The clear is a null check on the store; it is not inside the OneFrame strip or the row loop.
+
 ## Registration ergonomics
 
 Layer 1 — always available, used by all unit tests:
@@ -505,8 +586,8 @@ struct MovementSystem {
 Layer 3 — codegen (`tools/codegen`):
 
 - CLI: `ecs_codegen --input a.hpp --input b.hpp --output register_all.cpp`.
-- Simple text scan (no C++ parser): `ECS_COMPONENT(` / `ECS_COMPONENT_EX(` / `ECS_COMPONENT_ONEFRAME(` / `ECS_COMPONENT_SINGLETON(` / `ECS_COMPONENT_ONEFRAME_SINGLETON(` / `ECS_SYSTEM_NAME(` / `ECS_SYSTEM(` / `struct Name` with `ecs_name`.
-- Output: a single `.cpp` with `ecs_register_all(ecs::World&)` that `#include`s scanned headers and registers every component then every system, each group in **lexicographic type-name order**. LF line endings.
+- Simple text scan (no C++ parser): `ECS_COMPONENT(` / `ECS_COMPONENT_EX(` / `ECS_COMPONENT_ONEFRAME(` / `ECS_COMPONENT_SINGLETON(` / `ECS_COMPONENT_ONEFRAME_SINGLETON(` / `ECS_RELATION(` / `ECS_RELATION_EX(` / `ECS_RELATION_CHILD(` / `ECS_SYSTEM_NAME(` / `ECS_SYSTEM(` / `struct Name` with `ecs_name`.
+- Output: a single `.cpp` with `ecs_register_all(ecs::World&)` that `#include`s scanned headers and registers every component, then every relation, then every system, each group in **lexicographic type-name order**. LF line endings. A header with no relation macros emits no `register_relation` lines.
 - Invoked from CMake: `ecs_generate_registration(TARGET t HEADERS ...)`.
 - The tool is deterministic: same inputs → byte-identical output.
 - Duplicate `--input` basenames (same `#include` spelling) are an error: non-zero exit; the message names both paths.
@@ -538,7 +619,7 @@ Static constructors in headers are forbidden as the only registration path.
      - Fire OnAdded/OnRemoved from that playback.
      - Fire OnModified from the modified marks of this wave's writes.
 3. Strip OneFrame (commands + observers).
-4. Clear `Added` and `Changed` marks.
+4. Clear `Added` and `Changed` marks, then relation Added/Changed marks when a relation store exists.
 5. `frame++`.
 
 Skip steps 3–5 when the frame stops early (`AccessConflict`, or an observer drain that returns `Internal`). A failed OneFrame strip returns before the clear and before `frame++`.
@@ -584,6 +665,12 @@ ecs/ObserverId.hpp           ObserverId, kNullObserver
 ecs/OnAdded.hpp              OnAdded
 ecs/OnModified.hpp           OnModified
 ecs/OnRemoved.hpp            OnRemoved
+ecs/ERelationCleanup.hpp     ERelationCleanup
+ecs/ERelationFlags.hpp       ERelationFlags, has_relation_flag
+ecs/RelationTraits.hpp       RelationTraits
+ecs/OnRelationAdded.hpp      OnRelationAdded
+ecs/OnRelationRemoved.hpp    OnRelationRemoved
+ecs/OnRelationModified.hpp   OnRelationModified
 ecs/World.hpp                World
 ecs/CommandSink.hpp          World::CommandSink
 ```
@@ -615,6 +702,7 @@ Every public API has tests. Required boundary classes:
 - Parallel: identical `state_hash` for `thread_count` 1, 2, 8 on a world with independent systems and with conflicting systems.
 - Observers: add, modify, remove, destroy-with-many-components, no false OnModified on add.
 - Deferred: add+remove same frame; destroy entity then add in same buffer (invalid).
+- Relations: query by target; `RemoveLink` drops pairs when the target dies; `DestroySource` destroys sources and does not leave a dangling id; exclusive replace; deferred `add_relation` then `destroy` in one buffer; 1 vs N `state_hash`.
 - Determinism: 100 repeated runs, same hash; hash independent of thread count.
 - `query.each` on empty world; exclude-only; write marks modified; read does not.
 
@@ -636,6 +724,7 @@ After the library is test-green, add a skill `ecs-framework` that teaches an age
 8. **Google Test only in tests.**
 9. **OneFrame stripped after Late** — values added during this `update()` stay visible through Late.
 10. **Codegen emits one sorted registration TU** — easy registration without static-init UB.
+11. **Relations live beside archetypes** — pair storage is allocated only after `register_relation`, so component iteration does not pay for an unused link graph. `DestroySource` is the parent/child cleanup; every other relation drops the pair.
 
 ## Alternatives considered
 
