@@ -74,7 +74,7 @@ TEST(ComponentRegistry, DuplicateRejected) {
 TEST(ComponentRegistry, UnregisteredTraitsRejected) {
     struct Ghost {
         int x;
-    }; // no ECS_COMPONENT
+    };
     ecs::World w;
     EXPECT_EQ(w.register_component<Ghost>(), ecs::Status::InvalidComponent);
 }
