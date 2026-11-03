@@ -27,6 +27,7 @@ vs_install() {
   to_unix "$install"
 }
 
+# C and C++ only. Markdown, CMake, and other text must not be passed to clang-format.
 is_cpp() {
   case "$1" in
     *.h|*.hh|*.hpp|*.hxx|*.inl|*.inc|*.ipp|*.cpp|*.cc|*.cxx|*.c++) return 0 ;;

@@ -2,6 +2,7 @@
 
 #include <ecs/entity.hpp>
 #include <ecs/status.hpp>
+#include <ecs/world.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -110,4 +111,7 @@ private:
 };
 
 } // namespace detail
+
+class World::Commands : public detail::CommandBuffer {};
+
 } // namespace ecs

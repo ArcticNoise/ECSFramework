@@ -23,7 +23,7 @@ world.build();
 world.update(dt);
 ```
 
-A system is a default-constructible type with `update(ecs::SystemContext&)`, a phase (`Early`, `Update`, or `Late`; default `Update`), and optional `DependsOn<...>`. Registration in this repository's tests is explicit `register_*`. Headers can also use `ECS_COMPONENT` / `ECS_SYSTEM`, and `ecs_generate_registration` can emit one sorted `ecs_register_all` translation unit.
+A system is a default-constructible type with `update(ecs::SystemContext&)`, a phase (`Early`, `Update`, or `Late`; default `Update`), and optional `DependsOn<...>`. Early is input, spawning, and structural setup. Update is the main simulation. Late is presentation, output, rendering-like consumers, and cleanup. Registration in this repository's tests is explicit `register_*`. Headers can also use `ECS_COMPONENT` / `ECS_SYSTEM`, and `ecs_generate_registration` can emit one sorted `ecs_register_all` translation unit.
 
 ## Build, test, install
 

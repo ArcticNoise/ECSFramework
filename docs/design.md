@@ -198,8 +198,8 @@ A singleton may also be OneFrame.
 
 Exists from the moment it is added until the end of the **current** `update()` (after all Late systems and their observers, before the frame index increments). Then it is removed:
 
-- Regular OneFrame: stripped from all entities, `OnRemove` fires, deterministic order: `ComponentTypeId` ascending, then entity index ascending.
-- Singleton OneFrame: destroyed, `OnRemove` fires in the same component-id order among OneFrame singletons.
+- Regular OneFrame: stripped from all entities, `OnRemoved` fires, deterministic order: `ComponentTypeId` ascending, then entity index ascending.
+- Singleton OneFrame: destroyed, `OnRemoved` fires in the same component-id order among OneFrame singletons.
 
 OneFrame components added **during** OneFrame cleanup are illegal (`Status::Internal` / assert): cleanup is not a user phase. Systems in Late may still add OneFrame components; they live until the end of **this** `update()`, not the next.
 
@@ -269,8 +269,6 @@ public:
     class CommandSink; // type-erased immediate mutations for command playback
 
     Status register_component<T>();
-    Status register_component_desc(const char* name, std::uint32_t size, std::uint32_t align,
-                                   ComponentFlags flags); // erased; name is interned and is the type key
     Status register_system<T>();          // T is a system type
     Result<ComponentTypeId> component_id<T>() const; // NotFound until build()
     Result<SystemId> system_id<T>() const;
@@ -359,6 +357,10 @@ Phase defaults to `Update`. Systems with no `update` method fail to compile.
 
 ### Phases
 
+- `Early`: input, spawning, and other structural setup.
+- `Update`: main simulation logic.
+- `Late`: presentation and output, rendering-like consumers, and cleanup.
+
 All Early systems complete (including their observers) before any Update system; all Update before any Late. Phase is a hard happens-before, stronger than `DependsOn`. A `DependsOn` edge from a Late system to an Early system is redundant and legal. A `DependsOn` from Early to Late is a cycle with the implicit phase edge and must error.
 
 ### Dependencies
@@ -381,7 +383,7 @@ Within a phase, systems are grouped into **waves**. A wave is a set of systems t
 - have all deps satisfied,
 - have **no access conflicts** with each other.
 
-Conflict: two systems conflict if they share a component type and at least one access is `Write` (including singleton write). Exclude is not an access. Observer systems that subscribe to `OnModified<T>` conflict with writers of T as if they read T; they run in a wave after those writers (implicit dep).
+Conflict: two systems conflict if they share a component type and at least one access is `Write` (including singleton write). Exclude is not an access. Observers are not systems and are not schedule nodes. After a wave's command buffers are merged, structural observers (`OnAdded` / `OnRemoved`) run, then `OnModified` for components that wave actually wrote.
 
 If two systems conflict and have **no** explicit `DependsOn` either way:
 
@@ -423,23 +425,18 @@ struct OnModified<T> {};
 struct OnRemoved<T> {};
 
 world.observer<OnAdded<Health>>([](Entity e, const Health& h) { /* ... */ });
+world.observer<OnModified<Health>>(/* [](Entity, const Health&) */);
+world.observer<OnRemoved<Health>>(/* [](Entity, const Health&) */);
 ```
 
-Observers may also be written as systems:
-
-```cpp
-struct OnHealthAdded {
-    using Trigger = OnAdded<Health>;
-    void update(ObserverContext& ctx); // ctx.each([](Entity, const Health&){})
-};
-```
+An observer is a callable registered with `World::observer<Event>` and invoked as `void(Entity, const T&)`.
 
 Rules:
 
 - `OnAdded`: after the structural add is applied, before the next wave. Payload is the new component (stored in a blob aligned to at least `max(16, alignof(T))`, so `alignas(32)` / `alignas(64)` types are safe).
 - `OnRemoved`: after remove is applied; payload is the last value. Entity is still `alive` during `OnRemoved` unless the trigger was `destroy` — then the entity is alive for the callback (generation not yet bumped from the observer's point of view: **decision: entity is still alive in OnRemoved; generation bumps after all OnRemoved for that destroy**). Destroy of an entity fires `OnRemoved` for every component it had, `ComponentTypeId` ascending.
 - `OnModified`: after the producing system/wave, before the next wave. Payload is the new value.
-- Observer callbacks are **serial**, ordered by observer registration id (assigned by sorting observer owner names, or insertion order for lambdas — lambdas get ids in the order `observer()` was called, which is part of the API sequence and therefore deterministic).
+- Observer callbacks are **serial**, in the order `observer()` was called. That order is part of the API sequence and therefore deterministic.
 - Observers must not register new systems. They may enqueue structural commands (deferred).
 - Recursive storms: an observer that adds a component fires nested `OnAdded` after the current observer list of this event type finishes, still in the same wave drain, with a loop ceiling (default 1'000'000) → `Internal` if exceeded.
 
@@ -530,9 +527,9 @@ ecs/config.hpp           Phase lives here; there is no ecs/phase.hpp
 ecs/macros.hpp
 ```
 
-No `ecs/detail/**` on the install interface. Including private headers is unsupported.
+No `ecs/detail/**` on the install interface, and public headers do not name `ecs::detail`. Deferred command storage stays in the library. `World`'s private playback and structural helpers take `World::Commands`, a private nested type defined only in `src/`. Including private headers is unsupported.
 
-**No `friend` classes.** Types collaborate through explicit APIs only: `Query` and `SystemContext` use `World`'s public methods; command playback goes through `World::CommandSink` (type-erased immediate mutations). Tests do not get a privileged back door into `World::Impl`. Capacity of the component registry is tested on `ComponentRegistry` itself (`testing_pad_to` + `register_type`). Stress tests mint many types with `World::register_component_desc` (also wrapped as `ecs::testing::register_component_desc` in the non-installed `src/testing.hpp`).
+**No `friend` classes.** Types collaborate through explicit APIs only: `Query` and `SystemContext` use `World`'s public methods; command playback goes through `World::CommandSink` (type-erased immediate mutations). Tests do not get a privileged back door into `World::Impl`. Capacity of the component registry is tested on `ComponentRegistry` itself (`testing_pad_to` + `register_type`). Stress tests mint many types with `ecs::testing::register_component_desc(World&, ComponentDesc)` from the non-installed `src/testing.hpp`. `ComponentDesc = { name, size, align, flags }`. That function is not a `World` method and is not installed. It calls the private registrar through `World::TestAccess`, a nested class declared on `World` and defined only in that header. Defining `World::TestAccess` outside `src/testing.hpp` is unsupported.
 
 `SystemContext` is constructible as `SystemContext(World&, float dt)` and defers structural work the same way `World` does during `update` (active command buffer / thread-local), not by holding a `detail::CommandBuffer*`. Registration traits (`Reads` / `Writes` / `Excludes` / `DependsOn`) live next to `SystemTraits`, not inside `SystemContext`.
 

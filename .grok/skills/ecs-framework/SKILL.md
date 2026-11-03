@@ -22,7 +22,7 @@ target_link_libraries(app PRIVATE ECSFramework::ECSFramework)
 ```
 
 - Alias `ECSFramework::ECSFramework`. Default artifact is **static**; `ECS_BUILD_SHARED` is opt-in.
-- Include **only** `include/ecs/**` (`#include <ecs/ecs.hpp>`). Do not add this repo's `src/` (or any `ecs/detail`) to an include path. The installed package does not ship `src/`, tests, or Google Test.
+- Include **only** `include/ecs/**` (`#include <ecs/ecs.hpp>`). Do not add this repo's `src/` (or any `ecs/detail`) to an include path. Public headers do not name `ecs::detail`. The installed package does not ship `src/`, tests, or Google Test.
 - `add_subdirectory` / FetchContent is allowed; the include rule does not change.
 - Do not mix Debug and Release artifacts.
 - The package also exports `ecs_generate_registration` (`EcsRegister.cmake`) and, when that target was built, `ECSFramework::ecs_codegen`.
@@ -66,7 +66,15 @@ struct MovementSystem {
 
 `ECS_SYSTEM_NAME(Type)` if the default phase is enough. `DependsOn` is a nested using — not a macro argument.
 
-Phases are a hard happens-before, only three: `Early`, then `Update`, then `Late`. The framework resolves `DependsOn`. Cycle → `Status::CycleDetected`; `world.last_error()` is the path (`"A -> B -> C -> A"`, canonical form in the spec). Do not invent extra phases.
+Phases are a hard happens-before, only three:
+
+| Phase | Systems |
+|-------|---------|
+| `Early` | input, spawning, structural setup |
+| `Update` | main simulation logic |
+| `Late` | presentation and output, rendering-like consumers, cleanup |
+
+The framework resolves `DependsOn`. Cycle → `Status::CycleDetected`; `world.last_error()` is the path (`"A -> B -> C -> A"`, canonical form in the spec). Do not invent extra phases.
 
 During `update()`, `ctx.create` / `destroy` / `add` / `remove` are deferred. Reads see the world after previous waves, not sibling writes in the same wave. `get_mut` on a type not in `Writes` is a contract violation. `ctx.each` and `ctx.world().query` both apply the system's `Excludes`.
 

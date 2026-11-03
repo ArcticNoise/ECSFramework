@@ -15,10 +15,17 @@ struct ComponentDesc {
     ComponentFlags flags = ComponentFlags::None;
 };
 
+class World::TestAccess {
+public:
+    static Status register_component_desc(World& world, ComponentDesc desc) {
+        return world.register_component_desc(desc.name, desc.size, desc.align, desc.flags);
+    }
+};
+
 namespace testing {
 
 inline Status register_component_desc(World& world, ComponentDesc desc) {
-    return world.register_component_desc(desc.name, desc.size, desc.align, desc.flags);
+    return World::TestAccess::register_component_desc(world, desc);
 }
 
 } // namespace testing

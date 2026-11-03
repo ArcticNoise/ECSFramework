@@ -16,10 +16,6 @@
 
 namespace ecs {
 
-namespace detail {
-class CommandBuffer;
-}
-
 class World {
 public:
     explicit World(WorldConfig config = {});
@@ -28,6 +24,8 @@ public:
     World(World&&) noexcept;
     World& operator=(World&&) noexcept;
     ~World();
+
+    class TestAccess;
 
     class CommandSink {
     public:
@@ -57,20 +55,15 @@ public:
                                        static_cast<std::uint32_t>(alignof(T)));
     }
 
-    Status register_component_desc(const char* name,
-                                   std::uint32_t size,
-                                   std::uint32_t align,
-                                   ComponentFlags flags);
-
     template <typename T>
     Status register_system() {
         static_assert(std::is_default_constructible_v<T>);
         static_assert(requires(T& sys, SystemContext& ctx) { sys.update(ctx); });
 
-        using WritesT = typename system_writes<T>::type;
-        using ReadsT = typename system_reads<T>::type;
-        using ExcludesT = typename system_excludes<T>::type;
-        using DependsT = typename system_depends_on<T>::type;
+        using WritesT = typename SystemWrites<T>::type;
+        using ReadsT = typename SystemReads<T>::type;
+        using ExcludesT = typename SystemExcludes<T>::type;
+        using DependsT = typename SystemDependsOn<T>::type;
 
         const void* write_keys[system_pack_count_v<WritesT> + 1]{};
         const void* read_keys[system_pack_count_v<ReadsT> + 1]{};
@@ -81,19 +74,19 @@ public:
         std::size_t ne = 0;
         std::size_t nd = 0;
 
-        system_for_each_type<WritesT>::apply([&](auto tag) {
+        SystemForEachType<WritesT>::apply([&](auto tag) {
             using C = typename decltype(tag)::type;
             write_keys[nw++] = component_type_key<C>();
         });
-        system_for_each_type<ReadsT>::apply([&](auto tag) {
+        SystemForEachType<ReadsT>::apply([&](auto tag) {
             using C = typename decltype(tag)::type;
             read_keys[nr++] = component_type_key<C>();
         });
-        system_for_each_type<ExcludesT>::apply([&](auto tag) {
+        SystemForEachType<ExcludesT>::apply([&](auto tag) {
             using C = typename decltype(tag)::type;
             exclude_keys[ne++] = component_type_key<C>();
         });
-        system_for_each_type<DependsT>::apply([&](auto tag) {
+        SystemForEachType<DependsT>::apply([&](auto tag) {
             using S = typename decltype(tag)::type;
             depend_keys[nd++] = system_type_key<S>();
         });
@@ -233,6 +226,8 @@ public:
     }
 
 private:
+    class Commands;
+
     enum class ObserverKind : std::uint8_t {
         Added = 0,
         Modified = 1,
@@ -297,6 +292,14 @@ private:
                                             std::uint32_t row,
                                             ComponentTypeId id) const;
 
+    template <typename... Cs>
+    [[nodiscard]] bool collect_query_ids(ComponentTypeId* writes,
+                                         std::size_t& write_count,
+                                         ComponentTypeId* reads,
+                                         std::size_t& read_count,
+                                         ComponentTypeId* excludes,
+                                         std::size_t& exclude_count) const;
+
     template <typename T>
     static const void* component_type_key() {
         static const char key{};
@@ -355,6 +358,10 @@ private:
     void after_query_each();
     Status drain_observers();
 
+    Status register_component_desc(const char* name,
+                                   std::uint32_t size,
+                                   std::uint32_t align,
+                                   ComponentFlags flags);
     Status register_component_impl(const void* type_key,
                                    const char* name,
                                    ComponentFlags flags,
@@ -368,12 +375,12 @@ private:
     void note_pending(Entity pending, Entity real);
     void forget_pending_for(Entity real);
     [[nodiscard]] Entity resolve_pending(Entity entity) const;
-    Status context_add(detail::CommandBuffer* buf,
+    Status context_add(Commands* commands,
                        Entity entity,
                        const void* type_key,
                        const void* bytes,
                        std::uint32_t size);
-    Status context_remove(detail::CommandBuffer* buf, Entity entity, const void* type_key);
+    Status context_remove(Commands* commands, Entity entity, const void* type_key);
     Status add_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size);
     Status set_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size);
     Status remove_impl(Entity entity, const void* type_key);
@@ -389,7 +396,7 @@ private:
     static void run_system_job(void* user);
     void begin_frame();
     void end_frame();
-    Status play_commands(detail::CommandBuffer& buf);
+    Status play_commands(Commands* commands);
     Status apply_add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);
     Status apply_remove(Entity entity, ComponentTypeId type);
     Status apply_set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
@@ -401,7 +408,7 @@ private:
 
 template <typename Term>
 decltype(auto) World::query_fetch_ref(std::uint32_t arch, std::uint32_t row) {
-    using Traits = query_term<Term>;
+    using Traits = QueryTerm<Term>;
     using C = typename Traits::component;
     ComponentTypeId id = 0;
     static_cast<void>(query_resolve_type(component_type_key<C>(), id));
@@ -425,7 +432,7 @@ void World::query_invoke_term(Fn&& fn,
                               std::uint32_t arch,
                               std::uint32_t row,
                               Acc&&... acc) {
-    if constexpr (query_term<Term>::is_exclude) {
+    if constexpr (QueryTerm<Term>::is_exclude) {
         if constexpr (sizeof...(Rest) == 0) {
             query_invoke<Rest...>(std::forward<Fn>(fn), e, arch, row, std::forward<Acc>(acc)...);
         } else {
@@ -453,6 +460,35 @@ void World::query_invoke_term(Fn&& fn,
 }
 
 template <typename... Cs>
+bool World::collect_query_ids(ComponentTypeId* writes,
+                              std::size_t& write_count,
+                              ComponentTypeId* reads,
+                              std::size_t& read_count,
+                              ComponentTypeId* excludes,
+                              std::size_t& exclude_count) const {
+    bool resolved = true;
+    auto collect = [&](auto tag) {
+        using Term = typename decltype(tag)::type;
+        using Traits = QueryTerm<Term>;
+        using C = typename Traits::component;
+        ComponentTypeId id = 0;
+        if (!query_resolve_type(component_type_key<C>(), id)) {
+            resolved = false;
+            return;
+        }
+        if constexpr (Traits::is_exclude) {
+            excludes[exclude_count++] = id;
+        } else if constexpr (Traits::is_const) {
+            reads[read_count++] = id;
+        } else {
+            writes[write_count++] = id;
+        }
+    };
+    (collect(std::type_identity<Cs>{}), ...);
+    return resolved;
+}
+
+template <typename... Cs>
 std::size_t World::query_count() const {
     ComponentTypeId writes[sizeof...(Cs) + 1]{};
     ComponentTypeId reads[sizeof...(Cs) + 1]{};
@@ -460,28 +496,7 @@ std::size_t World::query_count() const {
     std::size_t nw = 0;
     std::size_t nr = 0;
     std::size_t ne = 0;
-    bool empty = false;
-
-    auto collect = [&](auto tag) {
-        using Term = typename decltype(tag)::type;
-        using Traits = query_term<Term>;
-        using C = typename Traits::component;
-        ComponentTypeId id = 0;
-        if (!query_resolve_type(component_type_key<C>(), id)) {
-            empty = true;
-            return;
-        }
-        if constexpr (Traits::is_exclude) {
-            excludes[ne++] = id;
-        } else if constexpr (Traits::is_const) {
-            reads[nr++] = id;
-        } else {
-            writes[nw++] = id;
-        }
-    };
-    (collect(std::type_identity<Cs>{}), ...);
-
-    if (empty) {
+    if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne)) {
         return 0;
     }
 
@@ -503,28 +518,7 @@ void World::query_each(Fn&& fn) {
     std::size_t nw = 0;
     std::size_t nr = 0;
     std::size_t ne = 0;
-    bool empty = false;
-
-    auto collect = [&](auto tag) {
-        using Term = typename decltype(tag)::type;
-        using Traits = query_term<Term>;
-        using C = typename Traits::component;
-        ComponentTypeId id = 0;
-        if (!query_resolve_type(component_type_key<C>(), id)) {
-            empty = true;
-            return;
-        }
-        if constexpr (Traits::is_exclude) {
-            excludes[ne++] = id;
-        } else if constexpr (Traits::is_const) {
-            reads[nr++] = id;
-        } else {
-            writes[nw++] = id;
-        }
-    };
-    (collect(std::type_identity<Cs>{}), ...);
-
-    if (empty) {
+    if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne)) {
         return;
     }
 
