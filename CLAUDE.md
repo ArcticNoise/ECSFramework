@@ -1,3 +1,3 @@
 # ECSFramework
 
-Следуй `AGENTS.md`. Контракты: `docs/design.md`. Реализация: `PLAN.md`.
+Follow `AGENTS.md`. Contracts: `docs/design.md`. Implementation: `PLAN.md`.
