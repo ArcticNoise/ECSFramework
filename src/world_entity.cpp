@@ -259,12 +259,48 @@ namespace ecs
                 return EStatus::Ok;
             }
 
-            const EStatus relations = cleanup_relations(entity);
+            std::vector<Entity> order;
+            plan_relation_cascade(entity, order);
 
-            if (relations != EStatus::Ok)
+            for (Entity dying : order)
             {
-                return relations;
+                const EStatus relations = cleanup_relations(dying);
+
+                if (relations != EStatus::Ok)
+                {
+                    for (Entity marked : order)
+                    {
+                        impl_->relations_->cascade_unmark(marked.index);
+                    }
+
+                    return relations;
+                }
             }
+
+            EStatus status = EStatus::Ok;
+
+            for (Entity dying : order)
+            {
+                const EStatus step = destroy_components(dying);
+                impl_->relations_->cascade_unmark(dying.index);
+
+                if (step != EStatus::Ok && status == EStatus::Ok)
+                {
+                    status = step;
+                }
+            }
+
+            return status;
+        }
+
+        return destroy_components(entity);
+    }
+
+    EStatus World::destroy_components(Entity entity)
+    {
+        if (!impl_->pool_.alive(entity))
+        {
+            return EStatus::InvalidEntity;
         }
 
         if (!impl_->has_kind(EObserverKind::Removed))

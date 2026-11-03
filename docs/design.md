@@ -534,9 +534,11 @@ Rules:
 
 Cleanup runs when `destroy` is applied (immediately, or when a deferred destroy plays). It runs even when the entity has no component `OnRemoved` observers.
 
-1. Snapshot sources of each `DestroySource` relation whose target is the dying entity, ordered by relation id, then source `Entity`. Destroy each source that is still alive and not already on this destroy stack (depth-first). A cycle does not loop: an entity already on the stack is skipped, then its pairs are still removed by the outer destroy.
-2. Remove every remaining pair that touches the entity, relation id ascending. Outgoing pairs (this entity is source) come before incoming pairs. Within a direction, the other end is `Entity` ascending. Each removal can fire `OnRelationRemoved`.
-3. Then the existing component `OnRemoved` path runs. The entity is still alive through relation callbacks and component `OnRemoved`. The generation bumps after those callbacks, as for component destroy.
+1. Build the destroy set with an explicit heap worklist, not C stack recursion. Membership in that set is O(1) in the entity index. Snapshot sources of each `DestroySource` relation whose target is the dying entity, ordered by relation id, then source `Entity`. The walk is depth-first. A cycle does not loop: an entity already in the set is skipped, then its pairs are still removed when that entity is finished.
+2. Remove every remaining pair that touches the entity, relation id ascending. Outgoing pairs (this entity is source) come before incoming pairs. Within a direction, the other end is `Entity` ascending. Each removal can fire `OnRelationRemoved`. `add_relation` whose target is in the destroy set returns `InvalidEntity` and does not insert, so an `OnRelationRemoved` callback cannot put the pair back and keep the target alive.
+3. Then the existing component `OnRemoved` path runs, in the same depth-first order (dependents before the entity that reached them). The entity is still alive through relation callbacks and component `OnRemoved`. The generation bumps after those callbacks, as for component destroy.
+
+Pair storage is one bucket per entity index per direction. Erase is swap-remove through a back-index, O(1) after the link is found in that entity's bucket. Finding a link is O(degree of that entity), not O(pairs in the relation). Destroying a target with N sources, removing N pairs, or destroying a chain of N is O(N log N) for the ordered snapshot and O(N) for the unlinks. Iteration order is entity index, then `Entity` order inside the bucket. It does not follow hash order or pointer addresses.
 
 After step 2 the entity id is not stored on any pair. A recycled index does not see the previous generation's links.
 
@@ -548,7 +550,7 @@ world.observer<OnRelationRemoved<ChildOf>>([](Entity source, Entity target) {});
 world.observer<OnRelationModified<ChildOf>>([](Entity source, Entity target) {});
 ```
 
-`OnRelationAdded` fires for a new pair. An exclusive replace fires `OnRelationRemoved` for the old target, then `OnRelationModified` for the new target (not a second `OnRelationAdded`). Callbacks run in `observer()` order, same as component observers, and may enqueue structural commands. They must not register systems. A recursive storm of relation observers above 1'000'000 nested calls returns `Internal`.
+`OnRelationAdded` fires for a new pair. An exclusive replace fires `OnRelationRemoved` for the old target, then `OnRelationModified` for the new target (not a second `OnRelationAdded`). Callbacks run in `observer()` order, same as component observers, and may enqueue structural commands. They must not register systems. Re-adding a pair whose target is already in the destroy set fails with `InvalidEntity`. A recursive storm of relation observers above 1'000'000 nested calls returns `Internal`.
 
 Changed / Added:
 
@@ -621,7 +623,7 @@ Blob layout, version 1, little-endian integers packed with `memcpy` (no unaligne
 
 `ELoadMode::RestoreIds` places saved entities at their index and generation. The destination slots must be free; overlap is `AlreadyExists` and the world is unchanged. A full save into an empty world with the same `max_entities` and the same registered names restores the pool, including the free-list order, so `state_hash()` matches and later `create()` recycles in the same order. `ELoadMode::Append` allocates fresh entities in saved index order and remaps relation targets. Component bytes are not scanned for `Entity` fields; a custom serializer that wants that calls its own map. Relation targets are remapped by the loader.
 
-Unknown component or relation names return `InvalidComponent`. A short buffer, bad magic, unknown version, inconsistent count, or a default serializer whose byte count is not `sizeof(T)` returns `CorruptData`. Every read checks the remaining length before copying. A failed parse does not mutate the world.
+Unknown component or relation names return `InvalidComponent`. A short buffer, bad magic, unknown version, inconsistent count, or a default serializer whose byte count is not `sizeof(T)` returns `CorruptData`. Every count and every prefab or node index is bounded by the bytes still unread (and prefab indices also by 2^20) before any allocation from that count. `load` decodes the whole blob before it creates an entity, writes a component, or imports a prefab. A failed `load` leaves the world unchanged: `state_hash()` and `living_count()` match the pre-load values.
 
 `save` with a non-null `entities` pointer is a subset: no pool image, entities written in index order, relations kept only when both ends are in the subset. A null `entities` pointer is the full save even when `entity_count` is 0.
 

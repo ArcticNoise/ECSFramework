@@ -777,6 +777,8 @@ namespace ecs
                                         void* user,
                                         void (*fn)(void*, Entity, Entity));
         EStatus cleanup_relations(Entity entity);
+        void plan_relation_cascade(Entity root, std::vector<Entity>& order);
+        EStatus destroy_components(Entity entity);
         EStatus apply_add_relation(ComponentTypeId relation, Entity source, Entity target);
         EStatus apply_remove_relation(ComponentTypeId relation, Entity source, Entity target);
         [[nodiscard]] bool relation_mark_interested(const void* key,

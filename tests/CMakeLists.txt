@@ -40,6 +40,8 @@ add_executable(ecs_tests
     test_serialize.cpp
     test_serialize_model.cpp
     test_prefab.cpp
+    test_relation_scale.cpp
+    test_load_fuzz.cpp
 )
 
 target_link_libraries(ecs_tests

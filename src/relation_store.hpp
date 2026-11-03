@@ -69,12 +69,13 @@ namespace ecs::detail
         void visit_pairs(void* user, void (*fn)(void*, std::uint16_t, Entity, Entity)) const;
 
         void collect_dependents(Entity target, std::vector<Entity>& out) const;
+        void collect_touches(Entity entity, std::vector<Touch>& out) const;
         [[nodiscard]] bool next_touch(Entity entity, Touch& out) const;
         [[nodiscard]] EStatus unlink(const Touch& touch);
 
         [[nodiscard]] bool cascade_contains(EntityIndex index) const;
-        void cascade_push(EntityIndex index);
-        void cascade_pop();
+        void cascade_mark(EntityIndex index);
+        void cascade_unmark(EntityIndex index);
 
         void clear_marks();
 
@@ -83,6 +84,18 @@ namespace ecs::detail
         {
             EntityIndex index = 0;
             EntityGeneration generation = 0;
+        };
+
+        struct Link
+        {
+            EntityIndex index = 0;
+            EntityGeneration generation = 0;
+            std::uint32_t mirror = 0;
+        };
+
+        struct Bucket
+        {
+            std::vector<Link> links;
         };
 
         struct Pair
@@ -98,31 +111,27 @@ namespace ecs::detail
             ERelationCleanup cleanup = ERelationCleanup::RemoveLink;
             ERelationFlags flags = ERelationFlags::None;
             std::uint16_t id = 0;
+            std::vector<Bucket> outgoing;
+            std::vector<Bucket> incoming;
+            std::vector<Pair> added;
+            std::vector<Pair> changed;
+            std::uint8_t track_added = 0;
+            std::uint8_t track_changed = 0;
         };
 
         [[nodiscard]] static End end_of(Entity entity);
         [[nodiscard]] static Entity entity_of(End end);
         [[nodiscard]] static bool end_less(End a, End b);
         [[nodiscard]] static bool end_eq(End a, End b);
-        [[nodiscard]] static bool out_less(const Pair& a, const Pair& b);
-        [[nodiscard]] static bool in_less(const Pair& a, const Pair& b);
-        [[nodiscard]] static bool pair_eq(const Pair& a, const Pair& b);
-        [[nodiscard]] const std::vector<Pair>* outgoing(std::uint16_t id) const;
-        [[nodiscard]] std::vector<Pair>* outgoing(std::uint16_t id);
-        [[nodiscard]] const std::vector<Pair>* incoming(std::uint16_t id) const;
-        [[nodiscard]] std::vector<Pair>* incoming(std::uint16_t id);
-        void erase_pair(std::uint16_t id, Pair pair);
-        void note_added(std::uint16_t id, const Pair& pair);
-        void note_changed(std::uint16_t id, const Pair& pair);
+        void grow(Type& type, EntityIndex index);
+        [[nodiscard]] int find_out(const Type& type, Entity source, Entity target) const;
+        void swap_pop(std::vector<Link>& bucket, std::uint32_t slot, std::vector<Bucket>& mirror);
+        void erase_out_slot(Type& type, EntityIndex source, std::uint32_t slot);
+        void note_added(Type& type, Entity source, Entity target);
+        void note_changed(Type& type, Entity source, Entity target);
 
         std::vector<Type> types_;
-        std::vector<std::vector<Pair>> outgoing_;
-        std::vector<std::vector<Pair>> incoming_;
-        std::vector<std::vector<Pair>> added_;
-        std::vector<std::vector<Pair>> changed_;
-        std::vector<std::uint8_t> track_added_;
-        std::vector<std::uint8_t> track_changed_;
-        std::vector<EntityIndex> cascade_;
+        std::vector<std::uint8_t> cascade_;
         bool built_ = false;
     };
 } // namespace ecs::detail

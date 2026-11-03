@@ -5,51 +5,6 @@
 
 namespace ecs::detail
 {
-    bool RelationStore::end_less(End a, End b)
-    {
-        return a.index < b.index || (a.index == b.index && a.generation < b.generation);
-    }
-
-    bool RelationStore::end_eq(End a, End b)
-    {
-        return a.index == b.index && a.generation == b.generation;
-    }
-
-    bool RelationStore::out_less(const Pair& a, const Pair& b)
-    {
-        if (end_less(a.source, b.source))
-        {
-            return true;
-        }
-
-        if (end_less(b.source, a.source))
-        {
-            return false;
-        }
-
-        return end_less(a.target, b.target);
-    }
-
-    bool RelationStore::in_less(const Pair& a, const Pair& b)
-    {
-        if (end_less(a.target, b.target))
-        {
-            return true;
-        }
-
-        if (end_less(b.target, a.target))
-        {
-            return false;
-        }
-
-        return end_less(a.source, b.source);
-    }
-
-    bool RelationStore::pair_eq(const Pair& a, const Pair& b)
-    {
-        return end_eq(a.source, b.source) && end_eq(a.target, b.target);
-    }
-
     RelationStore::End RelationStore::end_of(Entity entity)
     {
         return End{entity.index, entity.generation};
@@ -58,6 +13,16 @@ namespace ecs::detail
     Entity RelationStore::entity_of(End end)
     {
         return Entity{end.index, end.generation};
+    }
+
+    bool RelationStore::end_less(End a, End b)
+    {
+        return a.index < b.index || (a.index == b.index && a.generation < b.generation);
+    }
+
+    bool RelationStore::end_eq(End a, End b)
+    {
+        return a.index == b.index && a.generation == b.generation;
     }
 
     EStatus RelationStore::register_type(const Desc& desc)
@@ -93,7 +58,7 @@ namespace ecs::detail
         type.name = desc.name;
         type.cleanup = desc.cleanup;
         type.flags = desc.flags;
-        types_.push_back(type);
+        types_.push_back(std::move(type));
         return EStatus::Ok;
     }
 
@@ -109,16 +74,6 @@ namespace ecs::detail
         for (std::size_t i = 0; i < types_.size(); ++i)
         {
             types_[i].id = static_cast<std::uint16_t>(i);
-        }
-
-        if (outgoing_.size() != types_.size())
-        {
-            outgoing_.assign(types_.size(), {});
-            incoming_.assign(types_.size(), {});
-            added_.assign(types_.size(), {});
-            changed_.assign(types_.size(), {});
-            track_added_.assign(types_.size(), 0);
-            track_changed_.assign(types_.size(), 0);
         }
 
         built_ = true;
@@ -217,115 +172,112 @@ namespace ecs::detail
 
     void RelationStore::set_track_added(std::uint16_t id)
     {
-        if (id < track_added_.size())
+        if (id < types_.size())
         {
-            track_added_[id] = 1;
+            types_[id].track_added = 1;
         }
     }
 
     void RelationStore::set_track_changed(std::uint16_t id)
     {
-        if (id < track_changed_.size())
+        if (id < types_.size())
         {
-            track_changed_[id] = 1;
+            types_[id].track_changed = 1;
         }
     }
 
-    const std::vector<RelationStore::Pair>* RelationStore::outgoing(std::uint16_t id) const
+    void RelationStore::grow(Type& type, EntityIndex index)
     {
-        if (id >= outgoing_.size())
+        if (type.outgoing.size() <= index)
         {
-            return nullptr;
+            type.outgoing.resize(static_cast<std::size_t>(index) + 1);
+            type.incoming.resize(static_cast<std::size_t>(index) + 1);
         }
-
-        return &outgoing_[id];
     }
 
-    std::vector<RelationStore::Pair>* RelationStore::outgoing(std::uint16_t id)
+    int RelationStore::find_out(const Type& type, Entity source, Entity target) const
     {
-        if (id >= outgoing_.size())
+        if (source.index >= type.outgoing.size())
         {
-            return nullptr;
+            return -1;
         }
 
-        return &outgoing_[id];
-    }
+        const std::vector<Link>& links = type.outgoing[source.index].links;
 
-    const std::vector<RelationStore::Pair>* RelationStore::incoming(std::uint16_t id) const
-    {
-        if (id >= incoming_.size())
+        for (std::uint32_t i = 0; i < links.size(); ++i)
         {
-            return nullptr;
+            if (links[i].index == target.index && links[i].generation == target.generation)
+            {
+                return static_cast<int>(i);
+            }
         }
 
-        return &incoming_[id];
+        return -1;
     }
 
-    std::vector<RelationStore::Pair>* RelationStore::incoming(std::uint16_t id)
+    void RelationStore::swap_pop(std::vector<Link>& bucket,
+                                 std::uint32_t slot,
+                                 std::vector<Bucket>& mirror)
     {
-        if (id >= incoming_.size())
+        const std::uint32_t last = static_cast<std::uint32_t>(bucket.size() - 1);
+
+        if (slot != last)
         {
-            return nullptr;
+            bucket[slot] = bucket[last];
+            Link& moved = bucket[slot];
+            mirror[moved.index].links[moved.mirror].mirror = slot;
         }
 
-        return &incoming_[id];
+        bucket.pop_back();
     }
 
-    void RelationStore::erase_pair(std::uint16_t id, Pair pair)
+    void RelationStore::erase_out_slot(Type& type, EntityIndex source, std::uint32_t slot)
     {
-        std::vector<Pair>* out = outgoing(id);
-        std::vector<Pair>* in = incoming(id);
+        std::vector<Link>& outgoing = type.outgoing[source].links;
+        const Link gone = outgoing[slot];
+        swap_pop(type.incoming[gone.index].links, gone.mirror, type.outgoing);
+        std::vector<Link>& again = type.outgoing[source].links;
+        std::uint32_t use = slot;
 
-        if (out == nullptr || in == nullptr)
+        if (use >= again.size() || again[use].index != gone.index ||
+            again[use].generation != gone.generation)
+        {
+            use = static_cast<std::uint32_t>(again.size());
+
+            for (std::uint32_t i = 0; i < again.size(); ++i)
+            {
+                if (again[i].index == gone.index && again[i].generation == gone.generation)
+                {
+                    use = i;
+                    break;
+                }
+            }
+        }
+
+        if (use < again.size())
+        {
+            swap_pop(again, use, type.incoming);
+        }
+    }
+
+    void RelationStore::note_added(Type& type, Entity source, Entity target)
+    {
+        if (type.track_added == 0)
         {
             return;
         }
 
-        const auto out_it = std::lower_bound(out->begin(), out->end(), pair, out_less);
-
-        if (out_it != out->end() && pair_eq(*out_it, pair))
-        {
-            out->erase(out_it);
-        }
-
-        const auto in_it = std::lower_bound(in->begin(), in->end(), pair, in_less);
-
-        if (in_it != in->end() && pair_eq(*in_it, pair))
-        {
-            in->erase(in_it);
-        }
+        type.added.push_back(Pair{end_of(source), end_of(target)});
     }
 
-    void RelationStore::note_added(std::uint16_t id, const Pair& pair)
+    void RelationStore::note_changed(Type& type, Entity source, Entity target)
     {
-        if (id >= track_added_.size() || track_added_[id] == 0 || id >= added_.size())
+        if (type.track_changed == 0)
         {
             return;
         }
 
-        std::vector<Pair>& marks = added_[id];
-        const auto it = std::lower_bound(marks.begin(), marks.end(), pair, out_less);
-
-        if (it == marks.end() || !pair_eq(*it, pair))
-        {
-            marks.insert(it, pair);
-        }
-    }
-
-    void RelationStore::note_changed(std::uint16_t id, const Pair& pair)
-    {
-        if (id >= track_changed_.size() || track_changed_[id] == 0 || id >= changed_.size())
-        {
-            return;
-        }
-
-        std::vector<Pair>& marks = changed_[id];
-        const auto it = std::lower_bound(marks.begin(), marks.end(), pair, out_less);
-
-        if (it == marks.end() || !pair_eq(*it, pair))
-        {
-            marks.insert(it, pair);
-        }
+        type.changed.push_back(Pair{end_of(source), end_of(target)});
     }
 
     RelationStore::AddOutcome RelationStore::add(std::uint16_t id, Entity source, Entity target)
@@ -338,57 +290,53 @@ namespace ecs::detail
             return outcome;
         }
 
-        Pair pair;
-        pair.source = end_of(source);
-        pair.target = end_of(target);
-        std::vector<Pair>* out = outgoing(id);
-        std::vector<Pair>* in = incoming(id);
+        Type& type = types_[id];
+        grow(type, source.index);
+        grow(type, target.index);
 
-        if (out == nullptr || in == nullptr)
-        {
-            outcome.status = EStatus::InvalidComponent;
-            return outcome;
-        }
-
-        if (exclusive_at(id))
-        {
-            Pair probe;
-            probe.source = pair.source;
-            auto it = std::lower_bound(out->begin(), out->end(), probe, out_less);
-
-            if (it != out->end() && end_eq(it->source, pair.source))
-            {
-                if (end_eq(it->target, pair.target))
-                {
-                    outcome.status = EStatus::AlreadyExists;
-                    return outcome;
-                }
-
-                outcome.replaced = true;
-                outcome.previous = entity_of(it->target);
-                erase_pair(id, *it);
-            }
-        }
-
-        const auto out_it = std::lower_bound(out->begin(), out->end(), pair, out_less);
-
-        if (out_it != out->end() && pair_eq(*out_it, pair))
+        if (find_out(type, source, target) >= 0)
         {
             outcome.status = EStatus::AlreadyExists;
             return outcome;
         }
 
-        out->insert(out_it, pair);
-        const auto in_it = std::lower_bound(in->begin(), in->end(), pair, in_less);
-        in->insert(in_it, pair);
+        if (exclusive_at(id) && source.index < type.outgoing.size())
+        {
+            std::vector<Link> previous = type.outgoing[source.index].links;
+
+            for (const Link& link : previous)
+            {
+                if (link.index == target.index && link.generation == target.generation)
+                {
+                    continue;
+                }
+
+                outcome.replaced = true;
+                outcome.previous = Entity{link.index, link.generation};
+                const int slot = find_out(type, source, outcome.previous);
+
+                if (slot >= 0)
+                {
+                    erase_out_slot(type, source.index, static_cast<std::uint32_t>(slot));
+                }
+            }
+        }
+
+        const std::uint32_t out_slot =
+            static_cast<std::uint32_t>(type.outgoing[source.index].links.size());
+        const std::uint32_t in_slot =
+            static_cast<std::uint32_t>(type.incoming[target.index].links.size());
+        type.outgoing[source.index].links.push_back(Link{target.index, target.generation, in_slot});
+        type.incoming[target.index].links.push_back(
+            Link{source.index, source.generation, out_slot});
 
         if (outcome.replaced)
         {
-            note_changed(id, pair);
+            note_changed(type, source, target);
         }
         else
         {
-            note_added(id, pair);
+            note_added(type, source, target);
         }
 
         outcome.status = EStatus::Ok;
@@ -402,71 +350,65 @@ namespace ecs::detail
             return EStatus::InvalidComponent;
         }
 
-        Pair pair;
-        pair.source = end_of(source);
-        pair.target = end_of(target);
-        const std::vector<Pair>* out = outgoing(id);
+        Type& type = types_[id];
+        const int slot = find_out(type, source, target);
 
-        if (out == nullptr)
-        {
-            return EStatus::InvalidComponent;
-        }
-
-        const auto it = std::lower_bound(out->begin(), out->end(), pair, out_less);
-
-        if (it == out->end() || !pair_eq(*it, pair))
+        if (slot < 0)
         {
             return EStatus::NotFound;
         }
 
-        erase_pair(id, pair);
+        erase_out_slot(type, source.index, static_cast<std::uint32_t>(slot));
         return EStatus::Ok;
     }
 
     bool RelationStore::has(std::uint16_t id, Entity source, Entity target) const
     {
-        const std::vector<Pair>* out = outgoing(id);
-
-        if (out == nullptr)
+        if (id >= types_.size())
         {
             return false;
         }
 
-        Pair pair;
-        pair.source = end_of(source);
-        pair.target = end_of(target);
-        const auto it = std::lower_bound(out->begin(), out->end(), pair, out_less);
-        return it != out->end() && pair_eq(*it, pair);
+        return find_out(types_[id], source, target) >= 0;
     }
 
     Entity RelationStore::first_target(std::uint16_t id, Entity source) const
     {
-        const std::vector<Pair>* out = outgoing(id);
-
-        if (out == nullptr)
+        if (id >= types_.size() || source.index >= types_[id].outgoing.size())
         {
             return kNullEntity;
         }
 
-        Pair probe;
-        probe.source = end_of(source);
-        const auto it = std::lower_bound(out->begin(), out->end(), probe, out_less);
+        const std::vector<Link>& links = types_[id].outgoing[source.index].links;
 
-        if (it == out->end() || !end_eq(it->source, probe.source))
+        if (links.empty())
         {
             return kNullEntity;
         }
 
-        return entity_of(it->target);
+        Link best = links[0];
+
+        for (const Link& link : links)
+        {
+            if (end_less(End{link.index, link.generation}, End{best.index, best.generation}))
+            {
+                best = link;
+            }
+        }
+
+        return Entity{best.index, best.generation};
     }
 
     std::size_t RelationStore::pair_count() const
     {
         std::size_t n = 0;
 
-        for (const std::vector<Pair>& column : outgoing_)
+        for (const Type& type : types_)
         {
-            n += column.size();
+            for (const Bucket& bucket : type.outgoing)
+            {
+                n += bucket.links.size();
+            }
         }
 
         return n;
@@ -481,16 +423,28 @@ namespace ecs::detail
                                    void* user,
                                    void (*fn)(void*, Entity, Entity)) const
     {
-        const std::vector<Pair>* out = outgoing(id);
-
-        if (out == nullptr || fn == nullptr)
+        if (id >= types_.size() || fn == nullptr)
         {
             return;
         }
 
-        for (const Pair& pair : *out)
+        const Type& type = types_[id];
+
+        for (EntityIndex index = 0; index < type.outgoing.size(); ++index)
         {
-            fn(user, entity_of(pair.source), entity_of(pair.target));
+            std::vector<Link> links = type.outgoing[index].links;
+            std::sort(links.begin(),
+                      links.end(),
+                      [](const Link& a, const Link& b)
+                      {
+                          return end_less(End{a.index, a.generation}, End{b.index, b.generation});
+                      });
+
+            for (const Link& link : links)
+            {
+                const Link& back = type.incoming[link.index].links[link.mirror];
+                fn(user, Entity{back.index, back.generation}, Entity{link.index, link.generation});
+            }
         }
     }
 
@@ -499,21 +453,27 @@ namespace ecs::detail
                                   void* user,
                                   void (*fn)(void*, Entity)) const
     {
-        const std::vector<Pair>* out = outgoing(id);
-
-        if (out == nullptr || fn == nullptr)
+        if (id >= types_.size() || fn == nullptr || source.index >= types_[id].outgoing.size())
         {
             return;
         }
 
-        Pair probe;
-        probe.source = end_of(source);
-        auto it = std::lower_bound(out->begin(), out->end(), probe, out_less);
+        std::vector<Link> links = types_[id].outgoing[source.index].links;
+        std::sort(links.begin(),
+                  links.end(),
+                  [](const Link& a, const Link& b)
+                  {
+                      return end_less(End{a.index, a.generation}, End{b.index, b.generation});
+                  });
 
-        while (it != out->end() && end_eq(it->source, probe.source))
+        for (const Link& link : links)
         {
-            fn(user, entity_of(it->target));
-            ++it;
+            if (link.generation == 0 && link.index == 0)
+            {
+                continue;
+            }
+
+            fn(user, Entity{link.index, link.generation});
         }
     }
 
@@ -522,21 +482,25 @@ namespace ecs::detail
                                 void* user,
                                 void (*fn)(void*, Entity)) const
     {
-        const std::vector<Pair>* in = incoming(id);
-
-        if (in == nullptr || fn == nullptr)
+        if (id >= types_.size() || fn == nullptr || target.index >= types_[id].incoming.size())
         {
             return;
         }
 
-        Pair probe;
-        probe.target = end_of(target);
-        auto it = std::lower_bound(in->begin(), in->end(), probe, in_less);
+        std::vector<Link> links = types_[id].incoming[target.index].links;
+        std::sort(links.begin(),
+                  links.end(),
+                  [](const Link& a, const Link& b)
+                  {
+                      return end_less(End{a.index, a.generation}, End{b.index, b.generation});
+                  });
 
-        while (it != in->end() && end_eq(it->target, probe.target))
+        for (const Link& link : links)
         {
-            fn(user, entity_of(it->source));
-            ++it;
+            if (link.index != target.index || link.generation != target.generation)
+            {
+                fn(user, Entity{link.index, link.generation});
+            }
         }
     }
 
@@ -544,16 +508,39 @@ namespace ecs::detail
                                    void* user,
                                    void (*fn)(void*, Entity, Entity)) const
     {
-        if (id >= added_.size() || fn == nullptr)
+        if (id >= types_.size() || fn == nullptr)
         {
             return;
         }
 
-        for (const Pair& pair : added_[id])
+        std::vector<Pair> marks = types_[id].added;
+        std::sort(marks.begin(),
+                  marks.end(),
+                  [](const Pair& a, const Pair& b)
+                  {
+                      if (!end_eq(a.source, b.source))
+                      {
+                          return end_less(a.source, b.source);
+                      }
+
+                      return end_less(a.target, b.target);
+                  });
+        marks.erase(std::unique(marks.begin(),
+                                marks.end(),
+                                [](const Pair& a, const Pair& b)
+                                {
+                                    return end_eq(a.source, b.source) && end_eq(a.target, b.target);
+                                }),
+                    marks.end());
+
+        for (const Pair& pair : marks)
         {
-            if (has(id, entity_of(pair.source), entity_of(pair.target)))
+            const Entity source = entity_of(pair.source);
+            const Entity target = entity_of(pair.target);
+
+            if (has(id, source, target))
             {
-                fn(user, entity_of(pair.source), entity_of(pair.target));
+                fn(user, source, target);
             }
         }
     }
@@ -562,16 +549,39 @@ namespace ecs::detail
                                      void* user,
                                      void (*fn)(void*, Entity, Entity)) const
     {
-        if (id >= changed_.size() || fn == nullptr)
+        if (id >= types_.size() || fn == nullptr)
         {
             return;
         }
 
-        for (const Pair& pair : changed_[id])
+        std::vector<Pair> marks = types_[id].changed;
+        std::sort(marks.begin(),
+                  marks.end(),
+                  [](const Pair& a, const Pair& b)
+                  {
+                      if (!end_eq(a.source, b.source))
+                      {
+                          return end_less(a.source, b.source);
+                      }
+
+                      return end_less(a.target, b.target);
+                  });
+        marks.erase(std::unique(marks.begin(),
+                                marks.end(),
+                                [](const Pair& a, const Pair& b)
+                                {
+                                    return end_eq(a.source, b.source) && end_eq(a.target, b.target);
+                                }),
+                    marks.end());
+
+        for (const Pair& pair : marks)
         {
-            if (has(id, entity_of(pair.source), entity_of(pair.target)))
+            const Entity source = entity_of(pair.source);
+            const Entity target = entity_of(pair.target);
+
+            if (has(id, source, target))
             {
-                fn(user, entity_of(pair.source), entity_of(pair.target));
+                fn(user, source, target);
             }
         }
     }
@@ -584,11 +594,29 @@ namespace ecs::detail
             return;
         }
 
-        for (std::uint16_t id = 0; id < outgoing_.size(); ++id)
+        for (std::uint16_t id = 0; id < types_.size(); ++id)
         {
-            for (const Pair& pair : outgoing_[id])
+            const Type& type = types_[id];
+
+            for (EntityIndex index = 0; index < type.outgoing.size(); ++index)
             {
-                fn(user, id, entity_of(pair.source), entity_of(pair.target));
+                std::vector<Link> links = type.outgoing[index].links;
+                std::sort(links.begin(),
+                          links.end(),
+                          [](const Link& a, const Link& b)
+                          {
+                              return end_less(End{a.index, a.generation},
+                                              End{b.index, b.generation});
+                          });
+
+                for (const Link& link : links)
+                {
+                    const Link& back = type.incoming[link.index].links[link.mirror];
+                    fn(user,
+                       id,
+                       Entity{back.index, back.generation},
+                       Entity{link.index, link.generation});
+                }
             }
         }
     }
@@ -596,84 +624,105 @@ namespace ecs::detail
     void RelationStore::collect_dependents(Entity target, std::vector<Entity>& out) const
     {
         out.clear();
-        const End want = end_of(target);
+
+        for (const Type& type : types_)
+        {
+            if (type.cleanup != ERelationCleanup::DestroySource ||
+                target.index >= type.incoming.size())
+            {
+                continue;
+            }
+
+            std::vector<Link> links = type.incoming[target.index].links;
+            std::sort(links.begin(),
+                      links.end(),
+                      [](const Link& a, const Link& b)
+                      {
+                          return end_less(End{a.index, a.generation}, End{b.index, b.generation});
+                      });
+
+            for (const Link& link : links)
+            {
+                if (link.index == target.index && link.generation == target.generation)
+                {
+                    continue;
+                }
+
+                out.push_back(Entity{link.index, link.generation});
+            }
+        }
+    }
+
+    void RelationStore::collect_touches(Entity entity, std::vector<Touch>& out) const
+    {
+        out.clear();
 
         for (std::uint16_t id = 0; id < types_.size(); ++id)
         {
-            if (types_[id].cleanup != ERelationCleanup::DestroySource)
+            const Type& type = types_[id];
+
+            if (entity.index < type.outgoing.size())
+            {
+                std::vector<Link> links = type.outgoing[entity.index].links;
+                std::sort(links.begin(),
+                          links.end(),
+                          [](const Link& a, const Link& b)
+                          {
+                              return end_less(End{a.index, a.generation},
+                                              End{b.index, b.generation});
+                          });
+
+                for (const Link& link : links)
+                {
+                    Touch touch;
+                    touch.relation = id;
+                    touch.source = entity;
+                    touch.target = Entity{link.index, link.generation};
+                    out.push_back(touch);
+                }
+            }
+
+            if (entity.index >= type.incoming.size())
             {
                 continue;
             }
 
-            const std::vector<Pair>* in = incoming(id);
+            std::vector<Link> links = type.incoming[entity.index].links;
+            std::sort(links.begin(),
+                      links.end(),
+                      [](const Link& a, const Link& b)
+                      {
+                          return end_less(End{a.index, a.generation}, End{b.index, b.generation});
+                      });
 
-            if (in == nullptr)
+            for (const Link& link : links)
             {
-                continue;
-            }
+                if (link.index == entity.index && link.generation == entity.generation)
+                {
+                    continue;
+                }
 
-            Pair probe;
-            probe.target = want;
-            auto it = std::lower_bound(in->begin(), in->end(), probe, in_less);
-
-            while (it != in->end() && end_eq(it->target, want))
-            {
-                out.push_back(entity_of(it->source));
-                ++it;
+                Touch touch;
+                touch.relation = id;
+                touch.source = Entity{link.index, link.generation};
+                touch.target = entity;
+                out.push_back(touch);
             }
         }
     }
 
     bool RelationStore::next_touch(Entity entity, Touch& out) const
     {
-        const End want = end_of(entity);
-        const std::uint16_t n = static_cast<std::uint16_t>(outgoing_.size());
+        std::vector<Touch> touches;
+        collect_touches(entity, touches);
 
-        for (std::uint16_t id = 0; id < n; ++id)
+        if (touches.empty())
         {
-            const std::vector<Pair>* column = outgoing(id);
-
-            if (column != nullptr)
-            {
-                Pair probe;
-                probe.source = want;
-                const auto it = std::lower_bound(column->begin(), column->end(), probe, out_less);
-
-                if (it != column->end() && end_eq(it->source, want))
-                {
-                    out.relation = id;
-                    out.source = entity_of(it->source);
-                    out.target = entity_of(it->target);
-                    return true;
-                }
-            }
-
-            const std::vector<Pair>* inbound = incoming(id);
-
-            if (inbound == nullptr)
-            {
-                continue;
-            }
-
-            Pair probe;
-            probe.target = want;
-            auto it = std::lower_bound(inbound->begin(), inbound->end(), probe, in_less);
-
-            while (it != inbound->end() && end_eq(it->target, want))
-            {
-                if (!end_eq(it->source, want))
-                {
-                    out.relation = id;
-                    out.source = entity_of(it->source);
-                    out.target = entity_of(it->target);
-                    return true;
-                }
-
-                ++it;
-            }
+            return false;
         }
 
-        return false;
+        out = touches.front();
+        return true;
     }
 
     EStatus RelationStore::unlink(const Touch& touch)
@@ -683,32 +732,33 @@ namespace ecs::detail
 
     bool RelationStore::cascade_contains(EntityIndex index) const
     {
-        return std::find(cascade_.begin(), cascade_.end(), index) != cascade_.end();
+        return index < cascade_.size() && cascade_[index] != 0;
     }
 
-    void RelationStore::cascade_push(EntityIndex index)
+    void RelationStore::cascade_mark(EntityIndex index)
     {
-        cascade_.push_back(index);
-    }
-
-    void RelationStore::cascade_pop()
-    {
-        if (!cascade_.empty())
+        if (cascade_.size() <= index)
         {
-            cascade_.pop_back();
+            cascade_.resize(static_cast<std::size_t>(index) + 1, 0);
+        }
+
+        cascade_[index] = 1;
+    }
+
+    void RelationStore::cascade_unmark(EntityIndex index)
+    {
+        if (index < cascade_.size())
+        {
+            cascade_[index] = 0;
         }
     }
 
     void RelationStore::clear_marks()
     {
-        for (std::vector<Pair>& marks : added_)
+        for (Type& type : types_)
         {
-            marks.clear();
-        }
-
-        for (std::vector<Pair>& marks : changed_)
-        {
-            marks.clear();
+            type.added.clear();
+            type.changed.clear();
         }
     }
 } // namespace ecs::detail

@@ -40,7 +40,7 @@ namespace ecs
         }
 
         if (!impl_->pool_.alive(source) || !impl_->pool_.alive(target) || impl_->doomed(source) ||
-            impl_->doomed(target))
+            impl_->doomed(target) || impl_->relations_->cascade_contains(target.index))
         {
             return EStatus::InvalidEntity;
         }
@@ -323,6 +323,50 @@ namespace ecs
         impl_->relations_->each_changed(relation, user, fn);
     }
 
+    void World::plan_relation_cascade(Entity root, std::vector<Entity>& order)
+    {
+        struct Frame
+        {
+            Entity entity{};
+            bool expanded = false;
+        };
+        std::vector<Frame> stack;
+        impl_->relations_->cascade_mark(root.index);
+        stack.push_back(Frame{root, false});
+
+        while (!stack.empty())
+        {
+            const std::size_t top = stack.size() - 1;
+
+            if (!stack[top].expanded)
+            {
+                stack[top].expanded = true;
+                const Entity current = stack[top].entity;
+                std::vector<Entity> dependents;
+                impl_->relations_->collect_dependents(current, dependents);
+
+                for (std::size_t i = dependents.size(); i-- > 0;)
+                {
+                    const Entity dependent = dependents[i];
+
+                    if (!impl_->pool_.alive(dependent) ||
+                        impl_->relations_->cascade_contains(dependent.index))
+                    {
+                        continue;
+                    }
+
+                    impl_->relations_->cascade_mark(dependent.index);
+                    stack.push_back(Frame{dependent, false});
+                }
+            }
+            else
+            {
+                order.push_back(stack[top].entity);
+                stack.pop_back();
+            }
+        }
+    }
+
     EStatus World::cleanup_relations(Entity entity)
     {
         if (impl_->relations_ == nullptr)
@@ -330,61 +374,49 @@ namespace ecs
             return EStatus::Ok;
         }
 
-        impl_->relations_->cascade_push(entity.index);
-        std::vector<Entity> dependents;
-        impl_->relations_->collect_dependents(entity, dependents);
-
-        for (Entity dependent : dependents)
-        {
-            if (!impl_->pool_.alive(dependent) ||
-                impl_->relations_->cascade_contains(dependent.index))
-            {
-                continue;
-            }
-
-            const EStatus status = destroy(dependent);
-
-            if (status != EStatus::Ok)
-            {
-                impl_->relations_->cascade_pop();
-                return status;
-            }
-        }
-
         std::uint32_t steps = 0;
-        detail::RelationStore::Touch touch;
 
-        while (impl_->relations_->next_touch(entity, touch))
+        for (;;)
         {
-            if (++steps > detail::RelationStore::kObserverCeiling)
+            std::vector<detail::RelationStore::Touch> touches;
+            impl_->relations_->collect_touches(entity, touches);
+
+            if (touches.empty())
             {
-                impl_->relations_->cascade_pop();
-                return EStatus::Internal;
+                return EStatus::Ok;
             }
 
-            const EStatus status = impl_->relations_->unlink(touch);
-
-            if (status != EStatus::Ok)
+            for (const detail::RelationStore::Touch& touch : touches)
             {
-                impl_->relations_->cascade_pop();
-                return status;
-            }
+                if (++steps > detail::RelationStore::kObserverCeiling)
+                {
+                    return EStatus::Internal;
+                }
 
-            impl_->fire_relation(EObserverKind::Removed,
-                                 impl_->relations_->key_at(touch.relation),
-                                 touch.source,
-                                 touch.target);
+                if (!impl_->relations_->has(touch.relation, touch.source, touch.target))
+                {
+                    continue;
+                }
 
-            if (impl_->relation_fire_overflow_)
-            {
-                impl_->relation_fire_overflow_ = false;
-                impl_->relations_->cascade_pop();
-                return EStatus::Internal;
+                const EStatus status = impl_->relations_->unlink(touch);
+
+                if (status != EStatus::Ok)
+                {
+                    return status;
+                }
+
+                impl_->fire_relation(EObserverKind::Removed,
+                                     impl_->relations_->key_at(touch.relation),
+                                     touch.source,
+                                     touch.target);
+
+                if (impl_->relation_fire_overflow_)
+                {
+                    impl_->relation_fire_overflow_ = false;
+                    return EStatus::Internal;
+                }
             }
         }
-
-        impl_->relations_->cascade_pop();
-        return EStatus::Ok;
     }
 
     void World::Impl::fire_relation(EObserverKind kind,

@@ -1,0 +1,160 @@
+#include <ecs/OnRelationRemoved.hpp>
+#include <ecs/World.hpp>
+#include <ecs/WorldConfig.hpp>
+#include <ecs/macros.hpp>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <random>
+#include <vector>
+
+struct ScalePos
+{
+    int value;
+};
+ECS_COMPONENT(ScalePos);
+
+struct ScaleLink
+{
+};
+ECS_RELATION(ScaleLink);
+
+struct ScaleChild
+{
+};
+ECS_RELATION_CHILD(ScaleChild);
+
+namespace
+{
+    ecs::World make_world(ecs::EntityIndex max_entities)
+    {
+        ecs::WorldConfig config{};
+        config.thread_count = 1;
+        config.max_entities = max_entities;
+        ecs::World world{config};
+        EXPECT_EQ(world.register_component<ScalePos>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_relation<ScaleLink>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_relation<ScaleChild>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.build(), ecs::EStatus::Ok);
+        return world;
+    }
+
+    std::vector<ecs::Entity> fill(ecs::World& world, int count)
+    {
+        std::vector<ecs::Entity> entities;
+        entities.reserve(static_cast<std::size_t>(count));
+
+        for (int i = 0; i < count; ++i)
+        {
+            const ecs::Entity entity = world.create();
+            EXPECT_FALSE(entity.is_null());
+            EXPECT_EQ(world.add<ScalePos>(entity, {i}), ecs::EStatus::Ok);
+            entities.push_back(entity);
+        }
+
+        return entities;
+    }
+
+    double millis_since(std::chrono::steady_clock::time_point start)
+    {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+            .count();
+    }
+
+    double remove_ascending(int count)
+    {
+        ecs::World world = make_world(static_cast<ecs::EntityIndex>(count) + 8);
+        const std::vector<ecs::Entity> entities = fill(world, count);
+
+        for (int i = 0; i < count; ++i)
+        {
+            EXPECT_EQ(world.add_relation<ScaleLink>(entities[static_cast<std::size_t>(i)],
+                                                    entities[static_cast<std::size_t>(i)]),
+                      ecs::EStatus::Ok);
+        }
+
+        const auto start = std::chrono::steady_clock::now();
+
+        for (int i = 0; i < count; ++i)
+        {
+            EXPECT_EQ(world.remove_relation<ScaleLink>(entities[static_cast<std::size_t>(i)],
+                                                       entities[static_cast<std::size_t>(i)]),
+                      ecs::EStatus::Ok);
+        }
+
+        return millis_since(start);
+    }
+
+    double destroy_chain(int count)
+    {
+        ecs::World world = make_world(static_cast<ecs::EntityIndex>(count) + 8);
+        const std::vector<ecs::Entity> entities = fill(world, count);
+
+        for (int i = 1; i < count; ++i)
+        {
+            EXPECT_EQ(world.add_relation<ScaleChild>(entities[static_cast<std::size_t>(i)],
+                                                     entities[static_cast<std::size_t>(i - 1)]),
+                      ecs::EStatus::Ok);
+        }
+
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_EQ(world.destroy(entities.front()), ecs::EStatus::Ok);
+        const double elapsed = millis_since(start);
+        EXPECT_EQ(world.living_count(), 0u);
+        return elapsed;
+    }
+} // namespace
+
+TEST(RelationScale, ChainOfOneMillionDestroysWithoutOverflow)
+{
+    const double elapsed = destroy_chain(1000000);
+    EXPECT_LT(elapsed, 60000.0);
+}
+
+TEST(RelationScale, RemovalAndDestroyStayNearLinear)
+{
+    const int sizes[] = {1000, 10000, 100000};
+    double previous_remove = 0.0;
+    double previous_chain = 0.0;
+
+    for (int size : sizes)
+    {
+        const double removed = remove_ascending(size);
+        const double chain = destroy_chain(size);
+
+        if (previous_remove > 0.0)
+        {
+            EXPECT_LT(removed, previous_remove * 40.0) << size;
+            EXPECT_LT(chain, previous_chain * 40.0) << size;
+        }
+
+        previous_remove = std::max(removed, 0.01);
+        previous_chain = std::max(chain, 0.01);
+    }
+}
+
+TEST(RelationObs, ReaddDuringDestroyDoesNotKeepTarget)
+{
+    ecs::World world = make_world(32);
+    const ecs::Entity source = world.create();
+    const ecs::Entity target = world.create();
+    int callbacks = 0;
+    ASSERT_TRUE(world
+                    .observer<ecs::OnRelationRemoved<ScaleLink>>(
+                        [&](ecs::Entity from, ecs::Entity to)
+                        {
+                            ++callbacks;
+                            EXPECT_EQ(world.add_relation<ScaleLink>(from, to),
+                                      ecs::EStatus::InvalidEntity);
+                        })
+                    .has_value());
+    ASSERT_EQ(world.add_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+    ASSERT_EQ(world.destroy(target), ecs::EStatus::Ok);
+    EXPECT_LT(callbacks, 10);
+    EXPECT_FALSE(world.alive(target));
+    EXPECT_FALSE(world.has_relation<ScaleLink>(source, target));
+    EXPECT_EQ(world.living_count(), 1u);
+}

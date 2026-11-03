@@ -454,7 +454,9 @@ namespace ecs::detail
 
     EStatus PrefabStore::import_graph(const SavedGraph& graph)
     {
-        if (graph.index == 0 || graph.nodes.empty())
+        constexpr std::uint32_t kMaxPrefabIndex = 1u << 20;
+
+        if (graph.index == 0 || graph.index >= kMaxPrefabIndex || graph.nodes.empty())
         {
             return EStatus::CorruptData;
         }
@@ -476,7 +478,7 @@ namespace ecs::detail
 
         for (const SavedNode& saved : graph.nodes)
         {
-            if (saved.index == 0)
+            if (saved.index == 0 || saved.index >= kMaxPrefabIndex)
             {
                 return EStatus::CorruptData;
             }
