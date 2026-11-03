@@ -31,7 +31,6 @@ add_executable(ecs_tests
     test_query_terms.cpp
     test_mark_model.cpp
     test_mark_threads.cpp
-    test_mark_late.cpp
     test_macros.cpp
     test_public_headers.cpp
     test_limits.cpp
@@ -47,6 +46,7 @@ target_link_libraries(ecs_tests
 target_include_directories(ecs_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 if(NOT MSVC)
+    target_sources(ecs_tests PRIVATE test_mark_late.cpp)
     add_library(ecs_mark_late_plugin SHARED mark_late_plugin.cpp)
     target_include_directories(ecs_mark_late_plugin PRIVATE ${CMAKE_SOURCE_DIR}/include)
     target_compile_features(ecs_mark_late_plugin PRIVATE cxx_std_20)

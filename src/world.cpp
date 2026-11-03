@@ -20,6 +20,12 @@ namespace ecs
 {
     thread_local const World* World::t_running_world = nullptr;
 
+    bool World::foreign_running() const noexcept
+    {
+        const World* running = t_running_world;
+        return running != nullptr && running != this;
+    }
+
     std::deque<World::Impl::ThreadSlot>& World::Impl::thread_slots()
     {
         thread_local std::deque<ThreadSlot> slots;

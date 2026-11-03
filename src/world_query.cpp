@@ -346,6 +346,66 @@ namespace ecs
                                  std::uint32_t chunk,
                                  const std::uint32_t* columns,
                                  const std::uint8_t* skip,
+                                 std::size_t count,
+                                 void** bases,
+                                 const Entity** entities,
+                                 std::uint32_t* nrows) const
+    {
+        std::uint32_t rows = 0;
+        const Entity* ents = impl_->store_.chunk_entities(archetype, chunk, rows);
+
+        if (entities != nullptr)
+        {
+            *entities = ents;
+        }
+
+        if (nrows != nullptr)
+        {
+            *nrows = rows;
+        }
+
+        if (ents == nullptr || rows == 0)
+        {
+            return false;
+        }
+
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (skip != nullptr && skip[i] != 0)
+            {
+                if (bases != nullptr)
+                {
+                    bases[i] = nullptr;
+                }
+
+                continue;
+            }
+
+            if (columns == nullptr || columns[i] == 0xffffffffu)
+            {
+                return false;
+            }
+
+            void* base = impl_->store_.chunk_column(archetype, chunk, columns[i]);
+
+            if (base == nullptr)
+            {
+                return false;
+            }
+
+            if (bases != nullptr)
+            {
+                bases[i] = base;
+            }
+        }
+
+        return true;
+    }
+
+    bool World::query_bind_chunk(std::uint32_t archetype,
+                                 std::uint32_t chunk,
+                                 const std::uint32_t* columns,
+                                 const std::uint8_t* skip,
                                  const std::uint8_t* optional,
                                  std::size_t count,
                                  void** bases,

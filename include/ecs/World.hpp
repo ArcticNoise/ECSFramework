@@ -352,13 +352,10 @@ namespace ecs
         [[nodiscard]] EStatus check_declared_access(const void* type_key, bool write) const;
         [[nodiscard]] bool begin_query_iteration();
         void end_query_iteration(bool began);
-        // One thread-local load. Null means no system is running. Equal to this
-        // means the running system belongs to this world. Both are the common path.
-        [[nodiscard]] bool foreign_running() const noexcept
-        {
-            const World* running = t_running_world;
-            return running != nullptr && running != this;
-        }
+        // Out of line so a query compiled into a shared library does not reference
+        // t_running_world. A dlopened library that touches an executable thread-local
+        // asks glibc for a static TLS block it may not have.
+        [[nodiscard]] bool foreign_running() const noexcept;
 
         void note_foreign_system() const;
         static thread_local const World* t_running_world;
@@ -370,6 +367,14 @@ namespace ecs
                                 const std::uint8_t* skip,
                                 std::size_t count,
                                 std::uint32_t* columns) const;
+        [[nodiscard]] bool query_bind_chunk(std::uint32_t archetype,
+                                            std::uint32_t chunk,
+                                            const std::uint32_t* columns,
+                                            const std::uint8_t* skip,
+                                            std::size_t count,
+                                            void** bases,
+                                            const Entity** entities,
+                                            std::uint32_t* nrows) const;
         [[nodiscard]] bool query_bind_chunk(std::uint32_t archetype,
                                             std::uint32_t chunk,
                                             const std::uint32_t* columns,
@@ -907,7 +912,6 @@ namespace ecs
                                           chunk,
                                           nullptr,
                                           nullptr,
-                                          nullptr,
                                           0,
                                           nullptr,
                                           &entities,
@@ -1032,6 +1036,17 @@ namespace ecs
         }
 
         const bool track = query_tracks_modified();
+        constexpr bool kHasOptional = []()
+        {
+            if constexpr (sizeof...(Cs) == 0)
+            {
+                return false;
+            }
+            else
+            {
+                return (QueryTerm<Cs>::is_optional || ...);
+            }
+        }();
         constexpr bool kRowFilter = []()
         {
             if constexpr (sizeof...(Cs) == 0)
@@ -1069,15 +1084,33 @@ namespace ecs
                         const Entity* entities = nullptr;
                         std::uint32_t nrows = 0;
 
-                        if (!query_bind_chunk(archetype,
-                                              chunk,
-                                              columns,
-                                              term_skip,
-                                              term_optional,
-                                              kPack,
-                                              bases,
-                                              &entities,
-                                              &nrows))
+                        bool bound = false;
+
+                        if constexpr (kHasOptional)
+                        {
+                            bound = query_bind_chunk(archetype,
+                                                     chunk,
+                                                     columns,
+                                                     term_skip,
+                                                     term_optional,
+                                                     kPack,
+                                                     bases,
+                                                     &entities,
+                                                     &nrows);
+                        }
+                        else
+                        {
+                            bound = query_bind_chunk(archetype,
+                                                     chunk,
+                                                     columns,
+                                                     term_skip,
+                                                     kPack,
+                                                     bases,
+                                                     &entities,
+                                                     &nrows);
+                        }
+
+                        if (!bound)
                         {
                             continue;
                         }
