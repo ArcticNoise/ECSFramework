@@ -22,7 +22,7 @@ target_link_libraries(app PRIVATE ECSFramework::ECSFramework)
 ```
 
 - Alias `ECSFramework::ECSFramework`. Default artifact is **static**; `ECS_BUILD_SHARED` is opt-in.
-- Include **only** `include/ecs/**` (`#include <ecs/ecs.hpp>`). Do not add this repo's `src/` (or any `ecs/detail`) to an include path. The installed package does not ship `src/`, tests, or Google Test.
+- Include **only** `include/ecs/**` (`#include <ecs/ecs.hpp>`). Do not add this repo's `src/` (or any `ecs/detail`) to an include path. Public headers do not name `ecs::detail`. The installed package does not ship `src/`, tests, or Google Test.
 - `add_subdirectory` / FetchContent is allowed; the include rule does not change.
 - Do not mix Debug and Release artifacts.
 - The package also exports `ecs_generate_registration` (`EcsRegister.cmake`) and, when that target was built, `ECSFramework::ecs_codegen`.

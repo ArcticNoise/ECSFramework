@@ -820,7 +820,7 @@ Status World::update(float dt) {
         ++impl_->defer_observer_drain_;
         for (const auto& entry : wave.systems) {
             Impl::SystemRecord& rec = impl_->systems_[entry.index];
-            static_cast<void>(play_commands(rec.commands));
+            static_cast<void>(play_commands(&rec.commands));
             rec.commands.clear();
             for (const ModifiedMark& m : rec.modified) {
                 impl_->modified_.push_back(m);
@@ -867,7 +867,7 @@ void World::begin_frame() {
 }
 
 void World::end_frame() {
-    static_cast<void>(play_commands(impl_->commands_));
+    static_cast<void>(play_commands(&impl_->commands_));
     impl_->commands_.clear();
 }
 
@@ -986,11 +986,12 @@ Entity World::resolve_pending(Entity entity) const {
     return entity;
 }
 
-Status World::context_add(detail::CommandBuffer* buf,
+Status World::context_add(void* commands,
                           Entity entity,
                           const void* type_key,
                           const void* bytes,
                           std::uint32_t size) {
+    auto* buf = static_cast<detail::CommandBuffer*>(commands);
     if (buf == nullptr) {
         return Status::Internal;
     }
@@ -1009,7 +1010,8 @@ Status World::context_add(detail::CommandBuffer* buf,
     return Status::Ok;
 }
 
-Status World::context_remove(detail::CommandBuffer* buf, Entity entity, const void* type_key) {
+Status World::context_remove(void* commands, Entity entity, const void* type_key) {
+    auto* buf = static_cast<detail::CommandBuffer*>(commands);
     if (buf == nullptr) {
         return Status::Internal;
     }
@@ -1058,9 +1060,13 @@ void World::CommandSink::note_pending(Entity pending, Entity real) {
     world_->note_pending(pending, real);
 }
 
-Status World::play_commands(detail::CommandBuffer& buf) {
+Status World::play_commands(void* commands) {
+    auto* buf = static_cast<detail::CommandBuffer*>(commands);
+    if (buf == nullptr) {
+        return Status::Internal;
+    }
     CommandSink sink{*this};
-    return buf.playback(sink);
+    return buf->playback(sink);
 }
 
 Entity World::create() {
@@ -1676,7 +1682,7 @@ Status World::drain_observers() {
             if (st != Status::Ok) {
                 break;
             }
-            static_cast<void>(play_commands(impl_->observer_commands_));
+            static_cast<void>(play_commands(&impl_->observer_commands_));
             impl_->observer_commands_.clear();
             continue;
         }
@@ -1737,7 +1743,7 @@ Status World::drain_observers() {
             if (st != Status::Ok) {
                 break;
             }
-            static_cast<void>(play_commands(impl_->observer_commands_));
+            static_cast<void>(play_commands(&impl_->observer_commands_));
             impl_->observer_commands_.clear();
             continue;
         }
@@ -1745,7 +1751,7 @@ Status World::drain_observers() {
         if (have_commands) {
             t_commands = nullptr;
             impl_->current_commands_ = nullptr;
-            static_cast<void>(play_commands(impl_->observer_commands_));
+            static_cast<void>(play_commands(&impl_->observer_commands_));
             impl_->observer_commands_.clear();
             continue;
         }

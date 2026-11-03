@@ -16,10 +16,6 @@
 
 namespace ecs {
 
-namespace detail {
-class CommandBuffer;
-}
-
 class World {
 public:
     explicit World(WorldConfig config = {});
@@ -368,12 +364,12 @@ private:
     void note_pending(Entity pending, Entity real);
     void forget_pending_for(Entity real);
     [[nodiscard]] Entity resolve_pending(Entity entity) const;
-    Status context_add(detail::CommandBuffer* buf,
+    Status context_add(void* commands,
                        Entity entity,
                        const void* type_key,
                        const void* bytes,
                        std::uint32_t size);
-    Status context_remove(detail::CommandBuffer* buf, Entity entity, const void* type_key);
+    Status context_remove(void* commands, Entity entity, const void* type_key);
     Status add_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size);
     Status set_impl(Entity entity, const void* type_key, const void* bytes, std::uint32_t size);
     Status remove_impl(Entity entity, const void* type_key);
@@ -389,7 +385,7 @@ private:
     static void run_system_job(void* user);
     void begin_frame();
     void end_frame();
-    Status play_commands(detail::CommandBuffer& buf);
+    Status play_commands(void* commands);
     Status apply_add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);
     Status apply_remove(Entity entity, ComponentTypeId type);
     Status apply_set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
