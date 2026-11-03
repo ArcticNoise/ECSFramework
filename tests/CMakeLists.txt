@@ -41,6 +41,8 @@ target_include_directories(ecs_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 if(MSVC)
     target_compile_options(ecs_tests PRIVATE /W4 /WX /permissive- /Zc:preprocessor)
+else()
+    target_compile_options(ecs_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
 include(GoogleTest)
@@ -68,6 +70,8 @@ if(TARGET ecs_codegen)
     target_link_libraries(ecs_codegen_reg PRIVATE ECSFramework)
     if(MSVC)
         target_compile_options(ecs_codegen_reg PRIVATE /W4 /WX /permissive- /Zc:preprocessor)
+    else()
+        target_compile_options(ecs_codegen_reg PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
 
     ecs_generate_registration(

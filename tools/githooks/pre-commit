@@ -77,7 +77,7 @@ find_cmake_bin_dir() {
     fi
   fi
 
-  echo "pre-commit: cmake не найден в PATH и через vswhere. Коммит запрещён: тесты нельзя прогнать." >&2
+  echo "pre-commit: cmake was not found on PATH or via vswhere. Commit rejected: tests cannot run." >&2
   exit 1
 }
 
@@ -97,16 +97,16 @@ done < "$staged"
 
 if [ "$cpp_count" -gt 0 ]; then
   if [ ! -f .clang-format ]; then
-    echo "pre-commit: нет .clang-format в корне репозитория. Коммит запрещён." >&2
+    echo "pre-commit: .clang-format is missing from the repository root. Commit rejected." >&2
     exit 1
   fi
 
   if ! CLANG_FORMAT=$(find_clang_format); then
-    echo "pre-commit: clang-format не найден (PATH, LLVM, VS Llvm/x64). Коммит запрещён." >&2
+    echo "pre-commit: clang-format was not found (PATH, LLVM, VS Llvm/x64). Commit rejected." >&2
     exit 1
   fi
 
-  echo "pre-commit: clang-format ($CLANG_FORMAT), файлов: $cpp_count"
+  echo "pre-commit: clang-format ($CLANG_FORMAT), files: $cpp_count"
   format_bad=0
   while IFS= read -r file; do
     [ -z "$file" ] && continue
@@ -114,25 +114,25 @@ if [ "$cpp_count" -gt 0 ]; then
       continue
     fi
     if ! git show ":$file" | "$CLANG_FORMAT" --style=file --dry-run --Werror --assume-filename="$file"; then
-      echo "pre-commit: не отформатирован: $file" >&2
-      echo "pre-commit: прогони: clang-format -i --style=file $file" >&2
+      echo "pre-commit: not formatted: $file" >&2
+      echo "pre-commit: run: clang-format -i --style=file $file" >&2
       format_bad=1
     fi
   done < "$staged"
 
   if [ "$format_bad" -ne 0 ]; then
-    echo "pre-commit: clang-format не прошёл — коммит запрещён." >&2
+    echo "pre-commit: clang-format failed — commit rejected." >&2
     exit 1
   fi
-  echo "pre-commit: clang-format чистый."
+  echo "pre-commit: clang-format clean."
 else
-  echo "pre-commit: C++ в индексе нет — проверка clang-format пропущена."
+  echo "pre-commit: no staged C++ — clang-format check skipped."
 fi
 
 # --- unit tests (only once the library build exists) ---
 
 if [ ! -f CMakeLists.txt ]; then
-  echo "pre-commit: CMakeLists.txt ещё нет — прогон тестов пропущен."
+  echo "pre-commit: CMakeLists.txt is not present yet — test run skipped."
   exit 0
 fi
 
@@ -146,34 +146,52 @@ else
 fi
 
 if [ ! -x "$CTEST" ] && [ ! -f "$CTEST" ]; then
-  echo "pre-commit: ctest рядом с cmake не найден. Коммит запрещён." >&2
+  echo "pre-commit: ctest was not found next to cmake. Commit rejected." >&2
   exit 1
 fi
 
 build_dir=${ECS_BUILD_DIR:-build}
 
 if [ ! -f "$build_dir/CMakeCache.txt" ]; then
-  echo "pre-commit: конфигурирую $build_dir"
-  "$CMAKE" -S . -B "$build_dir" -G "Visual Studio 17 2022" -A x64 -DECS_BUILD_TESTS=ON
+  echo "pre-commit: configuring $build_dir"
+  if "$CMAKE" --help | grep -q "Visual Studio 17 2022"; then
+    "$CMAKE" -S . -B "$build_dir" -G "Visual Studio 17 2022" -A x64 -DECS_BUILD_TESTS=ON
+  elif command -v ninja >/dev/null 2>&1; then
+    "$CMAKE" -S . -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DECS_BUILD_TESTS=ON
+  else
+    "$CMAKE" -S . -B "$build_dir" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Debug -DECS_BUILD_TESTS=ON
+  fi
 fi
 
-echo "pre-commit: собираю ecs_tests (Debug)"
-if ! "$CMAKE" --build "$build_dir" --config Debug --target ecs_tests; then
-  echo "pre-commit: сборка тестов не удалась — коммит запрещён." >&2
+# Multi-config generators (Visual Studio) need --config / -C. Single-config
+# Ninja and Makefiles bake CMAKE_BUILD_TYPE into the cache.
+config_args=
+ctest_config_args=
+if grep -q '^CMAKE_CONFIGURATION_TYPES:' "$build_dir/CMakeCache.txt"; then
+  config_args="--config Debug"
+  ctest_config_args="-C Debug"
+fi
+
+echo "pre-commit: building ecs_tests (Debug)"
+# shellcheck disable=SC2086
+if ! "$CMAKE" --build "$build_dir" $config_args --target ecs_tests; then
+  echo "pre-commit: test build failed — commit rejected." >&2
   exit 1
 fi
 
-test_count=$("$CTEST" --test-dir "$build_dir" -C Debug -N 2>/dev/null | sed -n 's/.*Total Tests: *\([0-9][0-9]*\).*/\1/p' | tail -n 1)
+# shellcheck disable=SC2086
+test_count=$("$CTEST" --test-dir "$build_dir" $ctest_config_args -N 2>/dev/null | sed -n 's/.*Total Tests: *\([0-9][0-9]*\).*/\1/p' | tail -n 1)
 if [ -z "${test_count:-}" ] || [ "$test_count" -eq 0 ]; then
-  echo "pre-commit: CTest не видит ни одного теста — коммит запрещён." >&2
+  echo "pre-commit: CTest sees no tests — commit rejected." >&2
   exit 1
 fi
 
-echo "pre-commit: запускаю $test_count тест(ов)"
-if ! "$CTEST" --test-dir "$build_dir" -C Debug --output-on-failure; then
-  echo "pre-commit: юнит-тесты упали — коммит запрещён." >&2
+echo "pre-commit: running $test_count test(s)"
+# shellcheck disable=SC2086
+if ! "$CTEST" --test-dir "$build_dir" $ctest_config_args --output-on-failure; then
+  echo "pre-commit: unit tests failed — commit rejected." >&2
   exit 1
 fi
 
-echo "pre-commit: тесты зелёные."
+echo "pre-commit: tests passed."
 exit 0

@@ -1,6 +1,6 @@
 # ECSFramework — Design Spec
 
-Standalone C++ ECS library for large deterministic game engines. Consumed from the outside as a CMake package. This file is the architectural source of truth. Agent rules live in `AGENTS.md`. Implementation order lives in `PLAN.md`.
+Standalone deterministic C++ ECS library, shipped as a CMake package. This file is the architectural source of truth. Agent rules live in `AGENTS.md`. Implementation order lives in `PLAN.md`.
 
 ## Goals
 
@@ -11,7 +11,7 @@ Standalone C++ ECS library for large deterministic game engines. Consumed from t
 - Component kinds: regular, OneFrame, singleton (combinable: OneFrame singleton is allowed).
 - Reactive hooks: component added, modified, removed.
 - Bit-identical simulation given the same API call sequence and the same `dt` sequence, independent of thread count.
-- Engine integration that does not expose internals for modification: installed public headers + binary (static by default).
+- Installed surface is public headers plus a binary (static by default). Private sources are not installed.
 - Production code has zero third-party libraries. Tests use Google Test.
 
 ## Non-goals (v1)
@@ -19,46 +19,46 @@ Standalone C++ ECS library for large deterministic game engines. Consumed from t
 - Networking / replication helpers.
 - Scripting language bindings.
 - Reflection of arbitrary user structs beyond the component/system registry.
-- SIMD kernels inside the framework (chunk alignment is prepared; vectorized user systems are the engine's job).
+- SIMD kernels inside the framework (chunk alignment is prepared for callers that vectorize their own systems).
 - Job-graph API beyond the system scheduler.
-- Hierarchical transforms, physics, or any gameplay module.
+- Hierarchical transforms, physics, or any domain simulation module.
 
 ## Tech stack
 
 | Item | Choice | Why |
 |------|--------|-----|
 | Language | C++20 | concepts, `span`, `bit`, designated init; no C++23 `std::expected` |
-| Compiler | MSVC 19.3+ (VS 2022), `/permissive-` | engine is Windows-first |
-| Build | CMake ≥ 3.24, multi-config | VS + engine consumption |
-| Tests | Google Test (pinned), test executable | VS Test Explorer + ReSharper C++ |
-| Production deps | none (STL + OS only) | user requirement |
-| Default artifact | static library + public headers | no Windows DLL CRT/ABI trap; LTO/inlining into the engine |
-| Optional artifact | shared library via `ECS_BUILD_SHARED` | only if a plugin host needs it later |
-| Exceptions | not used in the library | determinism, engine policy |
+| Compiler | MSVC 2022 (`/permissive-`, `/W4 /WX`) and Clang (`-Wall -Wextra -Wpedantic -Werror`) | warnings are errors on our targets |
+| Build | CMake ≥ 3.24 | Visual Studio multi-config, or Ninja / Makefiles single-config |
+| Tests | Google Test (pinned), executable `ecs_tests` | not installed with the package |
+| Production deps | none (STL + OS only) | library requirement |
+| Default artifact | static library + public headers | avoids a Windows DLL CRT/ABI split; static linking keeps inlining |
+| Optional artifact | shared library via `ECS_BUILD_SHARED` | off by default (Windows ABI/CRT) |
+| Exceptions | not used in the library | determinism; errors are `Status` / `Result` |
 | RTTI | not required | type ids come from the registry, not `typeid` |
 
-## Consumption model (better than "DLL + headers")
+## Package (not "DLL + headers")
 
-Raw DLL + loose headers is the worst default on Windows: CRT mismatch, ABI breaks on layout change, lost inlining.
+A raw DLL plus loose headers is a poor default on Windows: CRT mismatch, ABI breaks on layout change, lost inlining.
 
 **v1 ships as a CMake package:**
 
 ```cmake
 find_package(ECSFramework CONFIG REQUIRED)
-target_link_libraries(ForgeEngine PRIVATE ECSFramework::ECSFramework)
+target_link_libraries(app PRIVATE ECSFramework::ECSFramework)
 ```
 
-Also supported: `add_subdirectory` / FetchContent of this repo (engine still must include only `ecs/...` public headers).
+Also supported: `add_subdirectory` / FetchContent of this repo. Includes stay limited to the `ecs/` public headers.
 
 What this gives:
 
 - Public surface is **only** `include/ecs/**/*.hpp`. `src/` is never installed.
 - Installed CMake package exports `ECSFramework::ECSFramework` and `EcsRegister.cmake` (`ecs_generate_registration`). Tests, `src/`, and Google Test are not installed.
-- Engine cannot "patch" the framework through internals: private headers are not on the consume include path.
-- Static lib is the default; `ECS_API` macros exist so the same headers work if shared is enabled.
-- Debug/Release are separate artifacts; mixing is a consumer error, not a framework feature.
+- Private headers are not on the install include path, so the library is not patched through internals.
+- Static lib is the default. `ECS_BUILD_SHARED` builds a shared library and defines `ECS_SHARED` / `ECS_BUILDING`.
+- Debug and Release are separate artifacts. Mixing them is unsupported.
 
-Header-only is rejected: compile times explode, internals leak into every TU, and the engine could specialize/hack templates against private details.
+Header-only is rejected: compile times explode, internals leak into every translation unit, and a downstream translation unit could specialize templates against private details.
 
 ## Repository layout (target)
 
@@ -75,7 +75,7 @@ CMake targets:
 
 - `ECSFramework` — library, alias `ECSFramework::ECSFramework`
 - `ecs_tests` — unit tests (not installed)
-- `ecs_codegen` — codegen executable (not part of the engine runtime)
+- `ecs_codegen` — codegen executable (optional host tool, not part of the library runtime)
 
 Options: `ECS_BUILD_TESTS` (ON when top-level), `ECS_BUILD_SHARED` (OFF), `ECS_BUILD_CODEGEN` (ON when top-level).
 
@@ -166,7 +166,7 @@ Debug builds: `ECS_ASSERT` on contract violations (null deref of `get`, use afte
 
 ## Determinism contract
 
-The engine is deterministic. The library must be too.
+Simulation results are deterministic.
 
 Given the same sequence of public API calls, the same registered types in the same order, the same `WorldConfig` except `thread_count`, and the same `dt` values:
 
@@ -207,13 +207,13 @@ OneFrame components added **during** OneFrame cleanup are illegal (`Status::Inte
 
 ```cpp
 struct Position { float x, y, z; };
-ECS_COMPONENT(Position);                    // name = "Position", flags = None
-ECS_COMPONENT(DamageEvent, OneFrame);
-ECS_COMPONENT(RenderScene, Singleton);
-ECS_COMPONENT(FrameEvent, OneFrame, Singleton);
+ECS_COMPONENT(Position); // name = "Position", flags = None
+ECS_COMPONENT_ONEFRAME(DamageEvent);
+ECS_COMPONENT_SINGLETON(Clock);
+ECS_COMPONENT_ONEFRAME_SINGLETON(FrameEvent);
 ```
 
-Macro expands to a traits specialization (`name()`, `flags()`) and a registration hook. Components must be registered on the `World` before use (`world.register_component<Position>()` or codegen table). Duplicate names → `DuplicateRegistration`. Registration is a recording phase; after the first successful `build()`, further `register_component` / `register_system` is rejected with `WorldNotBuilt`.
+The macro expands to a `ComponentTraits` specialization (`name()`, `flags()`) and the triviality `static_assert`s. It does not register the type. Components must be registered on the `World` before use (`world.register_component<Position>()` or the codegen table). Duplicate names → `DuplicateRegistration`. Registration is a recording phase; after the first successful `build()`, further `register_component` / `register_system` is rejected with `WorldNotBuilt`.
 
 Layout: user types are trivial-copyable **or** provide move that the chunk storage will use. v1 requirement: **trivially copyable and trivially destructible**. Non-trivial components are rejected at register (`static_assert`). This keeps chunk moves as `memmove` and keeps determinism (no allocator hidden in a component).
 
@@ -312,7 +312,7 @@ public:
 };
 ```
 
-`state_hash()` exists for tests and for the engine's checksums. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`.
+`state_hash()` exists for tests and regression checks. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`.
 
 ## Queries
 
@@ -482,11 +482,11 @@ Layer 3 — codegen (`tools/codegen`):
 - CLI: `ecs_codegen --input a.hpp --input b.hpp --output register_all.cpp`.
 - Simple text scan (no C++ parser): `ECS_COMPONENT(` / `ECS_COMPONENT_EX(` / `ECS_COMPONENT_ONEFRAME(` / `ECS_COMPONENT_SINGLETON(` / `ECS_COMPONENT_ONEFRAME_SINGLETON(` / `ECS_SYSTEM_NAME(` / `ECS_SYSTEM(` / `struct Name` with `ecs_name`.
 - Output: a single `.cpp` with `ecs_register_all(ecs::World&)` that `#include`s scanned headers and registers every component then every system, each group in **lexicographic type-name order**. LF line endings.
-- Invoked from CMake of the **consumer**: `ecs_generate_registration(TARGET t HEADERS ...)`.
+- Invoked from CMake: `ecs_generate_registration(TARGET t HEADERS ...)`.
 - The tool is deterministic: same inputs → byte-identical output.
 - Duplicate `--input` basenames (same `#include` spelling) are an error: non-zero exit; the message names both paths.
 
-v1 must ship layers 1 and 2. Layer 3 ships in the same plan because the engine requirement is "registration as easy as possible".
+v1 must ship layers 1 and 2. Layer 3 ships in the same plan so registration can be generated from headers.
 
 Static constructors in headers are forbidden as the only registration path.
 
@@ -515,7 +515,7 @@ Static constructors in headers are forbidden as the only registration path.
 3. Strip OneFrame (commands + observers).
 4. `frame++`.
 
-## Public headers (allowed includes for the engine)
+## Public headers
 
 ```
 ecs/ecs.hpp              umbrella (also ecs::kLibraryName)
@@ -530,7 +530,7 @@ ecs/config.hpp           Phase lives here; there is no ecs/phase.hpp
 ecs/macros.hpp
 ```
 
-No `ecs/detail/**` on the install interface. Engine code including detail headers is unsupported.
+No `ecs/detail/**` on the install interface. Including private headers is unsupported.
 
 **No `friend` classes.** Types collaborate through explicit APIs only: `Query` and `SystemContext` use `World`'s public methods; command playback goes through `World::CommandSink` (type-erased immediate mutations). Tests do not get a privileged back door into `World::Impl`. Capacity of the component registry is tested on `ComponentRegistry` itself (`testing_pad_to` + `register_type`). Stress tests mint many types with `World::register_component_desc` (also wrapped as `ecs::testing::register_component_desc` in the non-installed `src/testing.hpp`).
 
@@ -538,7 +538,7 @@ No `ecs/detail/**` on the install interface. Engine code including detail header
 
 ## Testing requirements (normative)
 
-Framework: Google Test. One or more test executables discovered by VS Test Explorer and ReSharper.
+Framework: Google Test. Executable `ecs_tests`.
 
 Every public API has tests. Required boundary classes:
 
@@ -562,7 +562,7 @@ No test may use wall-clock as an oracle for simulation values.
 
 ## Skill (end of implementation)
 
-After the library is test-green, add a Grok skill `ecs-framework` that teaches an agent how to attach this library to the engine: CMake `find_package`, public includes, how to declare components/systems, phases (render = Late), dependencies, OneFrame events, observers, determinism rules, and what not to include. The skill points at this design and the public headers; it does not re-specify the internals.
+After the library is test-green, add a skill `ecs-framework` that teaches an agent how to call this library: CMake `find_package`, public includes, how to declare components and systems, the Early / Update / Late phases, dependencies, OneFrame, observers, determinism rules, and what not to include. The skill points at this design and the public headers; it does not re-specify the internals.
 
 ## Key decisions
 
@@ -570,11 +570,11 @@ After the library is test-green, add a Grok skill `ecs-framework` that teaches a
 2. **Archetypes + SoA chunks** — large component-type counts and multi-component iteration.
 3. **Name-sorted dense ids at `build()`** — TU order must not affect determinism.
 4. **Three phases as barriers, deps inside phases, greedy deterministic waves** — parallel without races.
-5. **Unspecified conflicts get a deterministic id-order edge** — engine does not crash if someone forgets DependsOn; strict mode available.
+5. **Unspecified conflicts get a deterministic id-order edge** — a missing `DependsOn` still has a stable order; strict mode is available.
 6. **Trivially copyable components only in v1** — `memmove` chunks, no hidden alloc.
-7. **No exceptions, no RTTI, no production third-party** — engine constraints.
-8. **Google Test only in tests** — VS + ReSharper.
-9. **OneFrame stripped after Late** — render in Late still sees this frame's events.
+7. **No exceptions, no RTTI, no production third-party** — library constraints.
+8. **Google Test only in tests.**
+9. **OneFrame stripped after Late** — values added during this `update()` stay visible through Late.
 10. **Codegen emits one sorted registration TU** — easy registration without static-init UB.
 
 ## Alternatives considered
@@ -588,5 +588,5 @@ After the library is test-green, add a Grok skill `ecs-framework` that teaches a
 | Static auto-registration only | | TU order |
 | Fibers / custom job system | v1 | STL threads enough; results must match 1 thread |
 | Non-trivial components | v1 | YAGNI, allocator in components breaks hashing/determinism |
-| More than 3 phases | | Early/Update/Late cover render-last; extra phases are engine policy via deps |
-| Exceptions as error policy | | engine is deterministic, no throw in sim |
+| More than 3 phases | | Early / Update / Late are the barriers; further ordering is `DependsOn` |
+| Exceptions as error policy | | deterministic simulation, no throw |

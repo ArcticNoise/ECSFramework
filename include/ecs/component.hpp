@@ -26,8 +26,12 @@ struct ComponentTraits {
 #define ECS_COMPONENT_EX(Type, FlagsExpr)                                                          \
     template <>                                                                                    \
     struct ecs::ComponentTraits<Type> {                                                            \
-        static constexpr const char* name() { return #Type; }                                      \
-        static constexpr ecs::ComponentFlags flags() { return (FlagsExpr); }                       \
+        static constexpr const char* name() {                                                      \
+            return #Type;                                                                          \
+        }                                                                                          \
+        static constexpr ecs::ComponentFlags flags() {                                             \
+            return (FlagsExpr);                                                                    \
+        }                                                                                          \
     };                                                                                             \
     static_assert(std::is_trivially_copyable_v<Type>);                                             \
     static_assert(std::is_trivially_destructible_v<Type>)

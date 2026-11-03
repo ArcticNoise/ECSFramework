@@ -2,30 +2,30 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Реализовать детерминированный archetype-ECS (C++20, CMake, Google Test) с фазами Early/Update/Late, параллельным планировщиком, OneFrame/singleton, наблюдателями и поставкой в движок как CMake-пакет.
+**Goal:** Implement a deterministic archetype ECS (C++20, CMake, Google Test) with Early/Update/Late phases, a parallel scheduler, OneFrame/singleton, observers, and delivery as a CMake package.
 
-**Architecture:** Публичный API только в `include/ecs`. Хранение — архетипы и SoA-чанки. Ids типов назначаются на `World::build()` сортировкой имён. Планировщик строит волны внутри фазы, конфликты write/read сериализует детерминированно, циклы возвращает как `Status::CycleDetected` с путём. `thread_count` не влияет на `state_hash()`.
+**Architecture:** Public API only in `include/ecs`. Storage is archetypes and SoA chunks. Type ids are assigned in `World::build()` by sorting names. The scheduler builds waves inside a phase, serializes write/read conflicts deterministically, and returns cycles as `Status::CycleDetected` with a path. `thread_count` does not affect `state_hash()`.
 
-**Tech Stack:** C++20, MSVC 2022, CMake ≥ 3.24, Google Test (только tests), STL, без production-зависимостей.
+**Tech Stack:** C++20, MSVC 2022 and Clang, CMake ≥ 3.24, Google Test (tests only), STL, no production dependencies.
 
 **Spec:** `docs/design.md`
 
 ## Global Constraints
 
-- C++20, `/permissive-`, `/W4 /WX` на нашем коде, без исключений, RTTI не требуется.
-- Production: ноль сторонних библиотек. Google Test — FetchContent, pin, не install.
-- Компоненты v1: trivially copyable и trivially destructible.
-- Запрещены `std::unordered_*` для порядка итерации, id, schedule; запрещён `typeid` как идентичность; запрещена static-init регистрация как единственный путь.
-- Namespace `ecs`. Публичные заголовки — только список из spec.
-- Дефолтный артефакт — static library `ECSFramework::ECSFramework`.
-- Каждая задача — TDD: падающий тест → минимум кода → зелёный → коммит.
-- Не отмечать чекбокс задачи, пока её тесты не зелёные.
-- Коммит при красных тестах запрещён. Это enforce'ит `tools/githooks/pre-commit` (CTest Debug). `git commit --no-verify` запрещён. Пока нет `CMakeLists.txt`, хук пропускает прогон тестов.
-- После каждого изменения C++ файла — `clang-format -i --style=file`. Стиль: корневой `.clang-format` (уже есть, не пересоздавать). Хук гоняет `--dry-run --Werror` по staged C++ и блокирует коммит, если формат не совпал.
+- C++20. MSVC: `/permissive-`, `/W4 /WX` on our code. Other compilers: `-Wall -Wextra -Wpedantic -Werror` on our code. No exceptions. RTTI is not required.
+- Production: zero third-party libraries. Google Test is FetchContent, pinned, not installed.
+- v1 components: trivially copyable and trivially destructible.
+- Forbidden: `std::unordered_*` for iteration, id, or schedule order; `typeid` as identity; static-init registration as the only path.
+- Namespace `ecs`. Public headers are only the list in the spec.
+- Default artifact is the static library `ECSFramework::ECSFramework`.
+- Each task is TDD: failing test → minimum code → green → commit.
+- Do not check a task's box until its tests are green.
+- Committing with red tests is forbidden. `tools/githooks/pre-commit` enforces that (CTest Debug). `git commit --no-verify` is forbidden. Until `CMakeLists.txt` exists, the hook skips the test run.
+- After every C++ edit, `clang-format -i --style=file`. Style: the root `.clang-format` (it already exists; do not recreate it). The hook runs `--dry-run --Werror` on staged C++ and blocks the commit if the format does not match.
 
 ## File map
 
-Создаются по мере задач (не заранее пустыми «на будущее»):
+Created as tasks need them (not as empty placeholders ahead of time):
 
 | Path | Responsibility |
 |------|----------------|
@@ -48,7 +48,7 @@
 | `src/*.cpp` + private headers under `src/` | implementation |
 | `tests/test_*.cpp` | Google Test |
 | `tools/codegen/` | registration codegen |
-| `samples/consume/` | крошечный consumer для install-теста |
+| `samples/consume/` | small install smoke sample |
 
 ---
 
@@ -175,7 +175,7 @@ ctest --test-dir build -C Debug --output-on-failure
 .\build\tests\Debug\ecs_tests.exe
 ```
 
-Expected: PASS, binary exists for VS/ReSharper.
+Expected: PASS, `ecs_tests` binary exists.
 
 - [ ] **Step 5: Commit**
 
@@ -198,7 +198,7 @@ git commit -m "build: CMake library skeleton and Google Test smoke"
 
 **Interfaces:**
 - Consumes: Task 1 targets
-- Produces: `ecs::Status`, `ecs::Result<T>`, `ecs::Entity`, `ecs::kNullEntity`, id aliases, `ecs::Phase`, `ecs::WorldConfig` — сигнатуры **точно** как в `docs/design.md`
+- Produces: `ecs::Status`, `ecs::Result<T>`, `ecs::Entity`, `ecs::kNullEntity`, id aliases, `ecs::Phase`, `ecs::WorldConfig` — signatures **exactly** as in `docs/design.md`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -262,7 +262,7 @@ Expected: missing headers / missing types.
 
 - [ ] **Step 3: Write minimal implementation**
 
-Реализовать типы **буквально** из раздела «Core types» и «Error policy» в `docs/design.md`. `Result<T>` — value-or-status, `message()` возвращает `const char*` (пустая строка если нет). Не использовать исключения.
+Implement the types **literally** from "Core types" and "Error policy" in `docs/design.md`. `Result<T>` is value-or-status. `message()` returns `const char*` (empty string when there is none). Do not use exceptions.
 
 - [ ] **Step 4: Run tests — PASS**
 
@@ -273,11 +273,11 @@ Expected: missing headers / missing types.
 ### Task 3: Entity pool (create / destroy / generation)
 
 **Files:**
-- Create: `include/ecs/world.hpp` (пока только entity API)
+- Create: `include/ecs/world.hpp` (entity API only at this step)
 - Create: `src/entity_pool.hpp`, `src/entity_pool.cpp`
 - Modify: `src/world.cpp`
 - Create: `tests/test_entity_pool.cpp`
-- Modify: `CMakeLists.txt` (добавить cpp)
+- Modify: `CMakeLists.txt` (add the cpp)
 
 **Interfaces:**
 - Consumes: `Entity`, `WorldConfig`, `Status`
@@ -301,7 +301,7 @@ public:
 };
 ```
 
-`create()` при переполнении возвращает `kNullEntity`. Index 0 никогда не выдаётся. `max_entities == 0` — объект строится, но `create()` всегда null; **нет**: spec говорит `max_entities == 0` rejected. Конструктор при `max_entities == 0` приводит конфиг к валидному состоянию нельзя — хранить флаг invalid. Проще: при `max_entities < 1` `create()` всегда null и `config().max_entities` сохраняется как передано; тест `MaxEntitiesZeroRejectsCreate`. При `max_entities == 1` живых сущностей 0 (только слот 0).
+`create()` returns `kNullEntity` when full. Index 0 is never issued. `max_entities == 0` still constructs, but `create()` is always null. The spec does **not** say `max_entities == 0` is rejected: a constructor cannot return `Status` without exceptions, so it must not rewrite the config into a valid one. When `max_entities < 1`, `create()` is always null and `config().max_entities` stays as given; test `MaxEntitiesZeroRejectsCreate`. When `max_entities == 1`, live entities are 0 (only slot 0).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -372,7 +372,7 @@ TEST(EntityPool, DestroyNullIsInvalid) {
 - Create: `include/ecs/component.hpp`
 - Create: `src/component_registry.hpp`, `src/component_registry.cpp`
 - Create: `tests/test_component_registry.cpp`
-- Modify: `World` — `register_component<T>()`, `build()` начинает назначать id
+- Modify: `World` — `register_component<T>()`, `build()` starts assigning ids
 
 **Interfaces:**
 - Consumes: `Status`, `ComponentTypeId`
@@ -394,7 +394,7 @@ struct ComponentTraits {
 #define ECS_COMPONENT(Type, ...) /* see macros below */
 ```
 
-Макрос:
+Macro:
 
 ```cpp
 #define ECS_COMPONENT(Type, ...) \
@@ -404,9 +404,9 @@ struct ComponentTraits {
     /* specialize ComponentTraits<Type> with name #Type and flags from __VA_ARGS__ */
 ```
 
-Реализация макроса должна принимать 0+ флагов: `OneFrame`, `Singleton`. Использовать `ecs::ComponentFlags` identifiers в аргументах: `ECS_COMPONENT(DamageEvent, ecs::ComponentFlags::OneFrame)`.
+The macro must accept zero or more flags: `OneFrame`, `Singleton`. Use `ecs::ComponentFlags` identifiers in the arguments: `ECS_COMPONENT(DamageEvent, ecs::ComponentFlags::OneFrame)`.
 
-Минимальный рабочий вариант без препроцессорной магии флагов:
+Minimum working form without preprocessor flag magic:
 
 ```cpp
 template <typename T>
@@ -427,20 +427,20 @@ struct ComponentTraits {
 #define ECS_COMPONENT(Type) ECS_COMPONENT_EX(Type, ecs::ComponentFlags::None)
 ```
 
-И отдельные макросы `ECS_COMPONENT_ONEFRAME(Type)`, `ECS_COMPONENT_SINGLETON(Type)`, `ECS_COMPONENT_ONEFRAME_SINGLETON(Type)`. Это v1 макросов; обобщённый varargs — Task 15.
+Plus separate macros `ECS_COMPONENT_ONEFRAME(Type)`, `ECS_COMPONENT_SINGLETON(Type)`, `ECS_COMPONENT_ONEFRAME_SINGLETON(Type)`. That is the v1 macro set; a generalized varargs form is Task 15.
 
 `World::register_component<T>()`:
-- отказывает, если `ComponentTraits<T>::name()` это `"UNREGISTERED"` → `InvalidComponent`
+- reject when `ComponentTraits<T>::name()` is `"UNREGISTERED"` → `InvalidComponent`
 - duplicate type → `DuplicateRegistration`
-- duplicate name другой тип → `DuplicateRegistration`
-- больше 65535 типов → `CapacityExceeded`
+- duplicate name on another type → `DuplicateRegistration`
+- more than 65535 types → `CapacityExceeded`
 
 `World::build()`:
-- сортирует имена лексикографически
-- назначает dense `ComponentTypeId` 0..n-1
-- повторный `build()` стабилен, если набор типов тот же
+- sort names lexicographically
+- assign dense `ComponentTypeId` 0..n-1
+- a second `build()` is stable when the type set is the same
 
-Тесты:
+Tests:
 
 ```cpp
 struct Position { float x, y, z; };
@@ -492,7 +492,7 @@ TEST(ComponentRegistry, OneFrameAndSingletonFlags) {
 }
 ```
 
-Добавить `World::component_id<T>() -> Result<ComponentTypeId>` (`NotFound` до `build()`).
+Add `World::component_id<T>() -> Result<ComponentTypeId>` (`NotFound` before `build()`).
 
 - [ ] **Step 2: FAIL**
 - [ ] **Step 3: Implement registry in src, public API on World**
@@ -506,7 +506,7 @@ TEST(ComponentRegistry, OneFrameAndSingletonFlags) {
 **Files:**
 - Create: `src/archetype.hpp`, `src/archetype.cpp`, `src/chunk.hpp`, `src/chunk.cpp`
 - Create: `tests/test_archetype.cpp`
-- Tests may use a narrow test-only friend or internal API exposed via `ecs::detail` **not installed**. Для unit-тестов хранилища допустим `#include` из `src/` только в `tests` через `target_include_directories(ecs_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)`. Публичный `include/` этот API не содержит.
+- Tests may use a narrow test-only internal API exposed via `ecs::detail` **not installed**. Storage unit tests may `#include` from `src/` only in `tests`, via `target_include_directories(ecs_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)`. The public `include/` does not contain that API. No `friend`.
 
 **Interfaces:**
 - Consumes: `ComponentTypeId`, `Entity`, `WorldConfig.chunk_bytes`
@@ -520,7 +520,7 @@ TEST(ComponentRegistry, OneFrameAndSingletonFlags) {
   - `entity_at(ArchetypeId, row)`
   - empty signature archetype id 0 exists after init
 
-- [ ] **Step 1: Failing tests** (через внутренний API, не через World):
+- [ ] **Step 1: Failing tests** (through the internal API, not through World):
 
 ```cpp
 TEST(Archetype, EmptySignatureExists) {
@@ -549,7 +549,7 @@ TEST(Archetype, SoAColumnsAligned16) {
 }
 ```
 
-Точные тела тестов писать против реального `detail` API, который агент фиксирует в `src/archetype.hpp` в этом же шаге **до** имплементации cpp: сначала заголовок + тесты, потом cpp.
+Write the exact test bodies against the real `detail` API, which the agent fixes in `src/archetype.hpp` in this same step **before** the cpp: header + tests first, then cpp.
 
 - [ ] **Step 2: FAIL**
 - [ ] **Step 3: Implement chunks**: header + entity column + per-component columns + dirty bitset bytes. Capacity computed so `header + entities + sum(align_up(cap*size)) + dirty_bits <= chunk_bytes`. If that cap would be 0, still allocate cap=1 (chunk may exceed `chunk_bytes` in that degenerate case) — test this.
@@ -566,7 +566,7 @@ TEST(Archetype, SoAColumnsAligned16) {
 
 **Interfaces:**
 - Consumes: Tasks 3–5
-- Produces: `add/set/remove/has/get/get_mut` as in spec. Structural ops **immediate** (command buffer — Task 9). `get`/`get_mut` на stale → nullptr, не UB. `add` существующего → `AlreadyExists`. `remove` отсутствующего → `NotFound`. Singleton type on entity → `IsSingleton`. Unregistered type → `InvalidComponent`. `get_mut` marks dirty (dirty consumed in Task 14; здесь достаточно публичного `is_modified<T>(Entity)` test hook, **не** часть public engine API — `#ifdef ECS_TESTING` или метод только в tests friend. Решение: `bool World::was_mutated<T>(Entity) const` в public API не тащить. Тест проверяет, что `get_mut` возвращает указатель, по которому запись видна следующему `get`. Dirty bits тестировать в Task 14.)
+- Produces: `add/set/remove/has/get/get_mut` as in spec. Structural ops **immediate** (command buffer — Task 9). `get`/`get_mut` on a stale entity → nullptr, not UB. `add` of an existing component → `AlreadyExists`. `remove` of a missing component → `NotFound`. Singleton type on an entity → `IsSingleton`. Unregistered type → `InvalidComponent`. `get_mut` marks dirty (dirty is consumed in Task 14; a public `is_modified<T>(Entity)` test hook is enough here, and it is **not** part of the public API — not `#ifdef ECS_TESTING`, and not a test-only friend. Decision: do not put `bool World::was_mutated<T>(Entity) const` on the public API. The test checks that `get_mut` returns a pointer whose write is visible to the next `get`. Test dirty bits in Task 14.)
 
 - [ ] **Step 1: Failing tests**
 
@@ -669,9 +669,9 @@ public:
 };
 ```
 
-Правила доступа из spec: `T` write, `const T` read, `Exclude<T>` filter. Singleton в query → `each` no-op и `count()==0` плюс debug assert; тест ожидает `count()==0` без крэша, если query построен через API, которое возвращает empty. Лучше: `world.query<SingletonType>()` — пустой query. Не бросать.
+Access rules from the spec: `T` write, `const T` read, `Exclude<T>` filter. A singleton in a query → `each` is a no-op and `count()==0`, plus a debug assert. The test expects `count()==0` without a crash when the query is built through an API that returns empty. Prefer: `world.query<SingletonType>()` is an empty query. Do not throw.
 
-Порядок: archetype id ascending, row ascending.
+Order: archetype id ascending, row ascending.
 
 - [ ] **Step 1: Failing tests**
 
@@ -718,7 +718,7 @@ TEST(Query, ConstDoesNotNeedMut) {
 - Modify: `world.hpp` / `world.cpp`
 - Create: `tests/test_singleton.cpp`
 
-**Interfaces:** `set_singleton` / `remove_singleton` / `has_singleton` / `singleton` / `singleton_mut` из spec.
+**Interfaces:** `set_singleton` / `remove_singleton` / `has_singleton` / `singleton` / `singleton_mut` from the spec.
 
 - [ ] **Step 1: Failing tests**
 
@@ -772,7 +772,7 @@ TEST(Singleton, QueryIgnoresSingletonType) {
 
 ### Task 9: Command buffer (deferred structural ops during update)
 
-Ещё нет систем; ввести `World::begin_frame()` / `end_frame()` как внутренность `update`, и публичный тестовый крючок не нужен, если сразу есть пустой `update(float)`.
+Systems do not exist yet. Introduce `World::begin_frame()` / `end_frame()` as the inside of `update`. A public test hook is unnecessary if an empty `update(float)` exists immediately.
 
 **Files:**
 - Modify: `world.hpp` — `Status update(float dt); FrameIndex frame() const;`
@@ -780,10 +780,10 @@ TEST(Singleton, QueryIgnoresSingletonType) {
 - Create: `tests/test_command_buffer.cpp`
 
 **Interfaces:**
-- Вне `update` — immediate (как сейчас).
-- Внутри `update` — пока нет пользовательских систем, buffer пустой. Чтобы тестировать deferral **до** Task 11, добавить тестовый helper в `tests` через friend `World`: не делать. Вместо этого: `World::defer(Fn)` **не** публиковать. Тесты Task 9 проверяют: `update` инкрементирует `frame`; `update` без `build` сам вызывает `build`; 0 systems ok.
+- Outside `update` — immediate (as now).
+- Inside `update` — there are no caller systems yet, so the buffer is empty. To test deferral **before** Task 11, do not add a test helper in `tests` via `friend World`. Do not publish `World::defer(Fn)`. Task 9 tests check: `update` increments `frame`; `update` without `build` calls `build` itself; 0 systems is ok.
 
-Полноценные тесты deferral — Task 11 (системы вызывают `ctx.create`). В Task 9 реализовать buffer типы и playback API, покрыть unit-тестами `detail::CommandBuffer`:
+Full deferral tests are Task 11 (systems call `ctx.create`). In Task 9, implement the buffer types and playback API, and cover `detail::CommandBuffer` with unit tests:
 
 ```cpp
 TEST(CommandBuffer, PlaybackOrderIsRecordOrder) {
@@ -813,7 +813,7 @@ TEST(CommandBuffer, DestroyInvalidatesLaterAddOnSameHandle) {
 - Modify: `world.cpp` end of `update`
 - Create: `tests/test_oneframe.cpp`
 
-**Interfaces:** после всех систем (пока пусто) и перед `frame++` снять все OneFrame компоненты и OneFrame singletons. Порядок: `ComponentTypeId` asc, затем entity index asc.
+**Interfaces:** after all systems (none yet) and before `frame++`, strip every OneFrame component and OneFrame singleton. Order: `ComponentTypeId` ascending, then entity index ascending.
 
 - [ ] **Step 1: Failing tests**
 
@@ -859,7 +859,7 @@ TEST(OneFrame, ZeroEntitiesNoCrash) {
 }
 ```
 
-Observers для OneFrame — Task 14; здесь только снятие.
+Observers for OneFrame are Task 14; this task only strips.
 
 - [ ] **Step 2: FAIL**
 - [ ] **Step 3: Implement strip in update()**
@@ -898,7 +898,7 @@ struct EarlySys {
 };
 ```
 
-`register_system<T>()` duplicate → `DuplicateRegistration`. `SystemId` после `build()` — сортировка **имён**. Имя системы: `SystemTraits<T>::name()`, макрос позже; пока
+`register_system<T>()` duplicate → `DuplicateRegistration`. After `build()`, `SystemId` is **name** sort order. System name: `SystemTraits<T>::name()`. The macro comes later; for now:
 
 ```cpp
 template <typename T>
@@ -911,9 +911,9 @@ struct SystemTraits {
 };
 ```
 
-В тестах `static constexpr const char* ecs_name = "EarlySys";`.
+In tests, `static constexpr const char* ecs_name = "EarlySys";`.
 
-Порядок фаз: записать в массив метки при run.
+Phase order: append markers to an array when the system runs.
 
 - [ ] **Step 1: Failing tests**
 
@@ -943,7 +943,7 @@ TEST(Systems, StructuralCreateDeferredUntilAfterSystem) {
 }
 ```
 
-Для теста deferral: `living_count()` во время `update` из системы — через `ctx.world().living_count()` видит pre-playback. Зафиксировать это в тесте.
+Deferral test: `living_count()` during `update`, read from the system through `ctx.world().living_count()`, sees the pre-playback count. Lock that in the test.
 
 - [ ] **Step 2: FAIL**
 - [ ] **Step 3: Implement serial scheduler by phase, command merge after each system (wave size 1). Parallel — Task 13.**
@@ -958,7 +958,7 @@ TEST(Systems, StructuralCreateDeferredUntilAfterSystem) {
 - Modify: `src/scheduler.cpp`
 - Create: `tests/test_dependencies.cpp`
 
-**Interfaces:** `DependsOn<Other...>`. `build()` / `update` → `CycleDetected`. `Result`/`Status` message: `"A -> B -> C -> A"`. Добавить `const char* World::last_error() const`.
+**Interfaces:** `DependsOn<Other...>`. `build()` / `update` → `CycleDetected`. `Result`/`Status` message: `"A -> B -> C -> A"`. Add `const char* World::last_error() const`.
 
 - [ ] **Step 1: Failing tests**
 
@@ -997,10 +997,10 @@ TEST(Deps, UnregisteredDependsOnIsInvalidSystem) {
 }
 ```
 
-Нормализация цикла: начинать строку с лексикографически минимального имени на цикле, дальше по направлению рёбер. Тесты завязаны на это правило — записать его и в `docs/design.md` одной фразой, если ещё нет (добавить в design, это уточнение контракта).
+Cycle normalization: start the string at the lexicographically smallest name on the cycle, then follow edges. Tests depend on this rule — record it in `docs/design.md` in one sentence if it is not there yet (add it to the design; it is a contract clarification).
 
 - [ ] **Step 2: FAIL**
-- [ ] **Step 3: Kahn per phase; leftover → reconstruct cycle.** Dummy barrier не нужен: фазы отдельно, плюс проверка ребра Early←Late.
+- [ ] **Step 3: Kahn per phase; leftover → reconstruct cycle.** A dummy barrier is unnecessary: phases are separate, plus a check of an Early←Late edge.
 - [ ] **Step 4: PASS**
 - [ ] **Step 5: Commit** `feat: system dependency DAG and cycle reporting`
 
@@ -1014,11 +1014,11 @@ TEST(Deps, UnregisteredDependsOnIsInvalidSystem) {
 - Modify: `WorldConfig.thread_count` already exists
 
 **Interfaces:**
-- Конфликт: общая компонента, хотя бы один Write (включая singleton write).
-- Default: ребро lower `SystemId` → higher.
-- Strict: `build()` ошибка, message содержит оба имени и имя компоненты.
-- Thread pool: N воркеров, wave с 1 системой не спавнит лишней синхронизации, но результат тот же.
-- `state_hash()` — реализовать в этом таске, если ещё нет.
+- Conflict: a shared component, at least one Write (including a singleton write).
+- Default: edge from the lower `SystemId` to the higher one.
+- Strict: `build()` fails; the message contains both system names and the component name.
+- Thread pool: N workers. A wave with 1 system does not spawn extra synchronization, and the result is the same.
+- `state_hash()` — implement in this task if it does not exist yet.
 
 - [ ] **Step 1: Failing tests**
 
@@ -1055,10 +1055,10 @@ TEST(StateHash, ComponentBytesChangeHash) {
 }
 ```
 
-`Status::AccessConflict` добавить в `status.hpp` и в таблицу spec.
+Add `Status::AccessConflict` to `status.hpp` and to the spec table.
 
 - [ ] **Step 2: FAIL**
-- [ ] **Step 3: Implement greedy waves (spec scheduler algorithm step 5). Thread pool with packed task array, join after wave. TLS command buffers merged by SystemId.** Никакого `rand`. Hash: FNV-1a 64 по spec.
+- [ ] **Step 3: Implement greedy waves (spec scheduler algorithm step 5). Thread pool with packed task array, join after wave. TLS command buffers merged by SystemId.** No `rand`. Hash: FNV-1a 64 as in the spec.
 - [ ] **Step 4: PASS**
 - [ ] **Step 5: Commit** `feat: parallel waves with deterministic hashes`
 
@@ -1071,7 +1071,7 @@ TEST(StateHash, ComponentBytesChangeHash) {
 - Modify: `world.hpp` — `observer<Event, Fn>`
 - Create: `tests/test_observers.cpp`
 
-**Interfaces:** как spec. Destroy: entity alive during all OnRemoved, generation bump after. OnModified не на add. OneFrame strip стреляет OnRemoved.
+**Interfaces:** as in the spec. Destroy: the entity is alive during every OnRemoved, and the generation bumps after. OnModified does not fire on add. OneFrame strip fires OnRemoved.
 
 - [ ] **Step 1: Failing tests**
 
@@ -1088,7 +1088,7 @@ TEST(Observer, ObserverMayEnqueueAdd) {}
 TEST(Observer, ZeroObserversNoCostPath) {}
 ```
 
-Каждый TEST с полным телом: регистрируем компоненты, вешаем лямбду, которая пушит в `vector`, сравниваем.
+Each TEST has a full body: register components, attach a lambda that pushes into a `vector`, compare.
 
 - [ ] **Step 2: FAIL**
 - [ ] **Step 3: Dirty bitset drain after each wave; structural events after command playback. Recursive drain with ceiling 1'000'000.**
@@ -1121,7 +1121,7 @@ struct MovementSystem {
 };
 ```
 
-Дополнительно один макрос, который генерирует using-алиасы:
+Additionally, one macro that generates the using-aliases:
 
 ```cpp
 #define ECS_SYSTEM(Type, PhaseExpr, ...) \
@@ -1133,9 +1133,9 @@ struct MovementSystem {
     }
 ```
 
-Не усложнять макрос до DSL. Канон v1: `ECS_COMPONENT*` (уже есть) + `ECS_SYSTEM_NAME` + typed `using` members. Проверить, что система с макросом регистрируется и попадает в schedule.
+Do not grow the macro into a DSL. v1 canon: `ECS_COMPONENT*` (already present) + `ECS_SYSTEM_NAME` + typed `using` members. Check that a system declared with the macro registers and lands in the schedule.
 
-- [ ] **Step 1: Failing test** — система, объявленная с макросом, бежит в Late и DependsOn другой системы.
+- [ ] **Step 1: Failing test** — a system declared with the macro runs in Late and `DependsOn` another system.
 - [ ] **Step 2: FAIL**
 - [ ] **Step 3: Implement macros, no static constructors**
 - [ ] **Step 4: PASS**
@@ -1153,7 +1153,7 @@ struct MovementSystem {
 
 **Interfaces:**
 - CLI: `ecs_codegen --input a.hpp --input b.hpp --output register_all.cpp`
-- Сканирует строки `ECS_COMPONENT(` / `ECS_COMPONENT_EX(` / `ECS_COMPONENT_ONEFRAME(` / `ECS_COMPONENT_SINGLETON(` / `ECS_SYSTEM_NAME(` / `struct Foo` с `ecs_name`. Простой текстовый скан, не полноценный C++ parser.
+- Scans lines `ECS_COMPONENT(` / `ECS_COMPONENT_EX(` / `ECS_COMPONENT_ONEFRAME(` / `ECS_COMPONENT_SINGLETON(` / `ECS_SYSTEM_NAME(` / `struct Foo` with `ecs_name`. A simple text scan, not a full C++ parser.
 - Output:
 
 ```cpp
@@ -1169,10 +1169,10 @@ void ecs_register_all(ecs::World& world) {
 }
 ```
 
-- Детерминизм: одинаковые входы → байтово одинаковый stdout/file (LF).
+- Determinism: the same inputs → byte-identical stdout/file (LF).
 - CMake: `ecs_generate_registration(TARGET t HEADERS ...)` custom command.
 
-- [x] **Step 1: Golden test** — прогнать tool в CMake fixture, `EXPECT_EQ` с `tests/codegen/golden/register_all.cpp`.
+- [x] **Step 1: Golden test** — run the tool in a CMake fixture, `EXPECT_EQ` against `tests/codegen/golden/register_all.cpp`.
 - [x] **Step 2: FAIL** (tool missing)
 - [x] **Step 3: Implement scanner + writer, no 3rd party**
 - [x] **Step 4: PASS** including byte-identical second run
@@ -1190,8 +1190,8 @@ void ecs_register_all(ecs::World& world) {
 
 **Interfaces:**
 - `cmake --install build --prefix dist`
-- Consumer: `CMAKE_PREFIX_PATH=dist` + `find_package(ECSFramework CONFIG REQUIRED)` + link alias.
-- `samples/consume` **не** добавляет `src/` в include. Попытки `#include <archetype.hpp>` не должны находить файл.
+- Caller: `CMAKE_PREFIX_PATH=dist` + `find_package(ECSFramework CONFIG REQUIRED)` + link the alias.
+- `samples/consume` does **not** add `src/` to the include path. `#include <archetype.hpp>` must not find a file.
 
 - [x] **Step 1: Failing** — install rules missing, consume sample fails `find_package`
 - [x] **Step 2: Implement install**
@@ -1201,9 +1201,9 @@ void ecs_register_all(ecs::World& world) {
 # executed via add_test COMMAND ${CMAKE_COMMAND} -P
 ```
 
-Проще: `add_test(NAME consume_sample COMMAND ...)` который конфигурит и собирает sample против install prefix. Сделать это работающим ctest.
+Simpler: `add_test(NAME consume_sample COMMAND ...)` that configures and builds the sample against the install prefix. Make that a working ctest.
 
-- [x] **Step 4: PASS**, и `samples/consume` линкуется static
+- [x] **Step 4: PASS**, and `samples/consume` links the static library
 - [x] **Step 5: Commit** `build: CMake package export and consume sample`
 
 ---
@@ -1214,9 +1214,9 @@ void ecs_register_all(ecs::World& world) {
 - Create: `tests/test_limits.cpp`
 - Create: `tests/test_determinism.cpp`
 
-Не новый функционал — только тесты. Если дырка в коде — fix в том же коммите, что и тест.
+No new functionality — tests only. If the code has a hole, fix it in the same commit as the test.
 
-Обязательные TEST:
+Required TESTs:
 
 ```
 Limits.ZeroComponentsZeroSystems
@@ -1226,7 +1226,7 @@ Limits.RecycleThousandTimes
 Limits.Register1024ComponentTypes   // generated structs via template<int N> TypeN + name traits specialization in a loop using a ComponentDesc runtime API? 
 ```
 
-Для 1024 типов не писать 1024 макроса. Добавить **runtime** регистрацию для стресса (не замена макросов):
+Do not write 1024 macros for 1024 types. Add **runtime** registration for the stress test (not a replacement for the macros):
 
 ```cpp
 Status World::register_component_desc(ComponentDesc desc);
@@ -1238,12 +1238,12 @@ struct ComponentDesc {
 };
 ```
 
-Это публичный API? Для движка не нужен. Сделать `ecs::testing` friend или `register_component_desc` в `ecs/detail` **не install**. Тест линкует detail.
+Is this public API? It does not need to be. Do not use `friend`. Put `register_component_desc` where tests can call it without installing `ecs/detail`. The test links the detail sources.
 
-Также:
+Also:
 
 ```
-Limits.ComponentTypeIdExhaustion  // 65536th desc → CapacityExceeded (можно симулировать, заполнив registry до max без реальных колонок — desc size 1)
+Limits.ComponentTypeIdExhaustion  // 65536th desc → CapacityExceeded (may be simulated by filling the registry to max without real columns — desc size 1)
 Limits.ManyComponentsOnOneEntity  // add 32 types
 Limits.EmptyQueryAndEmptyEach
 Deps.CycleMessageStableAcrossRebuilds
@@ -1252,7 +1252,7 @@ OneFrame.ManyEntitiesStrippedDeterministic
 Observers.DestroyOrderMatchesTypeIdThenEntityIndex
 ```
 
-`register_component_desc` описать в `docs/design.md` как internal testing hook, не как engine API.
+`register_component_desc` is described in `docs/design.md` as an internal testing hook, not as a required call-site API.
 
 - [x] **Step 1: Write all tests (they fail or already pass)**
 - [x] **Step 2: Run; fix production code until green**
@@ -1263,29 +1263,29 @@ Observers.DestroyOrderMatchesTypeIdThenEntityIndex
 ### Task 19: Umbrella polish + integration skill
 
 **Files:**
-- Modify: `include/ecs/ecs.hpp` — include всех public headers
-- Create: `.grok/skills/ecs-framework/SKILL.md` (или путь, который принят у пользователя для project skills: `.grok/skills/ecs-framework/SKILL.md`)
-- Modify: `README.md` если команды/пример разъехались с фактом
-- Modify: `AGENTS.md` только если команды сборки изменились
+- Modify: `include/ecs/ecs.hpp` — include every public header
+- Create: `.grok/skills/ecs-framework/SKILL.md` (or the path this repo uses for project skills: `.grok/skills/ecs-framework/SKILL.md`)
+- Modify: `README.md` if the commands or the example drifted from the code
+- Modify: `AGENTS.md` only if the build commands changed
 
-**Skill contents (обязательные секции, без копипасты internals):**
+**Skill contents (required sections, no copy of the internals):**
 
-1. Когда применять: интеграция ECSFramework в C++ движок.
-2. CMake: `find_package`, линковка alias, запрет include `src/`.
-3. Компоненты: `ECS_COMPONENT*`, trivially copyable, kinds.
-4. Системы: тип + `update` + phase + DependsOn; Early/Update/Late; рендер = Late.
-5. Кодоген `ecs_generate_registration`.
-6. Observers и OneFrame (события кадра).
-7. Детерминизм: dt снаружи, не unordered, hash для регрессий.
-8. Чего не делать: патчить фреймворк, static-init регистрация, писать в чужие компоненты без Writes, ждать порядок внутри волны.
-9. Ссылки: `docs/design.md`, `include/ecs/`.
+1. When to apply: calling ECSFramework from C++ via the CMake package.
+2. CMake: `find_package`, link the alias, do not include `src/`.
+3. Components: `ECS_COMPONENT*`, trivially copyable, kinds.
+4. Systems: type + `update` + phase + DependsOn; Early/Update/Late, in that order.
+5. Codegen `ecs_generate_registration`.
+6. Observers and OneFrame.
+7. Determinism: `dt` from the caller, no unordered containers, hash for regressions.
+8. Do not: patch the framework, static-init registration, write a component without `Writes`, depend on order inside a wave.
+9. References: `docs/design.md`, `include/ecs/`.
 
-Skill писать плотно, без дублирования алгоритма Kahn.
+Write the skill densely. Do not duplicate the Kahn algorithm.
 
 - [x] **Step 1: Write skill file**
-- [x] **Step 2: Grep public headers vs design — нет недокументированных символов; нет `unordered` в `src/`**
+- [x] **Step 2: Grep public headers vs design — no undocumented symbols; no `unordered` in `src/`**
 - [x] **Step 3: Full test run Debug**
-- [x] **Step 4: Commit** `docs: engine-integration skill and API umbrella`
+- [x] **Step 4: Commit** `docs: library usage skill and API umbrella`
 
 ---
 
@@ -1309,4 +1309,4 @@ Skill писать плотно, без дублирования алгорит�
 | Consume without internals | 17 |
 | Skill | 19 |
 
-Уточнения контракта, которые задача вносит в design (сделать в той же задаче): нормализация строки цикла; `Status::AccessConflict`; `last_error()`; internal `register_component_desc`.
+Contract clarifications a task adds to the design (do them in that same task): cycle-string normalization; `Status::AccessConflict`; `last_error()`; internal `register_component_desc`.

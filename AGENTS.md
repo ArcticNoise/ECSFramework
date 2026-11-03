@@ -1,63 +1,66 @@
-# ECSFramework — инструкции для агентов
+# ECSFramework — agent instructions
 
-Высокопроизводительный детерминированный ECS на C++20. Потребляется движком **снаружи** как CMake-пакет. Не игровой код: только фреймворк.
+High-performance deterministic ECS in C++20. Shipped as a CMake package. Not domain code: the framework only.
 
-## Источники правды
+## Sources of truth
 
-Не копировать одни и те же факты в несколько файлов. Обновлять тот файл, которому факт принадлежит.
+Do not copy the same fact into several files. Update the file that owns it.
 
-| Что | Где |
-|-----|-----|
-| Архитектура, контракты API, детерминизм, планировщик, лимиты | `docs/design.md` |
-| Порядок реализации, TDD-задачи | `PLAN.md` |
-| Как агенту работать в этом репо | этот файл |
-| Как человеку подключить библиотеку | `README.md` |
-| Как агенту встроить ECS в движок | skill `ecs-framework` (создаётся в конце `PLAN.md`) |
+| What | Where |
+|------|--------|
+| Architecture, API contracts, determinism, scheduler, limits | `docs/design.md` |
+| Implementation order, TDD tasks | `PLAN.md` |
+| How an agent works in this repo | this file |
+| How to build, install, test, and call the library | `README.md` |
+| How to use the public headers and CMake package | skill `ecs-framework` |
 
-Пока `PLAN.md` не выполнен — реализовывать только по нему, не изобретая параллельную архитектуру. Расхождение с `docs/design.md` запрещено. Если план и дизайн конфликтуют — чинить план, не молча менять дизайн; если ломается сам контракт — сначала править `docs/design.md` и сказать человеку.
+Until `PLAN.md` is done, implement only from it. Do not invent a parallel architecture. Divergence from `docs/design.md` is forbidden. If the plan and the design conflict, fix the plan; do not silently change the design. If the contract itself is wrong, edit `docs/design.md` first and say so.
 
-## Железные правила
+## Hard rules
 
-1. **TDD.** Сначала падающий Google Test, потом минимальный код, потом рефакторинг. Нет «сначала модуль, тесты потом».
-2. **Production без сторонних библиотек.** Только STL и Win32/CRT. Никаких Boost, EASTL, EnTT, flecs, spdlog, fmt в `src/` и `include/`.
-3. **Google Test — только `tests/`.** Подключается через CMake FetchContent, pin версии, не устанавливается вместе с пакетом.
-4. **Публичный API = `include/ecs/**`.** Движок и чужой код не имеют права видеть `src/` и `ecs/detail`. Не тащить внутренние заголовки в install interface.
-5. **Детерминизм.** См. контракт в `docs/design.md`. Запрещены: `rand`, wall-clock в симуляции, `std::unordered_*` для порядка итерации/id/schedule, `typeid` как идентичность типа, static-init регистрация как единственный путь.
-6. **Без исключений и без обязательного RTTI** в библиотеке.
-7. **Компоненты v1 — trivially copyable + trivially destructible.** Иначе `static_assert` на регистрации.
-8. **Архетипы + SoA чанки**, не sparse-set как основное хранилище.
-9. **Системы параллельны внутри фазы**, фазы жёсткие: Early → Update → Late. `DependsOn` резолвит фреймворк; цикл — `Status::CycleDetected` и путь `"A -> B -> C -> A"`.
-10. **Не модифицировать фреймворк из движка.** Никаких `#define` перед include, ломающих библиотеку, никаких public using-ов detail-типов.
-11. **Никаких `friend class` / `friend` на типы.** Границы только через явные интерфейсы. Query, SystemContext, CommandBuffer и тесты не получают доступ к чужому `private`. Операторы сравнения — члены класса, не friend. Исключений нет.
-12. **Не коммитить, если юнит-тесты красные или не запустились.** Это дублирует хук, а не заменяет его: агент сам гоняет тесты **до** `git commit`. `git commit --no-verify` и `git commit --no-gpg-sign` ради обхода хука **запрещены**. Исключение: пока в корне нет `CMakeLists.txt` (хук сам пропускает прогон тестов).
-13. **После каждого изменения C++ файла сразу гонять clang-format** (`clang-format -i --style=file <path>`). Стиль только из корневого `.clang-format`. Не оставлять неотформатированный буфер. Хук проверяет **staged** содержимое (`--dry-run --Werror`) и **запрещает коммит**, если файл не совпадает со стилем. Нет clang-format в PATH/LLVM/VS — коммит C++ тоже запрещён.
+1. **TDD.** A failing Google Test first, then the minimum code, then refactor. Do not write the module and add tests afterwards.
+2. **Production has no third-party libraries.** STL and Win32/CRT only. No Boost, EASTL, EnTT, flecs, spdlog, or fmt in `src/` or `include/`.
+3. **Google Test only in `tests/`.** CMake FetchContent, pinned version, not installed with the package.
+4. **Public API = `include/ecs/**`.** Do not put `src/` or `ecs/detail` on the install interface.
+5. **Determinism.** See the contract in `docs/design.md`. Forbidden: `rand`, wall-clock in the simulation, `std::unordered_*` for iteration / id / schedule order, `typeid` as type identity, static-init registration as the only path.
+6. **No exceptions and no required RTTI** in the library.
+7. **v1 components are trivially copyable and trivially destructible.** Otherwise `static_assert` at registration.
+8. **Archetypes + SoA chunks.** A sparse set is not the primary store.
+9. **Systems run in parallel inside a phase.** Phases are fixed: Early → Update → Late. The framework resolves `DependsOn`. A cycle is `Status::CycleDetected` and a path `"A -> B -> C -> A"`.
+10. **Do not patch the library from the outside.** No `#define` before an include that changes the library. No public using-declaration of a detail type.
+11. **No `friend class` / `friend` on types.** Boundaries are explicit interfaces. Query, SystemContext, CommandBuffer, and tests do not reach into another type's `private`. Comparison operators are members, not friends. No exceptions.
+12. **Do not commit if unit tests are red or did not run.** The agent runs the tests **before** `git commit`. `git commit --no-verify` and `git commit --no-gpg-sign` to skip the hook are forbidden. Exception: there is no root `CMakeLists.txt` yet (the hook skips the test run).
+13. **After every C++ edit, run clang-format** (`clang-format -i --style=file <path>`). Style comes only from the root `.clang-format`. The hook checks **staged** content (`--dry-run --Werror`) and rejects the commit on a mismatch. If clang-format is not available, a C++ commit is rejected too.
+14. **Comments and docs are English.** A comment stays only when it explains a non-obvious why or constraint. If the name or the logic already says what the code does, delete the comment.
 
-## Стек
+## Stack
 
-- C++20, MSVC 2022, `/permissive-`, `/W4 /WX` на нашем коде.
-- CMake ≥ 3.24, multi-config.
-- Артефакт по умолчанию: **статическая** библиотека `ECSFramework::ECSFramework`. Shared — опция `ECS_BUILD_SHARED`, не дефолт (Windows ABI/CRT).
-- Тесты: Google Test. Исполняемый `ecs_tests`, чтобы их видели **VS Test Explorer** и **ReSharper C++**.
-- Кодогенерация: свой `tools/codegen`, без сторонних парсеров.
+- C++20. MSVC 2022: `/permissive-`, `/W4 /WX` on our code. Other compilers: `-Wall -Wextra -Wpedantic -Werror` on our code (library, tests, `ecs_codegen`).
+- CMake ≥ 3.24. Multi-config (Visual Studio) and single-config (Ninja) both work.
+- Default artifact: **static** library `ECSFramework::ECSFramework`. Shared is `ECS_BUILD_SHARED`, not the default (Windows ABI/CRT).
+- Tests: Google Test. Executable `ecs_tests`.
+- Codegen: in-repo `tools/codegen`, no third-party parser.
 
-## Целевая структура
+## Layout
 
 ```
-include/ecs/        публичные заголовки (единственный include-root для потребителей)
-src/                реализация
+include/ecs/        public headers (the only installed include root)
+src/                implementation
 tests/              Google Test
-tools/codegen/      хост-утилита регистрации
+tools/codegen/      registration tool
 tools/githooks/     versioned git hooks (core.hooksPath)
 cmake/              *Config.cmake.in
-docs/design.md      спека
-PLAN.md             план
+docs/design.md      spec
+PLAN.md             plan
 ```
 
-Имена: namespace `ecs`; типы `PascalCase`; функции/методы `snake_case`; файлы публичного API — `snake_case.hpp`. Макросы только `ECS_*`. Пробелы, скобки, includes — только `.clang-format`; не спорить с ним вручную.
+Names: namespace `ecs`; types `PascalCase`; functions and methods `snake_case`; public headers `snake_case.hpp`. Macros only `ECS_*`. Whitespace, braces, and includes belong to `.clang-format`.
 
-## Команды (после появления CMake)
+## Commands
 
-Из корня, Developer PowerShell VS 2022:
+From the repo root.
+
+Visual Studio 2022:
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -65,44 +68,55 @@ cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-Запуск бинарника тестов напрямую (ReSharper/VS): `build\tests\Debug\ecs_tests.exe`.
+Test binary: `build\tests\Debug\ecs_tests.exe`.
 
-Git hooks (обязательно в этом клоне):
+Clang + Ninja (single-config Debug):
+
+```bash
+cmake -S . -B build -G Ninja \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Test binary: `build/tests/ecs_tests`.
+
+Git hooks (required in this clone; the first top-level configure sets this):
 
 ```powershell
 git config core.hooksPath tools/githooks
 ```
 
-`pre-commit` по порядку:
-1. clang-format `--dry-run --Werror` по staged `*.h/hpp/cpp/...` (если такие есть).
-2. сборка `ecs_tests` (Debug) и CTest — только если уже есть `CMakeLists.txt`.
+`pre-commit`, in order:
 
-Красные тесты, неотформатированный C++, нулевой набор тестов, сломанная сборка, нет clang-format при staged C++ — выход ≠ 0, коммит не создаётся.
+1. clang-format `--dry-run --Werror` on staged `*.h` / `*.hpp` / `*.cpp` / … (when any are staged).
+2. Build `ecs_tests` (Debug) and CTest — only once `CMakeLists.txt` exists. Visual Studio when that generator is available; otherwise Ninja or Unix Makefiles with `CMAKE_BUILD_TYPE=Debug`.
 
-Форматирование одного файла после правки:
+Red tests, unformatted C++, an empty test list, a broken build, or missing clang-format with staged C++: exit ≠ 0, no commit.
+
+Format one file after an edit:
 
 ```powershell
 clang-format -i --style=file path\to\file.cpp
-# если clang-format не в PATH:
-& "${env:ProgramFiles}\LLVM\bin\clang-format.exe" -i --style=file path\to\file.cpp
 ```
 
-Пока CMake нет — не выдумывать другие генераторы как дефолт; для агентов это канон.
+If `clang-format` is not on `PATH` on Windows: `& "${env:ProgramFiles}\LLVM\bin\clang-format.exe" -i --style=file path\to\file.cpp`.
 
 ## Workflow
 
-- Одна задача из `PLAN.md` за раз. Чекбокс задачи не отмечать, пока тесты этой задачи зелёные.
-- После правки каждого C++ файла — сразу `clang-format -i --style=file` по этому файлу, затем можно идти дальше.
-- Коммит **только** после зелёного clang-format и зелёного прогона тестов. Хук это проверяет; обход хука запрещён.
-- Коммит после зелёной задачи: `feat:` / `test:` / `fix:` / `docs:` / `build:`. Не мешать несвязанные задачи в один коммит.
-- Новый публичный символ — сразу тест + строка в `docs/design.md`, если это контракт.
-- Граничные случаи обязательны: 0, 1, много, max, пустой мир, полная ёмкость, stale entity, пустой query, цикл зависимостей, 1 поток vs N потоков (`state_hash` совпадает).
-- Не добавлять фазы сверх Early/Update/Late. Не добавлять non-trivial компоненты. Не добавлять сторонние lib «временно».
-- `state_hash()` и сравнение 1 vs N потоков — обязательный оракул параллелизма, не sleep и не «примерно одинаково».
+- One task from `PLAN.md` at a time. Do not check the task box until that task's tests are green.
+- After each C++ edit, `clang-format -i --style=file` on that file before moving on.
+- Commit **only** after clang-format is clean and the tests passed. The hook checks this. Do not bypass it.
+- Commit subjects: `feat:` / `test:` / `fix:` / `docs:` / `build:`. Do not mix unrelated tasks in one commit.
+- A new public symbol gets a test immediately, and a line in `docs/design.md` when it is a contract.
+- Required edges: 0, 1, many, max, empty world, full capacity, stale entity, empty query, dependency cycle, 1 thread vs N threads (`state_hash` matches).
+- Do not add phases beyond Early / Update / Late. Do not add non-trivial components. Do not add a third-party library "for now".
+- `state_hash()` and the 1-vs-N thread comparison are the parallelism oracle. Not sleep, and not "approximately equal".
 
-## Регистрация систем (целевой UX)
+## System registration
 
-Тесты используют явный API:
+Tests use the explicit API:
 
 ```cpp
 world.register_component<Position>();
@@ -111,21 +125,21 @@ world.build();
 world.update(dt);
 ```
 
-Движок — макросы `ECS_COMPONENT` / `ECS_SYSTEM` и кодоген в один TU с сортировкой имён. Не делать регистрацию через конструкторы статических объектов в заголовках.
+`ECS_COMPONENT` / `ECS_SYSTEM` plus codegen emit one translation unit sorted by name. Do not register from static constructors in headers.
 
-Рендер и прочие «в самом конце кадра» — `Phase::Late`. Ввод / спавн — `Phase::Early`. Геймплей — `Phase::Update`. Зависимости — `DependsOn<OtherSystem>`, не ручной порядок вызовов.
+Phases run Early, then Update, then Late. Dependencies are `DependsOn<OtherSystem>`, not a manual call order.
 
-## Чего не делать
+## Do not
 
-- Не подключать ECS header-only «чтобы быстрее».
-- Не делать DLL единственным способом поставки.
-- Не итерировать `unordered` и не полагаться на адрес указателя в порядке.
-- Не читать `std::chrono` внутри `update` для симуляции; `dt` приходит снаружи.
-- Не оставлять публичные шаблоны, которые требуют include `src/`.
-- Не писать SKILL до конца плана (последняя задача `PLAN.md`).
-- Не тащить игровые компоненты (Transform, Mesh, …) в этот репозиторий — только фикстуры тестов.
-- Не коммитить с красными тестами, неотформатированным C++ и не обходить `tools/githooks/pre-commit`.
+- Do not make the ECS header-only.
+- Do not make a DLL the only way to ship.
+- Do not iterate `unordered` containers, and do not use a pointer address as an order.
+- Do not read `std::chrono` inside `update` for the simulation; `dt` comes from the caller.
+- Do not leave a public template that requires an include of `src/`.
+- Do not write the skill before the plan is finished (last task in `PLAN.md`). The skill file already exists; keep it accurate when the public API changes.
+- Do not add domain components (Transform, Mesh, …) to this repository — test fixtures only.
+- Do not commit with red tests or unformatted C++, and do not bypass `tools/githooks/pre-commit`.
 
-## Когда править этот файл
+## When to edit this file
 
-Только если изменился **способ работы агента**: команды сборки, запреты, структура каталогов, TDD-ритуал. Не дублировать сюда сигнатуры API — они живут в `docs/design.md`.
+Only when the **agent workflow** changes: build commands, bans, directory layout, the TDD ritual. Do not copy API signatures here — they live in `docs/design.md`.

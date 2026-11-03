@@ -44,6 +44,8 @@ target_compile_features(ECSFramework PUBLIC cxx_std_20)
 
 if(MSVC)
     target_compile_options(ECSFramework PRIVATE /W4 /WX /permissive- /Zc:preprocessor)
+else()
+    target_compile_options(ECSFramework PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
 if(ECS_BUILD_SHARED)

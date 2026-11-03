@@ -12,4 +12,6 @@ target_link_libraries(ecs_consume PRIVATE ECSFramework::ECSFramework)
 
 if(MSVC)
     target_compile_options(ecs_consume PRIVATE /W4 /WX /permissive- /Zc:preprocessor)
+else()
+    target_compile_options(ecs_consume PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()

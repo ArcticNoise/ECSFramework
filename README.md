@@ -1,21 +1,17 @@
 # ECSFramework
 
-Детерминированный высокопроизводительный ECS на C++20 для крупных движков. Подключается **снаружи** как CMake-пакет: публичные заголовки + статическая библиотека. Исходники реализации в пакет не входят.
+Deterministic C++20 ECS library. Shipped as a CMake package: public headers plus a static library. Implementation sources are not installed.
 
-Архитектура: [docs/design.md](docs/design.md). Правила для агентов: [AGENTS.md](AGENTS.md). План реализации: [PLAN.md](PLAN.md).
+Architecture: [docs/design.md](docs/design.md). Agent rules: [AGENTS.md](AGENTS.md). Implementation plan: [PLAN.md](PLAN.md).
 
-## Почему не «DLL + headers»
+## Package
 
-На Windows сырой DLL ломается о CRT/ABI и отбирает inlining/LTO. Канон — `find_package(ECSFramework)` и линковка `ECSFramework::ECSFramework` (static). Shared собирается опцией `ECS_BUILD_SHARED`, если когда-нибудь понадобится plugin-host.
-
-## Потребитель (движок)
+`find_package(ECSFramework)` and link `ECSFramework::ECSFramework`. The default artifact is static. `ECS_BUILD_SHARED` builds a shared library instead; it is off by default because a Windows DLL splits CRT and ABI and blocks inlining.
 
 ```cmake
 find_package(ECSFramework CONFIG REQUIRED)
-target_link_libraries(ForgeEngine PRIVATE ECSFramework::ECSFramework)
+target_link_libraries(app PRIVATE ECSFramework::ECSFramework)
 ```
-
-В коде движка:
 
 ```cpp
 #include <ecs/ecs.hpp>
@@ -27,11 +23,15 @@ world.build();
 world.update(dt);
 ```
 
-Системы объявляются как типы с `update(ecs::SystemContext&)`, фазой `Early` / `Update` / `Late` и опциональным `DependsOn<...>`. Рендер — `Late`. Регистрация в движке — макросы + кодоген, в тестах фреймворка — явный `register_*`.
+A system is a default-constructible type with `update(ecs::SystemContext&)`, a phase (`Early`, `Update`, or `Late`; default `Update`), and optional `DependsOn<...>`. Registration in this repository's tests is explicit `register_*`. Headers can also use `ECS_COMPONENT` / `ECS_SYSTEM`, and `ecs_generate_registration` can emit one sorted `ecs_register_all` translation unit.
 
-## Сборка этого репозитория
+## Build, test, install
 
-Требования: VS 2022, CMake ≥ 3.24. Сторонние библиотеки в runtime нет. Google Test подтягивается только для тестов.
+Requirements: CMake ≥ 3.24, a C++20 compiler, and no production third-party libraries. Google Test is fetched only for tests (v1.15.2).
+
+On MSVC the library, tests, and `ecs_codegen` compile with `/W4 /WX /permissive- /Zc:preprocessor`. Other compilers use `-Wall -Wextra -Wpedantic -Werror`.
+
+Visual Studio 2022 (multi-config):
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -40,12 +40,23 @@ ctest --test-dir build -C Debug --output-on-failure
 cmake --install build --prefix dist --config Debug
 ```
 
-Пакет ставит только `include/ecs` и `ECSFramework::ECSFramework` (static по умолчанию). `src/`, тесты и Google Test в prefix не входят. Потребитель: `CMAKE_PREFIX_PATH=dist`.
+Clang with Ninja (single-config; verified with Clang 18.1.3):
 
-Тестовый бинарник: `build\tests\Debug\ecs_tests.exe` (VS Test Explorer, ReSharper C++).
+```bash
+cmake -S . -B build -G Ninja \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix dist
+```
 
-Коммит с красными юнит-тестами или неотформатированным C++ запрещён: `git config core.hooksPath tools/githooks` (первый `cmake` в этом клоне выставит сам). Хук гоняет clang-format по staged C++ (`--dry-run --Werror`, стиль `.clang-format`), затем собирает `ecs_tests` и CTest. Обход через `--no-verify` запрещён правилами репозитория. После каждой правки `.h/.hpp/.cpp` сразу `clang-format -i --style=file <file>`.
+`CMAKE_PREFIX_PATH` must point at the install prefix for `find_package`. The prefix contains `include/ecs`, the `ECSFramework` library (static unless `ECS_BUILD_SHARED` is on), `EcsRegister.cmake`, and `ecs_codegen` when `ECS_BUILD_CODEGEN` is on. `src/`, tests, and Google Test are not installed.
 
-## Лицензия
+The test binary is `build/tests/Debug/ecs_tests.exe` for the Visual Studio generator and `build/tests/ecs_tests` for Ninja. `ctest` also runs `consume_sample`, which installs this build and compiles `samples/consume` against that prefix.
 
-MIT. См. [LICENSE](LICENSE).
+Configure sets `core.hooksPath` to `tools/githooks` when this repo is the top-level git checkout. The hook runs `clang-format --dry-run --Werror` on staged C++ (style: `.clang-format`) and then builds and runs the tests. After every `.h` / `.hpp` / `.cpp` edit, run `clang-format -i --style=file <file>`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
