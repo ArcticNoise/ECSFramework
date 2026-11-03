@@ -3,120 +3,126 @@
 #include <algorithm>
 #include <cstring>
 
-namespace ecs::detail
+namespace
 {
-    namespace
+    using ecs::Entity;
+    using ecs::detail::ComponentInfo;
+
+    constexpr std::size_t kChunkHeaderBytes = 8;
+    constexpr std::size_t kMinColumnAlign = 16;
+
+    [[nodiscard]] std::size_t align_up(std::size_t value, std::size_t alignment)
     {
-
-        constexpr std::size_t kChunkHeaderBytes = 8;
-        constexpr std::size_t kMinColumnAlign = 16;
-
-        [[nodiscard]] std::size_t align_up(std::size_t value, std::size_t alignment)
+        if (alignment <= 1)
         {
-            if (alignment <= 1)
-            {
-                return value;
-            }
-            return (value + alignment - 1) / alignment * alignment;
+            return value;
         }
 
-        [[nodiscard]] std::size_t clamp_align(std::uint32_t align)
+        return (value + alignment - 1) / alignment * alignment;
+    }
+
+    [[nodiscard]] std::size_t clamp_align(std::uint32_t align)
+    {
+        return align == 0 ? 1 : static_cast<std::size_t>(align);
+    }
+
+    [[nodiscard]] std::size_t column_align(std::uint32_t align)
+    {
+        const std::size_t a = clamp_align(align);
+        return a < kMinColumnAlign ? kMinColumnAlign : a;
+    }
+
+    struct BuiltLayout
+    {
+        std::uint32_t capacity = 0;
+        std::size_t bytes = 0;
+        std::size_t entity_offset = 0;
+        std::size_t dirty_offset = 0;
+        std::vector<std::size_t> column_offsets;
+    };
+
+    [[nodiscard]] BuiltLayout make_layout(std::uint32_t cap,
+                                          const ComponentInfo* components,
+                                          std::size_t component_count)
+    {
+        BuiltLayout layout;
+        layout.capacity = cap;
+        layout.column_offsets.resize(component_count);
+
+        std::size_t offset = kChunkHeaderBytes;
+        offset = align_up(offset, alignof(Entity));
+        layout.entity_offset = offset;
+        offset += static_cast<std::size_t>(cap) * sizeof(Entity);
+
+        for (std::size_t i = 0; i < component_count; ++i)
         {
-            return align == 0 ? 1 : static_cast<std::size_t>(align);
+            const std::size_t a = column_align(components[i].align);
+            offset = align_up(offset, a);
+            layout.column_offsets[i] = offset;
+            offset += static_cast<std::size_t>(cap) * components[i].size;
         }
 
-        [[nodiscard]] std::size_t column_align(std::uint32_t align)
-        {
-            const std::size_t a = clamp_align(align);
-            return a < kMinColumnAlign ? kMinColumnAlign : a;
-        }
+        layout.dirty_offset = offset;
+        offset += (static_cast<std::size_t>(cap) + 7) / 8;
+        layout.bytes = offset;
+        return layout;
+    }
 
-        struct BuiltLayout
-        {
-            std::uint32_t capacity = 0;
-            std::size_t bytes = 0;
-            std::size_t entity_offset = 0;
-            std::size_t dirty_offset = 0;
-            std::vector<std::size_t> column_offsets;
-        };
-
-        [[nodiscard]] BuiltLayout make_layout(std::uint32_t cap,
+    [[nodiscard]] std::uint32_t find_capacity(std::uint32_t chunk_bytes,
                                               const ComponentInfo* components,
                                               std::size_t component_count)
+    {
+        if (make_layout(1, components, component_count).bytes > chunk_bytes)
         {
-            BuiltLayout layout;
-            layout.capacity = cap;
-            layout.column_offsets.resize(component_count);
-
-            std::size_t offset = kChunkHeaderBytes;
-            offset = align_up(offset, alignof(Entity));
-            layout.entity_offset = offset;
-            offset += static_cast<std::size_t>(cap) * sizeof(Entity);
-
-            for (std::size_t i = 0; i < component_count; ++i)
-            {
-                const std::size_t a = column_align(components[i].align);
-                offset = align_up(offset, a);
-                layout.column_offsets[i] = offset;
-                offset += static_cast<std::size_t>(cap) * components[i].size;
-            }
-
-            layout.dirty_offset = offset;
-            offset += (static_cast<std::size_t>(cap) + 7) / 8;
-            layout.bytes = offset;
-            return layout;
+            return 1;
         }
 
-        [[nodiscard]] std::uint32_t find_capacity(std::uint32_t chunk_bytes,
-                                                  const ComponentInfo* components,
-                                                  std::size_t component_count)
-        {
-            if (make_layout(1, components, component_count).bytes > chunk_bytes)
-            {
-                return 1;
-            }
+        std::uint32_t lo = 1;
+        std::uint32_t hi = chunk_bytes < 1 ? 1 : chunk_bytes;
 
-            std::uint32_t lo = 1;
-            std::uint32_t hi = chunk_bytes < 1 ? 1 : chunk_bytes;
-            while (lo < hi)
-            {
-                const std::uint32_t mid = lo + (hi - lo + 1) / 2;
-                if (make_layout(mid, components, component_count).bytes <= chunk_bytes)
-                {
-                    lo = mid;
-                }
-                else
-                {
-                    hi = mid - 1;
-                }
-            }
-            return lo;
-        }
-
-        void set_bit(std::uint8_t* bits, std::uint32_t row, bool value)
+        while (lo < hi)
         {
-            const std::uint32_t byte_index = row / 8;
-            const std::uint8_t mask = static_cast<std::uint8_t>(1u << (row % 8));
-            if (value)
+            const std::uint32_t mid = lo + (hi - lo + 1) / 2;
+
+            if (make_layout(mid, components, component_count).bytes <= chunk_bytes)
             {
-                bits[byte_index] = static_cast<std::uint8_t>(bits[byte_index] | mask);
+                lo = mid;
             }
             else
             {
-                bits[byte_index] =
-                    static_cast<std::uint8_t>(bits[byte_index] & static_cast<std::uint8_t>(~mask));
+                hi = mid - 1;
             }
         }
 
-        [[nodiscard]] bool get_bit(const std::uint8_t* bits, std::uint32_t row)
+        return lo;
+    }
+
+    void set_bit(std::uint8_t* bits, std::uint32_t row, bool value)
+    {
+        const std::uint32_t byte_index = row / 8;
+        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (row % 8));
+
+        if (value)
         {
-            const std::uint32_t byte_index = row / 8;
-            const std::uint8_t mask = static_cast<std::uint8_t>(1u << (row % 8));
-            return (bits[byte_index] & mask) != 0;
+            bits[byte_index] = static_cast<std::uint8_t>(bits[byte_index] | mask);
         }
+        else
+        {
+            bits[byte_index] =
+                static_cast<std::uint8_t>(bits[byte_index] & static_cast<std::uint8_t>(~mask));
+        }
+    }
 
-    } // namespace
+    [[nodiscard]] bool get_bit(const std::uint8_t* bits, std::uint32_t row)
+    {
+        const std::uint32_t byte_index = row / 8;
+        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (row % 8));
+        return (bits[byte_index] & mask) != 0;
+    }
+} // namespace
 
+namespace ecs::detail
+{
     Chunk::Chunk(std::uint32_t chunk_bytes,
                  const ComponentInfo* components,
                  std::size_t component_count)
@@ -126,12 +132,14 @@ namespace ecs::detail
         const BuiltLayout layout = make_layout(cap, comps, component_count);
 
         std::size_t alloc_align = kMinColumnAlign;
+
         for (std::size_t i = 0; i < component_count; ++i)
         {
             alloc_align = (std::max)(alloc_align, column_align(components[i].align));
         }
 
         std::size_t alloc_bytes = layout.bytes;
+
         if (alloc_bytes == 0)
         {
             alloc_bytes = 1;
@@ -151,6 +159,7 @@ namespace ecs::detail
         columns_.resize(component_count);
         types_.resize(component_count);
         sizes_.resize(component_count);
+
         for (std::size_t i = 0; i < component_count; ++i)
         {
             columns_[i] = base + layout.column_offsets[i];
@@ -184,24 +193,31 @@ namespace ecs::detail
         {
             return;
         }
+
         const std::uint32_t last = count_ - 1;
+
         if (row != last)
         {
             entities_[row] = entities_[last];
+
             for (std::size_t i = 0; i < columns_.size(); ++i)
             {
                 auto* bytes = static_cast<std::byte*>(columns_[i]);
                 const std::uint32_t size = sizes_[i];
+
                 if (size == 0)
                 {
                     continue;
                 }
+
                 std::memcpy(bytes + static_cast<std::size_t>(row) * size,
                             bytes + static_cast<std::size_t>(last) * size,
                             size);
             }
+
             set_bit(dirty_, row, get_bit(dirty_, last));
         }
+
         --count_;
     }
 
@@ -211,6 +227,7 @@ namespace ecs::detail
         {
             return kNullEntity;
         }
+
         return entities_[row];
     }
 
@@ -228,6 +245,7 @@ namespace ecs::detail
                 return columns_[i];
             }
         }
+
         return nullptr;
     }
 
@@ -237,6 +255,7 @@ namespace ecs::detail
         {
             return;
         }
+
         set_bit(dirty_, row, value);
     }
 
@@ -246,6 +265,7 @@ namespace ecs::detail
         {
             return false;
         }
+
         return get_bit(dirty_, row);
     }
 
@@ -255,7 +275,7 @@ namespace ecs::detail
         {
             return;
         }
+
         std::memset(dirty_, 0, (static_cast<std::size_t>(capacity_) + 7) / 8);
     }
-
 } // namespace ecs::detail

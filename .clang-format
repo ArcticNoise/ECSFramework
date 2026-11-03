@@ -57,4 +57,10 @@ IncludeCategories:
     Priority: 1
 
 PenaltyReturnTypeOnItsOwnLine: 200
+
+# Rule: no blank line at the start of a block, and at most one blank line in a row.
+# clang-format still keeps a blank after a namespace '{' and before a namespace '}'.
+# tools/check_style.py rejects those, and also requires blanks around control blocks.
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1
 ...

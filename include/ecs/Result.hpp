@@ -7,7 +7,6 @@
 
 namespace ecs
 {
-
     template <typename T>
     class Result
     {
@@ -59,5 +58,4 @@ namespace ecs
         EStatus status_ = EStatus::Internal;
         const char* message_ = "";
     };
-
 } // namespace ecs

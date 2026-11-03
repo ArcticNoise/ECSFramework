@@ -1,5 +1,6 @@
 #!/bin/sh
-# Reject the commit if staged C++ is not clang-format clean, or if unit tests fail.
+# Reject the commit if staged C++ is not clang-format clean, fails tools/check_style.py,
+# or if unit tests fail.
 # Agents and humans: do not bypass with git commit --no-verify.
 
 set -eu
@@ -33,6 +34,18 @@ is_cpp() {
     *.h|*.hh|*.hpp|*.hxx|*.inl|*.inc|*.ipp|*.cpp|*.cc|*.cxx|*.c++) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+find_python() {
+  if command -v python3 >/dev/null 2>&1; then
+    command -v python3
+    return 0
+  fi
+  if command -v python >/dev/null 2>&1; then
+    command -v python
+    return 0
+  fi
+  return 1
 }
 
 find_clang_format() {
@@ -121,13 +134,34 @@ if [ "$cpp_count" -gt 0 ]; then
     fi
   done < "$staged"
 
-  if [ "$format_bad" -ne 0 ]; then
-    echo "pre-commit: clang-format failed — commit rejected." >&2
+  if ! PYTHON=$(find_python); then
+    echo "pre-commit: python3 was not found. Commit rejected." >&2
     exit 1
   fi
-  echo "pre-commit: clang-format clean."
+  if [ ! -f tools/check_style.py ]; then
+    echo "pre-commit: tools/check_style.py is missing. Commit rejected." >&2
+    exit 1
+  fi
+
+  echo "pre-commit: check_style.py ($PYTHON), files: $cpp_count"
+  style_bad=0
+  while IFS= read -r file; do
+    [ -z "$file" ] && continue
+    if ! is_cpp "$file"; then
+      continue
+    fi
+    if ! git show ":$file" | "$PYTHON" tools/check_style.py --stdin --filename="$file"; then
+      style_bad=1
+    fi
+  done < "$staged"
+
+  if [ "$format_bad" -ne 0 ] || [ "$style_bad" -ne 0 ]; then
+    echo "pre-commit: style checks failed — commit rejected." >&2
+    exit 1
+  fi
+  echo "pre-commit: clang-format and check_style.py clean."
 else
-  echo "pre-commit: no staged C++ — clang-format check skipped."
+  echo "pre-commit: no staged C++ — clang-format and check_style.py skipped."
 fi
 
 # --- unit tests (only once the library build exists) ---

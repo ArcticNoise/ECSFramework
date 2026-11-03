@@ -13,7 +13,6 @@
 
 namespace ecs::detail
 {
-
     using ArchetypeId = std::uint32_t;
 
     class ArchetypeStore
@@ -84,5 +83,4 @@ namespace ecs::detail
         std::vector<Archetype> archetypes_;
         std::map<std::uint64_t, std::vector<ArchetypeId>> by_hash_;
     };
-
 } // namespace ecs::detail

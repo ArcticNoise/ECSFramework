@@ -11,7 +11,6 @@
 
 namespace ecs::detail
 {
-
     inline constexpr std::size_t kMaxSystems = 65535;
 
     struct ScheduleEntry
@@ -56,5 +55,4 @@ namespace ecs::detail
         std::vector<ScheduleWave> waves_;
         std::string last_error_;
     };
-
 } // namespace ecs::detail

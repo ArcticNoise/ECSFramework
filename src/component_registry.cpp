@@ -5,7 +5,6 @@
 
 namespace ecs::detail
 {
-
     EStatus ComponentRegistry::register_type(const void* type_key,
                                              const char* name,
                                              EComponentFlags flags,
@@ -16,18 +15,21 @@ namespace ecs::detail
         {
             return EStatus::InvalidComponent;
         }
+
         if (entries_.size() >= kMaxComponentTypes)
         {
             return EStatus::CapacityExceeded;
         }
 
         const std::string_view name_view{name};
+
         for (const Entry& entry : entries_)
         {
             if (entry.key == type_key)
             {
                 return EStatus::DuplicateRegistration;
             }
+
             if (std::string_view(entry.name) == name_view)
             {
                 return EStatus::DuplicateRegistration;
@@ -47,10 +49,12 @@ namespace ecs::detail
                   {
                       return std::string_view(a.name) < std::string_view(b.name);
                   });
+
         for (std::size_t i = 0; i < entries_.size(); ++i)
         {
             entries_[i].id = static_cast<ComponentTypeId>(i);
         }
+
         built_ = true;
         return EStatus::Ok;
     }
@@ -58,10 +62,12 @@ namespace ecs::detail
     Result<ComponentTypeId> ComponentRegistry::id_of(const void* type_key) const
     {
         const Result<TypeInfo> info = type_info(type_key);
+
         if (!info.has_value())
         {
             return Result<ComponentTypeId>::err(info.status(), info.message());
         }
+
         return Result<ComponentTypeId>::ok(info.value().id);
     }
 
@@ -71,6 +77,7 @@ namespace ecs::detail
         {
             return Result<TypeInfo>::err(EStatus::NotFound);
         }
+
         for (const Entry& entry : entries_)
         {
             if (entry.key == type_key)
@@ -79,6 +86,7 @@ namespace ecs::detail
                     TypeInfo{entry.id, entry.flags, entry.size, entry.align});
             }
         }
+
         return Result<TypeInfo>::err(EStatus::NotFound);
     }
 
@@ -99,6 +107,7 @@ namespace ecs::detail
         {
             return "";
         }
+
         return entries_[index].name != nullptr ? entries_[index].name : "";
     }
 
@@ -108,12 +117,13 @@ namespace ecs::detail
         {
             count = kMaxComponentTypes;
         }
+
         if (entries_.size() >= count)
         {
             return;
         }
+
         entries_.resize(count);
         built_ = false;
     }
-
 } // namespace ecs::detail

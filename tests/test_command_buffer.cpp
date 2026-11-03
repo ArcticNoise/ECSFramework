@@ -59,6 +59,7 @@ TEST(CommandBuffer, PlaybackOrderIsRecordOrder)
     ecs::World::CommandSink sink{w};
     ASSERT_EQ(buf.playback(sink), ecs::EStatus::Ok);
     ASSERT_EQ(buf.size(), 7u);
+
     for (std::size_t i = 0; i < buf.size(); ++i)
     {
         EXPECT_EQ(buf.status_at(i), ecs::EStatus::Ok) << i;

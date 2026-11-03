@@ -57,7 +57,7 @@ cmake --install build --prefix dist
 
 The test binary is `build/tests/Debug/ecs_tests.exe` for the Visual Studio generator and `build/tests/ecs_tests` for Ninja. `ctest` also runs `consume_sample`, which installs this build and compiles `samples/consume` against that prefix.
 
-Configure sets `core.hooksPath` to `tools/githooks` when this repo is the top-level git checkout. The hook runs `clang-format --dry-run --Werror` on staged C++ (style: `.clang-format`, Allman braces, `NamespaceIndentation: All`) and then builds and runs the tests. After every `.h` / `.hpp` / `.cpp` edit, run `clang-format -i --style=file <file>`.
+Configure sets `core.hooksPath` to `tools/githooks` when this repo is the top-level git checkout. The hook runs `clang-format --dry-run --Werror` on staged C++ (style: `.clang-format`, Allman braces, `NamespaceIndentation: All`), then `tools/check_style.py` (file-scope anonymous namespaces, no redundant blank lines, blank lines around control blocks), and then builds and runs the tests. After every `.h` / `.hpp` / `.cpp` edit, run `clang-format -i --style=file <file>` and `python3 tools/check_style.py <file>`. Do not run clang-format on Markdown.
 
 ## License
 

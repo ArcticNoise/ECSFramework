@@ -365,7 +365,6 @@ TEST(Observer, OneFrameAddDuringStripIsInternal)
 
 namespace
 {
-
     struct ObsPosWriter
     {
         static constexpr const char* ecs_name = "ObsPosWriter";
@@ -430,10 +429,10 @@ namespace
             static_cast<void>(w.add<ObsPos>(e, {static_cast<float>(i), 0.f, 0.f}));
             static_cast<void>(w.add<ObsVel>(e, {static_cast<float>(i), 1.f, 0.f}));
         }
+
         static_cast<void>(w.update(0.016f));
         return log;
     }
-
 } // namespace
 
 TEST(Observer, ParallelModifiedDeterministic)
@@ -442,6 +441,7 @@ TEST(Observer, ParallelModifiedDeterministic)
     const auto b = run_parallel_modified(8);
     ASSERT_EQ(a.size(), b.size());
     ASSERT_FALSE(a.empty());
+
     for (std::size_t i = 0; i < a.size(); ++i)
     {
         EXPECT_EQ(a[i].index, b[i].index) << i;

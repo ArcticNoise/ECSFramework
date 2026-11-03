@@ -11,7 +11,6 @@
 
 namespace
 {
-
     [[nodiscard]] bool is_ident_start(char c)
     {
         return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
@@ -50,35 +49,44 @@ namespace
         ScanResult scan()
         {
             ScanResult result;
+
             while (!eof())
             {
                 skip_ws_comments_and_pp();
+
                 if (eof())
                 {
                     break;
                 }
+
                 if (skip_string_or_char())
                 {
                     continue;
                 }
+
                 if (try_component_macro(result.components))
                 {
                     continue;
                 }
+
                 if (try_system_macro(result.systems))
                 {
                     continue;
                 }
+
                 if (try_remember_struct())
                 {
                     continue;
                 }
+
                 if (try_ecs_name(result.systems))
                 {
                     continue;
                 }
+
                 ++i_;
             }
+
             return result;
         }
 
@@ -98,6 +106,7 @@ namespace
             {
                 return '\0';
             }
+
             return src_[i_ + off];
         }
 
@@ -107,6 +116,7 @@ namespace
             {
                 return true;
             }
+
             return !is_ident(src_[i_ - 1]);
         }
 
@@ -116,6 +126,7 @@ namespace
             {
                 ++i_;
             }
+
             if (!eof())
             {
                 ++i_;
@@ -130,32 +141,40 @@ namespace
                 {
                     return;
                 }
+
                 if (std::isspace(static_cast<unsigned char>(peek())) != 0)
                 {
                     ++i_;
                     continue;
                 }
+
                 if (peek() == '/' && peek(1) == '/')
                 {
                     skip_line();
                     continue;
                 }
+
                 if (peek() == '/' && peek(1) == '*')
                 {
                     i_ += 2;
+
                     while (!eof() && !(peek() == '*' && peek(1) == '/'))
                     {
                         ++i_;
                     }
+
                     if (!eof())
                     {
                         i_ += 2;
                     }
+
                     continue;
                 }
+
                 if (peek() == '#')
                 {
                     ++i_;
+
                     while (!eof())
                     {
                         if (peek() == '\\' && peek(1) == '\n')
@@ -163,20 +182,25 @@ namespace
                             i_ += 2;
                             continue;
                         }
+
                         if (peek() == '\\' && peek(1) == '\r' && peek(2) == '\n')
                         {
                             i_ += 3;
                             continue;
                         }
+
                         if (peek() == '\n')
                         {
                             ++i_;
                             break;
                         }
+
                         ++i_;
                     }
+
                     continue;
                 }
+
                 return;
             }
         }
@@ -184,11 +208,14 @@ namespace
         bool skip_string_or_char()
         {
             const char quote = peek();
+
             if (quote != '"' && quote != '\'')
             {
                 return false;
             }
+
             ++i_;
+
             while (!eof())
             {
                 if (peek() == '\\')
@@ -196,13 +223,16 @@ namespace
                     i_ += (peek(1) == '\0') ? 1 : 2;
                     continue;
                 }
+
                 if (peek() == quote)
                 {
                     ++i_;
                     break;
                 }
+
                 ++i_;
             }
+
             return true;
         }
 
@@ -212,15 +242,19 @@ namespace
             {
                 return false;
             }
+
             if (!src_.substr(i_).starts_with(token))
             {
                 return false;
             }
+
             const std::size_t after = i_ + token.size();
+
             if (after < src_.size() && is_ident(src_[after]))
             {
                 return false;
             }
+
             return true;
         }
 
@@ -230,14 +264,17 @@ namespace
             {
                 return false;
             }
+
             const std::size_t saved = i_;
             i_ += token.size();
             skip_ws_comments_and_pp();
+
             if (peek() != '(')
             {
                 i_ = saved;
                 return false;
             }
+
             ++i_;
             return true;
         }
@@ -246,40 +283,48 @@ namespace
         {
             skip_ws_comments_and_pp();
             std::string name;
+
             while (!eof() && is_type_char(peek()))
             {
                 name.push_back(peek());
                 ++i_;
             }
+
             return name;
         }
 
         void skip_balanced_parens()
         {
             int depth = 1;
+
             while (!eof() && depth > 0)
             {
                 skip_ws_comments_and_pp();
+
                 if (eof())
                 {
                     return;
                 }
+
                 if (skip_string_or_char())
                 {
                     continue;
                 }
+
                 if (peek() == '(')
                 {
                     ++depth;
                     ++i_;
                     continue;
                 }
+
                 if (peek() == ')')
                 {
                     --depth;
                     ++i_;
                     continue;
                 }
+
                 ++i_;
             }
         }
@@ -290,12 +335,15 @@ namespace
             {
                 return false;
             }
+
             std::string type = parse_type_name();
             skip_balanced_parens();
+
             if (!type.empty())
             {
                 out.push_back(std::move(type));
             }
+
             return true;
         }
 
@@ -308,6 +356,7 @@ namespace
                 "ECS_COMPONENT_EX",
                 "ECS_COMPONENT",
             };
+
             for (const std::string_view macro : kMacros)
             {
                 if (try_named_call(macro, out))
@@ -315,6 +364,7 @@ namespace
                     return true;
                 }
             }
+
             return false;
         }
 
@@ -324,6 +374,7 @@ namespace
                 "ECS_SYSTEM_NAME",
                 "ECS_SYSTEM",
             };
+
             for (const std::string_view macro : kMacros)
             {
                 if (try_named_call(macro, out))
@@ -331,29 +382,36 @@ namespace
                     return true;
                 }
             }
+
             return false;
         }
 
         [[nodiscard]] bool preceded_by_enum() const
         {
             std::size_t j = i_;
+
             while (j > 0 && std::isspace(static_cast<unsigned char>(src_[j - 1])) != 0)
             {
                 --j;
             }
+
             constexpr std::string_view kEnum = "enum";
+
             if (j < kEnum.size())
             {
                 return false;
             }
+
             if (src_.substr(j - kEnum.size(), kEnum.size()) != kEnum)
             {
                 return false;
             }
+
             if (j > kEnum.size() && is_ident(src_[j - kEnum.size() - 1]))
             {
                 return false;
             }
+
             return true;
         }
 
@@ -363,29 +421,37 @@ namespace
             {
                 return false;
             }
+
             i_ += 6;
             skip_ws_comments_and_pp();
+
             if (match_token("alignas"))
             {
                 i_ += 7;
                 skip_ws_comments_and_pp();
+
                 if (peek() == '(')
                 {
                     ++i_;
                     skip_balanced_parens();
                 }
+
                 skip_ws_comments_and_pp();
             }
+
             last_struct_.clear();
+
             if (!is_ident_start(peek()))
             {
                 return true;
             }
+
             while (!eof() && is_ident(peek()))
             {
                 last_struct_.push_back(peek());
                 ++i_;
             }
+
             return true;
         }
 
@@ -395,11 +461,14 @@ namespace
             {
                 return false;
             }
+
             i_ += 8;
+
             if (!last_struct_.empty())
             {
                 out.push_back(last_struct_);
             }
+
             return true;
         }
     };
@@ -418,10 +487,12 @@ namespace
     [[nodiscard]] bool read_file(const std::filesystem::path& path, std::string& out)
     {
         std::ifstream in(path, std::ios::binary);
+
         if (!in)
         {
             return false;
         }
+
         out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         return true;
     }
@@ -429,20 +500,25 @@ namespace
     [[nodiscard]] bool write_file(const std::filesystem::path& path, const std::string& data)
     {
         const std::filesystem::path parent = path.parent_path();
+
         if (!parent.empty())
         {
             std::error_code ec;
             std::filesystem::create_directories(parent, ec);
+
             if (ec)
             {
                 return false;
             }
         }
+
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
+
         if (!out)
         {
             return false;
         }
+
         out.write(data.data(), static_cast<std::streamsize>(data.size()));
         return static_cast<bool>(out);
     }
@@ -453,30 +529,36 @@ namespace
     {
         std::string out;
         out += "// AUTOGENERATED \xE2\x80\x94 do not edit\n";
+
         for (const std::string& inc : includes)
         {
             out += "#include \"";
             out += inc;
             out += "\"\n";
         }
+
         if (!includes.empty())
         {
             out += '\n';
         }
+
         out += "#include <ecs/ecs.hpp>\n\n";
         out += "void ecs_register_all(ecs::World& world)\n{\n";
+
         for (const std::string& component : components)
         {
             out += "    world.register_component<";
             out += component;
             out += ">();\n";
         }
+
         for (const std::string& system : systems)
         {
             out += "    world.register_system<";
             out += system;
             out += ">();\n";
         }
+
         out += "}\n";
         return out;
     }
@@ -487,7 +569,6 @@ namespace
                      "usage: %s --input <header> [--input <header> ...] --output <file>\n",
                      argv0 != nullptr ? argv0 : "ecs_codegen");
     }
-
 } // namespace
 
 int main(int argc, char** argv)
@@ -499,6 +580,7 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; ++i)
     {
         const std::string_view arg = argv[i];
+
         if (arg == "--input")
         {
             if (i + 1 >= argc)
@@ -506,6 +588,7 @@ int main(int argc, char** argv)
                 std::fprintf(stderr, "ecs_codegen: --input requires a path\n");
                 return 1;
             }
+
             inputs.emplace_back(argv[++i]);
         }
         else if (arg == "--output")
@@ -515,11 +598,13 @@ int main(int argc, char** argv)
                 std::fprintf(stderr, "ecs_codegen: --output requires a path\n");
                 return 1;
             }
+
             if (seen_output)
             {
                 std::fprintf(stderr, "ecs_codegen: duplicate --output\n");
                 return 1;
             }
+
             seen_output = true;
             output = argv[++i];
         }
@@ -549,6 +634,7 @@ int main(int argc, char** argv)
     {
         const std::string spelling = include_name(input);
         const std::string path = input.string();
+
         for (std::size_t i = 0; i < includes.size(); ++i)
         {
             if (includes[i] == spelling)
@@ -561,6 +647,7 @@ int main(int argc, char** argv)
                 return 1;
             }
         }
+
         includes.push_back(spelling);
         include_paths.push_back(path);
     }
@@ -568,11 +655,13 @@ int main(int argc, char** argv)
     for (const std::filesystem::path& input : inputs)
     {
         std::string text;
+
         if (!read_file(input, text))
         {
             std::fprintf(stderr, "ecs_codegen: cannot read '%s'\n", input.string().c_str());
             return 1;
         }
+
         const ScanResult scanned = Scanner{text}.scan();
         components.insert(components.end(), scanned.components.begin(), scanned.components.end());
         systems.insert(systems.end(), scanned.systems.begin(), scanned.systems.end());
@@ -583,10 +672,12 @@ int main(int argc, char** argv)
     sort_unique(systems);
 
     const std::string generated = generate(includes, components, systems);
+
     if (!write_file(output, generated))
     {
         std::fprintf(stderr, "ecs_codegen: cannot write '%s'\n", output.string().c_str());
         return 1;
     }
+
     return 0;
 }

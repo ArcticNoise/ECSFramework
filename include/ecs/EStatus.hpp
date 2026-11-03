@@ -4,7 +4,6 @@
 
 namespace ecs
 {
-
     enum class EStatus : std::uint8_t
     {
         Ok = 0,
@@ -22,5 +21,4 @@ namespace ecs
         WorldNotBuilt, // update() before bake, or register_* after the first successful build()
         Internal,
     };
-
 } // namespace ecs

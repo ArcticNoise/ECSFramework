@@ -2,10 +2,10 @@
 
 namespace ecs::detail
 {
-
     ThreadPool::ThreadPool(std::uint32_t worker_count)
     {
         workers_.reserve(worker_count);
+
         for (std::uint32_t i = 0; i < worker_count; ++i)
         {
             workers_.emplace_back(
@@ -23,6 +23,7 @@ namespace ecs::detail
             stop_ = true;
         }
         cv_work_.notify_all();
+
         for (std::thread& worker : workers_)
         {
             if (worker.joinable())
@@ -38,6 +39,7 @@ namespace ecs::detail
         {
             return;
         }
+
         if (workers_.empty())
         {
             for (std::size_t i = 0; i < count; ++i)
@@ -47,6 +49,7 @@ namespace ecs::detail
                     tasks[i].fn(tasks[i].user);
                 }
             }
+
             return;
         }
 
@@ -82,22 +85,29 @@ namespace ecs::detail
                               {
                                   return stop_ || (tasks_ != nullptr && next_.load() < task_count_);
                               });
+
                 if (stop_ && (tasks_ == nullptr || next_.load() >= task_count_))
                 {
                     return;
                 }
+
                 const std::size_t i = next_.fetch_add(1);
+
                 if (i >= task_count_ || tasks_ == nullptr)
                 {
                     continue;
                 }
+
                 task = tasks_[i];
             }
+
             if (task.fn != nullptr)
             {
                 task.fn(task.user);
             }
+
             const std::size_t prev = remaining_.fetch_sub(1);
+
             if (prev == 1)
             {
                 std::lock_guard<std::mutex> lock(mutex_);
@@ -105,5 +115,4 @@ namespace ecs::detail
             }
         }
     }
-
 } // namespace ecs::detail

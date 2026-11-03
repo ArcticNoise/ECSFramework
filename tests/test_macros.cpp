@@ -6,7 +6,6 @@
 
 namespace
 {
-
     std::vector<const char*> g_order;
 
     struct MacroEarlySys
@@ -30,7 +29,6 @@ namespace
             g_order.push_back(ecs_name);
         }
     };
-
 } // namespace
 
 TEST(Macros, SystemMacroRunsInLateAndDependsOn)

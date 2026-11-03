@@ -33,7 +33,6 @@
 
 namespace ecs
 {
-
     class World
     {
     public:
@@ -468,6 +467,7 @@ namespace ecs
         ComponentTypeId id = 0;
         static_cast<void>(query_resolve_type(component_type_key<C>(), id));
         void* ptr = query_component_ptr(arch, row, id);
+
         if constexpr (Traits::is_const)
         {
             return *static_cast<const C*>(ptr);
@@ -546,11 +546,13 @@ namespace ecs
             using Traits = QueryTerm<Term>;
             using C = typename Traits::component;
             ComponentTypeId id = 0;
+
             if (!query_resolve_type(component_type_key<C>(), id))
             {
                 resolved = false;
                 return;
             }
+
             if constexpr (Traits::is_exclude)
             {
                 excludes[exclude_count++] = id;
@@ -577,6 +579,7 @@ namespace ecs
         std::size_t nw = 0;
         std::size_t nr = 0;
         std::size_t ne = 0;
+
         if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne))
         {
             return 0;
@@ -601,6 +604,7 @@ namespace ecs
         std::size_t nw = 0;
         std::size_t nr = 0;
         std::size_t ne = 0;
+
         if (!collect_query_ids<Cs...>(writes, nw, reads, nr, excludes, ne))
         {
             return;
@@ -626,6 +630,7 @@ namespace ecs
             [](Entity e, std::uint32_t arch, std::uint32_t row, void* user)
             {
                 auto* c = static_cast<Ctx*>(user);
+
                 if constexpr (sizeof...(Cs) == 0)
                 {
                     c->world->template query_invoke<Cs...>(*c->fn, e, arch, row);
@@ -671,6 +676,7 @@ namespace ecs
         {
             return EStatus::Internal;
         }
+
         return world_->destroy(entity);
     }
 
@@ -681,6 +687,7 @@ namespace ecs
         {
             return EStatus::Internal;
         }
+
         return world_->add<T>(entity, value);
     }
 
@@ -691,7 +698,7 @@ namespace ecs
         {
             return EStatus::Internal;
         }
+
         return world_->remove<T>(entity);
     }
-
 } // namespace ecs

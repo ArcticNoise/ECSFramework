@@ -254,6 +254,7 @@ TEST(Query, NestedSameQueryAfterNewArchetypeIsStable)
         [&](ecs::Entity e, Position&)
         {
             outer.push_back(e.index);
+
             if (e == a)
             {
                 auto extra = w.create();

@@ -4,7 +4,6 @@
 
 namespace ecs
 {
-
     template <typename T>
     struct SystemTraits
     {
@@ -24,5 +23,4 @@ namespace ecs
             }
         }
     };
-
 } // namespace ecs

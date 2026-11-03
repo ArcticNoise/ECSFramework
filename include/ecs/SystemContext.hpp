@@ -9,7 +9,6 @@
 
 namespace ecs
 {
-
     class World;
 
     class SystemContext
@@ -46,6 +45,7 @@ namespace ecs
             {
                 return;
             }
+
             each_traits<std::remove_reference_t<Fn>>::run(world_, std::forward<Fn>(fn));
         }
 
@@ -98,5 +98,4 @@ namespace ecs
         World* world_ = nullptr;
         float dt_ = 0.f;
     };
-
 } // namespace ecs

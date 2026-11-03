@@ -11,7 +11,6 @@
 
 namespace ecs::detail
 {
-
     inline constexpr std::size_t kMaxComponentTypes = 65535;
 
     class ComponentRegistry
@@ -52,5 +51,4 @@ namespace ecs::detail
         std::vector<Entry> entries_;
         bool built_ = false;
     };
-
 } // namespace ecs::detail

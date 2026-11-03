@@ -124,6 +124,7 @@ TEST(Limits, MaxEntitiesFillAndFail)
     ecs::World w{cfg};
     std::vector<ecs::Entity> live;
     live.reserve(31);
+
     for (ecs::EntityIndex i = 1; i < 32; ++i)
     {
         const ecs::Entity e = w.create();
@@ -131,6 +132,7 @@ TEST(Limits, MaxEntitiesFillAndFail)
         EXPECT_EQ(e.index, i);
         live.push_back(e);
     }
+
     EXPECT_TRUE(w.create().is_null());
     EXPECT_EQ(w.living_count(), 31u);
 
@@ -151,6 +153,7 @@ TEST(Limits, RecycleThousandTimes)
     ASSERT_FALSE(e.is_null());
     const ecs::EntityIndex idx = e.index;
     ecs::EntityGeneration gen = e.generation;
+
     for (int i = 0; i < 1000; ++i)
     {
         const ecs::Entity stale = e;
@@ -165,6 +168,7 @@ TEST(Limits, RecycleThousandTimes)
         EXPECT_FALSE(w.alive(stale));
         gen = e.generation;
     }
+
     EXPECT_EQ(w.living_count(), 1u);
 }
 
@@ -175,12 +179,14 @@ TEST(Limits, Register1024ComponentTypes)
 
     std::vector<std::string> names;
     names.reserve(1024);
+
     for (int i = 0; i < 1024; ++i)
     {
         char buf[16];
         std::snprintf(buf, sizeof(buf), "Stress%04d", i);
         names.emplace_back(buf);
     }
+
     for (int i = 0; i < 1024; ++i)
     {
         ecs::ComponentDesc desc{};

@@ -4,7 +4,5 @@
 
 namespace ecs
 {
-
     using EntityGeneration = std::uint32_t;
-
 } // namespace ecs

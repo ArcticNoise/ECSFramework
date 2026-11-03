@@ -4,65 +4,71 @@
 #include <cstring>
 #include <utility>
 
-namespace ecs::detail
+namespace
 {
-    namespace
+    using ecs::ComponentTypeId;
+    using ecs::detail::ArchetypeId;
+
+    constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
+    constexpr std::uint64_t kFnvPrime = 1099511628211ull;
+
+    [[nodiscard]] std::uint64_t fnv1a_64(const ComponentTypeId* ids, std::size_t count)
     {
+        std::uint64_t hash = kFnvOffset;
 
-        constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
-        constexpr std::uint64_t kFnvPrime = 1099511628211ull;
-
-        [[nodiscard]] std::uint64_t fnv1a_64(const ComponentTypeId* ids, std::size_t count)
+        for (std::size_t i = 0; i < count; ++i)
         {
-            std::uint64_t hash = kFnvOffset;
-            for (std::size_t i = 0; i < count; ++i)
-            {
-                const ComponentTypeId id = ids[i];
-                hash ^= static_cast<std::uint8_t>(id);
-                hash *= kFnvPrime;
-                hash ^= static_cast<std::uint8_t>(id >> 8);
-                hash *= kFnvPrime;
-            }
-            return hash;
+            const ComponentTypeId id = ids[i];
+            hash ^= static_cast<std::uint8_t>(id);
+            hash *= kFnvPrime;
+            hash ^= static_cast<std::uint8_t>(id >> 8);
+            hash *= kFnvPrime;
         }
 
-        [[nodiscard]] bool signature_equals(const std::vector<ComponentTypeId>& signature,
-                                            const ComponentTypeId* ids,
-                                            std::size_t count)
+        return hash;
+    }
+
+    [[nodiscard]] bool signature_equals(const std::vector<ComponentTypeId>& signature,
+                                        const ComponentTypeId* ids,
+                                        std::size_t count)
+    {
+        if (signature.size() != count)
         {
-            if (signature.size() != count)
+            return false;
+        }
+
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (signature[i] != ids[i])
             {
                 return false;
             }
-            for (std::size_t i = 0; i < count; ++i)
-            {
-                if (signature[i] != ids[i])
-                {
-                    return false;
-                }
-            }
-            return true;
         }
 
-        [[nodiscard]] ArchetypeId find_cached_edge(
-            const std::vector<std::pair<ComponentTypeId, ArchetypeId>>& edges,
-            ComponentTypeId type,
-            bool& found)
+        return true;
+    }
+
+    [[nodiscard]] ArchetypeId find_cached_edge(
+        const std::vector<std::pair<ComponentTypeId, ArchetypeId>>& edges,
+        ComponentTypeId type,
+        bool& found)
+    {
+        for (const auto& edge : edges)
         {
-            for (const auto& edge : edges)
+            if (edge.first == type)
             {
-                if (edge.first == type)
-                {
-                    found = true;
-                    return edge.second;
-                }
+                found = true;
+                return edge.second;
             }
-            found = false;
-            return 0;
         }
 
-    } // namespace
+        found = false;
+        return 0;
+    }
+} // namespace
 
+namespace ecs::detail
+{
     ArchetypeStore::ArchetypeStore(std::uint32_t chunk_bytes,
                                    const ComponentInfo* infos,
                                    std::size_t info_count)
@@ -72,6 +78,7 @@ namespace ecs::detail
         {
             infos_.assign(infos, infos + info_count);
         }
+
         static_cast<void>(create_or_get(nullptr, 0));
     }
 
@@ -84,6 +91,7 @@ namespace ecs::detail
                 return &info;
             }
         }
+
         return nullptr;
     }
 
@@ -93,10 +101,12 @@ namespace ecs::detail
     {
         Archetype archetype;
         archetype.id = static_cast<ArchetypeId>(archetypes_.size());
+
         if (sorted_ids != nullptr && count > 0)
         {
             archetype.signature.assign(sorted_ids, sorted_ids + count);
             archetype.components.reserve(count);
+
             for (std::size_t i = 0; i < count; ++i)
             {
                 if (const ComponentInfo* info = find_info(sorted_ids[i]); info != nullptr)
@@ -124,6 +134,7 @@ namespace ecs::detail
     ArchetypeId ArchetypeStore::create_or_get(const ComponentTypeId* sorted_ids, std::size_t count)
     {
         const std::uint64_t hash = fnv1a_64(sorted_ids, count);
+
         if (const auto it = by_hash_.find(hash); it != by_hash_.end())
         {
             for (ArchetypeId id : it->second)
@@ -134,6 +145,7 @@ namespace ecs::detail
                 }
             }
         }
+
         return add_archetype(sorted_ids, count, hash);
     }
 
@@ -146,6 +158,7 @@ namespace ecs::detail
 
         bool found = false;
         const ArchetypeId cached = find_cached_edge(archetypes_[from].add_edges, type, found);
+
         if (found)
         {
             return cached;
@@ -153,11 +166,13 @@ namespace ecs::detail
 
         std::vector<ComponentTypeId> next = archetypes_[from].signature;
         const auto it = std::lower_bound(next.begin(), next.end(), type);
+
         if (it != next.end() && *it == type)
         {
             archetypes_[from].add_edges.emplace_back(type, from);
             return from;
         }
+
         next.insert(it, type);
 
         const ArchetypeId to = create_or_get(next.data(), next.size());
@@ -175,6 +190,7 @@ namespace ecs::detail
 
         bool found = false;
         const ArchetypeId cached = find_cached_edge(archetypes_[from].remove_edges, type, found);
+
         if (found)
         {
             return cached;
@@ -182,11 +198,13 @@ namespace ecs::detail
 
         std::vector<ComponentTypeId> next = archetypes_[from].signature;
         const auto it = std::lower_bound(next.begin(), next.end(), type);
+
         if (it == next.end() || *it != type)
         {
             archetypes_[from].remove_edges.emplace_back(type, from);
             return from;
         }
+
         next.erase(it);
 
         const ArchetypeId to = create_or_get(next.data(), next.size());
@@ -201,10 +219,13 @@ namespace ecs::detail
         {
             return 0;
         }
+
         Archetype& archetype = archetypes_[id];
+
         for (std::size_t i = 0; i < archetype.chunks.size(); ++i)
         {
             Chunk& chunk = archetype.chunks[i];
+
             if (chunk.count() < chunk.capacity())
             {
                 const std::uint32_t local = chunk.insert(entity);
@@ -226,32 +247,42 @@ namespace ecs::detail
         {
             return kNullEntity;
         }
+
         Archetype& archetype = archetypes_[id];
+
         if (archetype.chunk_capacity == 0 || archetype.chunks.empty())
         {
             return kNullEntity;
         }
+
         const std::uint32_t chunk_index = row / archetype.chunk_capacity;
         const std::uint32_t local = row % archetype.chunk_capacity;
+
         if (chunk_index >= archetype.chunks.size())
         {
             return kNullEntity;
         }
+
         Chunk& chunk = archetype.chunks[chunk_index];
         Entity moved = kNullEntity;
+
         if (local < chunk.count() && chunk.count() > 0)
         {
             const std::uint32_t last = chunk.count() - 1;
+
             if (local != last)
             {
                 moved = chunk.entity_at(last);
             }
         }
+
         chunk.erase_swap(local);
+
         while (archetype.chunks.size() > 1 && archetype.chunks.back().count() == 0)
         {
             archetype.chunks.pop_back();
         }
+
         return moved;
     }
 
@@ -266,6 +297,7 @@ namespace ecs::detail
         {
             return nullptr;
         }
+
         return archetypes_[id].chunks.front().column(type);
     }
 
@@ -275,17 +307,22 @@ namespace ecs::detail
         {
             return kNullEntity;
         }
+
         const Archetype& archetype = archetypes_[id];
+
         if (archetype.chunk_capacity == 0 || archetype.chunks.empty())
         {
             return kNullEntity;
         }
+
         const std::uint32_t chunk_index = row / archetype.chunk_capacity;
         const std::uint32_t local = row % archetype.chunk_capacity;
+
         if (chunk_index >= archetype.chunks.size())
         {
             return kNullEntity;
         }
+
         return archetype.chunks[chunk_index].entity_at(local);
     }
 
@@ -303,23 +340,31 @@ namespace ecs::detail
         {
             return nullptr;
         }
+
         const Archetype& archetype = archetypes_[id];
+
         if (archetype.chunk_capacity == 0 || archetype.chunks.empty())
         {
             return nullptr;
         }
+
         const std::uint32_t chunk_index = row / archetype.chunk_capacity;
         const std::uint32_t local = row % archetype.chunk_capacity;
+
         if (chunk_index >= archetype.chunks.size())
         {
             return nullptr;
         }
+
         const void* col = archetype.chunks[chunk_index].column(type);
+
         if (col == nullptr)
         {
             return nullptr;
         }
+
         std::uint32_t size = 0;
+
         for (const ComponentInfo& info : archetype.components)
         {
             if (info.id == type)
@@ -328,10 +373,12 @@ namespace ecs::detail
                 break;
             }
         }
+
         if (size == 0)
         {
             return col;
         }
+
         return static_cast<const std::byte*>(col) + static_cast<std::size_t>(local) * size;
     }
 
@@ -344,23 +391,30 @@ namespace ecs::detail
         {
             return;
         }
+
         const Archetype& src = archetypes_[from];
+
         for (const ComponentInfo& info : src.components)
         {
             if (info.size == 0)
             {
                 continue;
             }
+
             void* dst = component_ptr(to, to_row, info.id);
+
             if (dst == nullptr)
             {
                 continue;
             }
+
             const void* src_ptr = component_ptr(from, from_row, info.id);
+
             if (src_ptr == nullptr)
             {
                 continue;
             }
+
             std::memcpy(dst, src_ptr, info.size);
         }
     }
@@ -371,6 +425,7 @@ namespace ecs::detail
         {
             return false;
         }
+
         const auto& signature = archetypes_[id].signature;
         return std::binary_search(signature.begin(), signature.end(), type);
     }
@@ -378,16 +433,19 @@ namespace ecs::detail
     const std::vector<ComponentTypeId>& ArchetypeStore::signature(ArchetypeId id) const
     {
         static const std::vector<ComponentTypeId> kEmpty;
+
         if (id >= archetypes_.size())
         {
             return kEmpty;
         }
+
         return archetypes_[id].signature;
     }
 
     void ArchetypeStore::set_component_infos(const ComponentInfo* infos, std::size_t info_count)
     {
         infos_.clear();
+
         if (infos != nullptr && info_count > 0)
         {
             infos_.assign(infos, infos + info_count);
@@ -405,11 +463,14 @@ namespace ecs::detail
         {
             return 0;
         }
+
         std::uint32_t total = 0;
+
         for (const Chunk& chunk : archetypes_[id].chunks)
         {
             total += chunk.count();
         }
+
         return total;
     }
 
@@ -419,6 +480,7 @@ namespace ecs::detail
         {
             return 0;
         }
+
         return archetypes_[id].chunk_capacity;
     }
 
@@ -428,6 +490,7 @@ namespace ecs::detail
         {
             return 0;
         }
+
         return static_cast<std::uint32_t>(archetypes_[id].chunks.size());
     }
 
@@ -437,11 +500,14 @@ namespace ecs::detail
         {
             return 0;
         }
+
         const auto& chunks = archetypes_[id].chunks;
+
         if (chunk_index >= chunks.size())
         {
             return 0;
         }
+
         return chunks[chunk_index].count();
     }
 
@@ -451,17 +517,22 @@ namespace ecs::detail
         {
             return;
         }
+
         Archetype& archetype = archetypes_[id];
+
         if (archetype.chunk_capacity == 0 || archetype.chunks.empty())
         {
             return;
         }
+
         const std::uint32_t chunk_index = row / archetype.chunk_capacity;
         const std::uint32_t local = row % archetype.chunk_capacity;
+
         if (chunk_index >= archetype.chunks.size())
         {
             return;
         }
+
         archetype.chunks[chunk_index].set_dirty(local, value);
     }
 
@@ -475,5 +546,4 @@ namespace ecs::detail
             }
         }
     }
-
 } // namespace ecs::detail

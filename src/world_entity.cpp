@@ -2,27 +2,25 @@
 
 #include <ecs/CommandSink.hpp>
 
+namespace
+{
+    constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
+    constexpr std::uint64_t kFnvPrime = 1099511628211ull;
+
+    void fnv1a_feed(std::uint64_t& hash, const void* data, std::size_t size)
+    {
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+
+        for (std::size_t i = 0; i < size; ++i)
+        {
+            hash ^= bytes[i];
+            hash *= kFnvPrime;
+        }
+    }
+} // namespace
+
 namespace ecs
 {
-
-    namespace
-    {
-
-        constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
-        constexpr std::uint64_t kFnvPrime = 1099511628211ull;
-
-        void fnv1a_feed(std::uint64_t& hash, const void* data, std::size_t size)
-        {
-            const auto* bytes = static_cast<const std::uint8_t*>(data);
-            for (std::size_t i = 0; i < size; ++i)
-            {
-                hash ^= bytes[i];
-                hash *= kFnvPrime;
-            }
-        }
-
-    } // namespace
-
     Entity World::reserve_entity()
     {
         std::lock_guard<std::mutex> lock(impl_->entity_mutex_);
@@ -35,11 +33,14 @@ namespace ecs
         {
             return EStatus::CapacityExceeded;
         }
+
         const EStatus s = impl_->pool_.commit(entity);
+
         if (s != EStatus::Ok)
         {
             return s;
         }
+
         const std::uint32_t row = impl_->store_.insert(0, entity);
         impl_->locations_[entity.index] = Impl::Location{0, row};
         return EStatus::Ok;
@@ -68,6 +69,7 @@ namespace ecs
         {
             return entity;
         }
+
         for (const auto& pair : impl_->pending_realized_)
         {
             if (pair.first == entity)
@@ -75,6 +77,7 @@ namespace ecs
                 return pair.second;
             }
         }
+
         return entity;
     }
 
@@ -88,20 +91,25 @@ namespace ecs
         {
             return EStatus::Internal;
         }
+
         if (entity.is_null())
         {
             return EStatus::InvalidEntity;
         }
+
         ComponentTypeId id = 0;
         EStatus status = EStatus::Ok;
+
         if (!impl_->resolve_regular(type_key, id, status))
         {
             return status;
         }
+
         if (impl_->stripping_ && impl_->is_one_frame(id))
         {
             return EStatus::Internal;
         }
+
         commands->add(entity, id, bytes, size);
         return EStatus::Ok;
     }
@@ -112,16 +120,20 @@ namespace ecs
         {
             return EStatus::Internal;
         }
+
         if (entity.is_null())
         {
             return EStatus::InvalidEntity;
         }
+
         ComponentTypeId id = 0;
         EStatus status = EStatus::Ok;
+
         if (!impl_->resolve_regular(type_key, id, status))
         {
             return status;
         }
+
         commands->remove(entity, id);
         return EStatus::Ok;
     }
@@ -172,6 +184,7 @@ namespace ecs
         {
             return EStatus::Internal;
         }
+
         CommandSink sink{*this};
         return commands->playback(sink);
     }
@@ -182,11 +195,14 @@ namespace ecs
         {
             return buf->create(*this);
         }
+
         const Entity e = impl_->pool_.create();
+
         if (e.is_null())
         {
             return e;
         }
+
         const std::uint32_t row = impl_->store_.insert(0, e);
         impl_->locations_[e.index] = Impl::Location{0, row};
         return e;
@@ -200,14 +216,18 @@ namespace ecs
             {
                 return EStatus::InvalidEntity;
             }
+
             buf->destroy(entity);
             return EStatus::Ok;
         }
+
         entity = resolve_pending(entity);
+
         if (!impl_->pool_.alive(entity) || impl_->doomed(entity))
         {
             return EStatus::InvalidEntity;
         }
+
         if (!impl_->has_kind(EObserverKind::Removed))
         {
             impl_->detach(entity);
@@ -215,19 +235,24 @@ namespace ecs
             forget_pending_for(entity);
             return s;
         }
+
         const Impl::Location loc = impl_->locations_[entity.index];
         const std::vector<ComponentTypeId> sig = impl_->store_.signature(loc.archetype);
+
         for (ComponentTypeId type : sig)
         {
             const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
             impl_->queue_event(EObserverKind::Removed, entity, type, ptr);
         }
+
         impl_->detach(entity);
         impl_->pending_destroy_.push_back(entity);
+
         if (!impl_->in_update_ && impl_->defer_observer_drain_ == 0 && !impl_->draining_)
         {
             return drain_observers();
         }
+
         return EStatus::Ok;
     }
 
@@ -250,22 +275,26 @@ namespace ecs
     {
         std::uint64_t hash = kFnvOffset;
         const EntityIndex hi = impl_->pool_.high_water();
+
         for (EntityIndex i = 1; i < hi; ++i)
         {
             if (!impl_->pool_.slot_alive(i) || i >= impl_->locations_.size())
             {
                 continue;
             }
+
             const EntityGeneration gen = impl_->pool_.generation_at(i);
             fnv1a_feed(hash, &i, sizeof(i));
             fnv1a_feed(hash, &gen, sizeof(gen));
             const Impl::Location& loc = impl_->locations_[i];
             const std::vector<ComponentTypeId>& sig = impl_->store_.signature(loc.archetype);
+
             for (ComponentTypeId type : sig)
             {
                 fnv1a_feed(hash, &type, sizeof(type));
                 const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
                 const auto info = impl_->components_.type_at(type);
+
                 if (ptr != nullptr && info.size != 0)
                 {
                     fnv1a_feed(hash, ptr, info.size);
@@ -274,25 +303,31 @@ namespace ecs
         }
 
         const std::size_t n = impl_->components_.type_count();
+
         for (std::size_t i = 0; i < n; ++i)
         {
             const auto t = impl_->components_.type_at(i);
+
             if (!has_flag(t.flags, EComponentFlags::Singleton) || t.id >= impl_->singletons_.size())
             {
                 continue;
             }
+
             const Impl::SingletonSlot& slot = impl_->singletons_[t.id];
+
             if (!slot.present)
             {
                 continue;
             }
+
             fnv1a_feed(hash, &t.id, sizeof(t.id));
+
             if (slot.data && slot.size != 0)
             {
                 fnv1a_feed(hash, slot.data.get(), slot.size);
             }
         }
+
         return hash;
     }
-
 } // namespace ecs

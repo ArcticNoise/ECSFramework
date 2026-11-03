@@ -44,7 +44,7 @@ namespace ecs
 }
 ```
 
-A further nested namespace block is indented another level. `namespace ecs::detail` is one namespace definition, so its body is indented once. Short functions, lambdas, blocks, `if`s, and loops put the brace on the next line. One public type per header. Private helpers under `src/` may stay grouped. Query access is `T` (write), `const T` (read), and `Exclude<T>`.
+A further nested namespace block is indented another level. `namespace ecs::detail` is one namespace definition, so its body is indented once. Short functions, lambdas, blocks, `if`s, and loops put the brace on the next line. An anonymous namespace in a `.cpp` file is at file scope, never inside a named namespace. No blank line immediately after `{` or immediately before `}`, and never two blank lines in a row (`KeepEmptyLinesAtTheStartOfBlocks: false`, `MaxEmptyLinesToKeep: 1`). Put one blank line before and after each `if` / `else` chain, `for`, `while`, `do`, and `switch`, unless the block directly follows `{` or is directly followed by `}`. `else` stays with its `if`. `tools/check_style.py` enforces those three rules; clang-format does not express the control-block spacing. Do not run clang-format on Markdown. One public type per header. Private helpers under `src/` may stay grouped. Query access is `T` (write), `const T` (read), and `Exclude<T>`.
 
 ## Components
 

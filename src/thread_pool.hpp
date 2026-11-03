@@ -10,7 +10,6 @@
 
 namespace ecs::detail
 {
-
     class ThreadPool
     {
     public:
@@ -40,5 +39,4 @@ namespace ecs::detail
         std::atomic<std::size_t> remaining_{0};
         bool stop_ = false;
     };
-
 } // namespace ecs::detail

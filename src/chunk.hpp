@@ -11,7 +11,6 @@
 
 namespace ecs::detail
 {
-
     struct ComponentInfo
     {
         ComponentTypeId id = 0;
@@ -71,5 +70,4 @@ namespace ecs::detail
         std::vector<std::uint32_t> sizes_;
         std::uint8_t* dirty_ = nullptr;
     };
-
 } // namespace ecs::detail

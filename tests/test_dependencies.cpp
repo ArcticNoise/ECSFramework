@@ -10,7 +10,6 @@
 
 namespace
 {
-
     std::vector<const char*> g_order;
 
     void log_name(const char* name)
@@ -205,7 +204,6 @@ namespace
             (void)ctx;
         }
     };
-
 } // namespace
 
 TEST(Deps, ExplicitRunsBefore)

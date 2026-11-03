@@ -4,7 +4,5 @@
 
 namespace ecs
 {
-
     using EntityIndex = std::uint32_t;
-
 } // namespace ecs

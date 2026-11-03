@@ -5,7 +5,6 @@
 
 namespace ecs
 {
-
     struct Entity
     {
         EntityIndex index = 0; // 0 is null
@@ -22,5 +21,4 @@ namespace ecs
     };
 
     inline constexpr Entity kNullEntity{};
-
 } // namespace ecs

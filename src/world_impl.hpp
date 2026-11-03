@@ -25,7 +25,6 @@
 
 namespace ecs
 {
-
     struct ModifiedMark
     {
         Entity entity{};
@@ -58,16 +57,19 @@ namespace ecs
                                            EStatus& status) const
         {
             const auto info = components_.type_info(type_key);
+
             if (!info.has_value())
             {
                 status = EStatus::InvalidComponent;
                 return false;
             }
+
             if (has_flag(info.value().flags, EComponentFlags::Singleton))
             {
                 status = EStatus::IsSingleton;
                 return false;
             }
+
             id = info.value().id;
             status = EStatus::Ok;
             return true;
@@ -78,16 +80,19 @@ namespace ecs
                                              EStatus& status) const
         {
             const auto info = components_.type_info(type_key);
+
             if (!info.has_value())
             {
                 status = EStatus::InvalidComponent;
                 return false;
             }
+
             if (!has_flag(info.value().flags, EComponentFlags::Singleton))
             {
                 status = EStatus::NotSingleton;
                 return false;
             }
+
             id = info.value().id;
             status = EStatus::Ok;
             return true;
@@ -100,12 +105,15 @@ namespace ecs
                 status = EStatus::InvalidComponent;
                 return false;
             }
+
             const auto t = components_.type_at(id);
+
             if (has_flag(t.flags, EComponentFlags::Singleton))
             {
                 status = EStatus::IsSingleton;
                 return false;
             }
+
             status = EStatus::Ok;
             return true;
         }
@@ -117,12 +125,15 @@ namespace ecs
                 status = EStatus::InvalidComponent;
                 return false;
             }
+
             const auto t = components_.type_at(id);
+
             if (!has_flag(t.flags, EComponentFlags::Singleton))
             {
                 status = EStatus::NotSingleton;
                 return false;
             }
+
             status = EStatus::Ok;
             return true;
         }
@@ -133,6 +144,7 @@ namespace ecs
             {
                 return;
             }
+
             locations_[moved.index].archetype = archetype;
             locations_[moved.index].row = row;
         }
@@ -218,30 +230,39 @@ namespace ecs
                 {
                     align = 1;
                 }
+
                 if (align > alignment)
                 {
                     reallocate(std::max(cap, size + nbytes + align), align);
                 }
+
                 std::size_t offset = size;
                 const std::size_t rem = offset % align;
+
                 if (rem != 0)
                 {
                     offset += align - rem;
                 }
+
                 const std::size_t need = offset + nbytes;
+
                 if (need > cap)
                 {
                     std::size_t ncap = cap == 0 ? 256 : cap;
+
                     while (ncap < need)
                     {
                         ncap *= 2;
                     }
+
                     reallocate(ncap, alignment);
                 }
+
                 if (bytes != nullptr && nbytes != 0 && storage)
                 {
                     std::memcpy(storage.get() + offset, bytes, nbytes);
                 }
+
                 size = need;
                 return offset;
             }
@@ -253,13 +274,16 @@ namespace ecs
                 {
                     nalign = 16;
                 }
+
                 void* p = ::operator new(ncap, std::align_val_t{nalign});
                 auto next = std::unique_ptr<std::byte, AlignedDeleter>(static_cast<std::byte*>(p),
                                                                        AlignedDeleter{nalign});
+
                 if (storage && size > 0)
                 {
                     std::memcpy(next.get(), storage.get(), size);
                 }
+
                 storage = std::move(next);
                 cap = ncap;
                 alignment = nalign;
@@ -277,10 +301,12 @@ namespace ecs
                 {
                     return;
                 }
+
                 if (destruct != nullptr)
                 {
                     destruct(ptr);
                 }
+
                 ::operator delete(ptr, std::align_val_t{alignment});
             }
         };
@@ -330,15 +356,19 @@ namespace ecs
             std::vector<detail::ComponentInfo> infos;
             const std::size_t n = components_.type_count();
             infos.reserve(n);
+
             for (std::size_t i = 0; i < n; ++i)
             {
                 const auto t = components_.type_at(i);
+
                 if (has_flag(t.flags, EComponentFlags::Singleton))
                 {
                     continue;
                 }
+
                 infos.push_back(detail::ComponentInfo{t.id, t.size, t.align});
             }
+
             store_.set_component_infos(infos.empty() ? nullptr : infos.data(), infos.size());
         }
 
@@ -348,27 +378,34 @@ namespace ecs
             singletons_.clear();
             const std::size_t n = components_.type_count();
             singletons_.resize(n);
+
             for (std::size_t i = 0; i < n; ++i)
             {
                 const auto t = components_.type_at(i);
                 SingletonSlot& slot = singletons_[t.id];
                 slot.size = t.size;
                 slot.present = false;
+
                 if (!has_flag(t.flags, EComponentFlags::Singleton) || t.size == 0)
                 {
                     continue;
                 }
+
                 std::size_t align = t.align == 0 ? 16 : static_cast<std::size_t>(t.align);
+
                 if (align < 16)
                 {
                     align = 16;
                 }
+
                 void* p = ::operator new(t.size, std::align_val_t{align});
                 slot.data = std::unique_ptr<std::byte, AlignedDeleter>(static_cast<std::byte*>(p),
                                                                        AlignedDeleter{align});
+
                 if (t.id < previous.size())
                 {
                     SingletonSlot& old = previous[t.id];
+
                     if (old.present && old.data && old.size == t.size)
                     {
                         std::memcpy(p, old.data.get(), t.size);
@@ -397,10 +434,12 @@ namespace ecs
                                                         std::size_t count)
         {
             std::vector<ComponentTypeId> out;
+
             if (ids != nullptr && count > 0)
             {
                 out.assign(ids, ids + count);
             }
+
             sort_unique(out);
             return out;
         }
@@ -409,10 +448,12 @@ namespace ecs
         {
             entry.matches.clear();
             const std::size_t n = store_.archetype_count();
+
             for (std::size_t id = 0; id < n; ++id)
             {
                 const auto arch = static_cast<detail::ArchetypeId>(id);
                 bool ok = true;
+
                 for (ComponentTypeId t : entry.writes)
                 {
                     if (!store_.has_type(arch, t))
@@ -421,6 +462,7 @@ namespace ecs
                         break;
                     }
                 }
+
                 if (ok)
                 {
                     for (ComponentTypeId t : entry.reads)
@@ -432,6 +474,7 @@ namespace ecs
                         }
                     }
                 }
+
                 if (ok)
                 {
                     for (ComponentTypeId t : entry.excludes)
@@ -443,11 +486,13 @@ namespace ecs
                         }
                     }
                 }
+
                 if (ok)
                 {
                     entry.matches.push_back(arch);
                 }
             }
+
             entry.archetype_gen = n;
         }
 
@@ -457,6 +502,7 @@ namespace ecs
             auto writes = copy_sorted(ids.writes, ids.write_count);
             auto reads = copy_sorted(ids.reads, ids.read_count);
             auto excludes = copy_sorted(ids.excludes, ids.exclude_count);
+
             for (QueryCacheEntry& entry : query_cache_)
             {
                 if (entry.writes == writes && entry.reads == reads && entry.excludes == excludes)
@@ -465,9 +511,11 @@ namespace ecs
                     {
                         rebuild_query(entry);
                     }
+
                     return entry.matches;
                 }
             }
+
             QueryCacheEntry entry;
             entry.writes = std::move(writes);
             entry.reads = std::move(reads);
@@ -480,40 +528,50 @@ namespace ecs
         void strip_one_frame(World& world)
         {
             const std::size_t n = components_.type_count();
+
             for (std::size_t i = 0; i < n; ++i)
             {
                 const auto t = components_.type_at(i);
+
                 if (!has_flag(t.flags, EComponentFlags::OneFrame))
                 {
                     continue;
                 }
+
                 if (has_flag(t.flags, EComponentFlags::Singleton))
                 {
                     if (t.id < singletons_.size() && singletons_[t.id].present)
                     {
                         static_cast<void>(world.apply_remove_singleton(t.id));
                     }
+
                     continue;
                 }
 
                 std::vector<Entity> victims;
                 const std::size_t narch = store_.archetype_count();
+
                 for (std::size_t a = 0; a < narch; ++a)
                 {
                     const auto arch = static_cast<detail::ArchetypeId>(a);
+
                     if (!store_.has_type(arch, t.id))
                     {
                         continue;
                     }
+
                     const std::uint32_t cap = store_.chunk_capacity(arch);
                     const std::uint32_t nchunks = store_.chunk_count(arch);
+
                     if (cap == 0)
                     {
                         continue;
                     }
+
                     for (std::uint32_t c = 0; c < nchunks; ++c)
                     {
                         const std::uint32_t rows = store_.chunk_row_count(arch, c);
+
                         for (std::uint32_t local = 0; local < rows; ++local)
                         {
                             const std::uint32_t row = c * cap + local;
@@ -521,7 +579,9 @@ namespace ecs
                         }
                     }
                 }
+
                 std::sort(victims.begin(), victims.end());
+
                 for (Entity e : victims)
                 {
                     static_cast<void>(world.apply_remove(e, t.id));
@@ -574,6 +634,7 @@ namespace ecs
                     return true;
                 }
             }
+
             for (Entity d : destroy_batch_)
             {
                 if (d == entity)
@@ -581,6 +642,7 @@ namespace ecs
                     return true;
                 }
             }
+
             return false;
         }
 
@@ -592,11 +654,14 @@ namespace ecs
             {
                 return false;
             }
+
             const auto info = components_.type_info(o.type_key);
+
             if (!info.has_value())
             {
                 return false;
             }
+
             return info.value().id == type;
         }
 
@@ -606,7 +671,9 @@ namespace ecs
             {
                 return;
             }
+
             bool any = false;
+
             for (const ObserverFn& o : observers_)
             {
                 if (observer_matches(o, kind, type))
@@ -615,10 +682,12 @@ namespace ecs
                     break;
                 }
             }
+
             if (!any)
             {
                 return;
             }
+
             const auto info = components_.type_at(type);
             std::size_t align = info.align == 0 ? 1 : static_cast<std::size_t>(info.align);
             const std::size_t offset = event_data_.append(bytes, info.size, align);
@@ -636,12 +705,14 @@ namespace ecs
             alignas(64) unsigned char dummy[64]{};
             const void* payload = bytes != nullptr ? bytes : &dummy;
             const std::vector<ObserverFn> snapshot = observers_;
+
             for (const ObserverFn& o : snapshot)
             {
                 if (o.invoke == nullptr || !observer_matches(o, kind, type))
                 {
                     continue;
                 }
+
                 o.invoke(o.fn, entity, payload);
             }
         }
@@ -652,6 +723,7 @@ namespace ecs
             {
                 return false;
             }
+
             return has_flag(components_.type_at(type).flags, EComponentFlags::OneFrame);
         }
 
@@ -691,16 +763,18 @@ namespace ecs
         [[nodiscard]] std::uint32_t resolved_threads() const
         {
             std::uint32_t n = config_.thread_count;
+
             if (n == 0)
             {
                 n = std::thread::hardware_concurrency();
             }
+
             if (n < 1)
             {
                 n = 1;
             }
+
             return n;
         }
     };
-
 } // namespace ecs
