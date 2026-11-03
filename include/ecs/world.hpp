@@ -547,9 +547,9 @@ void World::query_each(Fn&& fn) {
         [](Entity e, std::uint32_t arch, std::uint32_t row, void* user) {
             auto* c = static_cast<Ctx*>(user);
             if constexpr (sizeof...(Cs) == 0) {
-                c->world->query_invoke<Cs...>(*c->fn, e, arch, row);
+                c->world->template query_invoke<Cs...>(*c->fn, e, arch, row);
             } else {
-                c->world->query_invoke_term<Cs...>(*c->fn, e, arch, row);
+                c->world->template query_invoke_term<Cs...>(*c->fn, e, arch, row);
             }
         },
         &ctx);

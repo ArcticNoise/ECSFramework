@@ -175,7 +175,8 @@ public:
     };
 
     struct SingletonSlot {
-        std::unique_ptr<std::byte, AlignedDeleter> data;
+        // See Chunk::data_: nested deleters need an explicit unique_ptr constructor.
+        std::unique_ptr<std::byte, AlignedDeleter> data{nullptr, AlignedDeleter{}};
         std::uint32_t size = 0;
         bool present = false;
     };
@@ -264,7 +265,9 @@ public:
         Phase phase = Phase::Update;
         SystemId id = 0;
         void (*update)(void*, SystemContext&) = nullptr;
-        std::unique_ptr<std::byte, SystemInstanceDeleter> instance;
+        // See Chunk::data_: nested deleters need an explicit unique_ptr constructor.
+        std::unique_ptr<std::byte, SystemInstanceDeleter> instance{nullptr,
+                                                                   SystemInstanceDeleter{}};
         std::vector<const void*> write_keys;
         std::vector<const void*> read_keys;
         std::vector<const void*> exclude_keys;

@@ -51,7 +51,9 @@ private:
         }
     };
 
-    std::unique_ptr<std::byte, AlignedDeleter> data_;
+    // A nested deleter is not default-constructible while the enclosing class is
+    // incomplete, so libstdc++ rejects unique_ptr's zero-argument constructor.
+    std::unique_ptr<std::byte, AlignedDeleter> data_{nullptr, AlignedDeleter{}};
     std::uint32_t capacity_ = 0;
     std::uint32_t count_ = 0;
     Entity* entities_ = nullptr;

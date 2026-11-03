@@ -3,12 +3,19 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <io.h>
 #include <iterator>
-#include <process.h>
 #include <string>
 #include <system_error>
 #include <vector>
+
+#if defined(_WIN32)
+#include <io.h>
+#include <process.h>
+#else
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -30,6 +37,13 @@ int run_codegen(const std::vector<std::string>& inputs,
     storage.emplace_back("--output");
     storage.push_back(output.string());
 
+    std::filesystem::path err_path;
+    if (stderr_text != nullptr) {
+        err_path = output;
+        err_path += ".stderr";
+    }
+
+#if defined(_WIN32)
     std::vector<const char*> argv;
     argv.reserve(storage.size() + 1);
     for (const std::string& arg : storage) {
@@ -39,10 +53,7 @@ int run_codegen(const std::vector<std::string>& inputs,
 
     int saved_stderr = -1;
     FILE* err_file = nullptr;
-    std::filesystem::path err_path;
     if (stderr_text != nullptr) {
-        err_path = output;
-        err_path += ".stderr";
         EXPECT_EQ(fopen_s(&err_file, err_path.string().c_str(), "wb"), 0) << err_path.string();
         saved_stderr = _dup(_fileno(stderr));
         EXPECT_NE(saved_stderr, -1);
@@ -64,6 +75,49 @@ int run_codegen(const std::vector<std::string>& inputs,
         *stderr_text = slurp(err_path);
     }
     return static_cast<int>(rc);
+#else
+    int err_fd = -1;
+    if (stderr_text != nullptr) {
+        err_fd = ::open(err_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        EXPECT_GE(err_fd, 0) << err_path.string();
+    }
+
+    std::vector<char*> mutable_argv;
+    mutable_argv.reserve(storage.size() + 1);
+    for (std::string& arg : storage) {
+        mutable_argv.push_back(arg.data());
+    }
+    mutable_argv.push_back(nullptr);
+
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        if (err_fd >= 0) {
+            ::close(err_fd);
+        }
+        return -1;
+    }
+    if (pid == 0) {
+        if (err_fd >= 0) {
+            ::dup2(err_fd, STDERR_FILENO);
+            ::close(err_fd);
+        }
+        ::execv(storage.front().c_str(), mutable_argv.data());
+        _exit(127);
+    }
+    if (err_fd >= 0) {
+        ::close(err_fd);
+    }
+
+    int status = 0;
+    if (::waitpid(pid, &status, 0) < 0) {
+        return -1;
+    }
+    const int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (stderr_text != nullptr) {
+        *stderr_text = slurp(err_path);
+    }
+    return rc;
+#endif
 }
 
 } // namespace
