@@ -105,11 +105,9 @@ namespace ecs
 
     bool World::reject_foreign_system() const
     {
-        // Pool workers must not write another world's iteration commands, query depth,
-        // or observer queues. The thread that called update() still may: its frame is
-        // per world, so the call applies on the target world immediately.
-        if (!detail::in_pool_worker() || Impl::current_thread_frame() == nullptr ||
-            impl_->thread_frame() != nullptr)
+        // Any running system, on the update thread or a pool worker. Writing the other
+        // world's iteration commands or observer queues would depend on thread_count.
+        if (Impl::current_thread_frame() == nullptr || impl_->thread_frame() != nullptr)
         {
             return false;
         }

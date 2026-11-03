@@ -154,25 +154,45 @@ namespace
     }
 } // namespace
 
-TEST(CrossWorld, ParallelWorkerRejectsEachAndMutations)
+struct CrossRejectResult
 {
-    ecs::World a{threaded_config()};
-    ecs::World b{threaded_config()};
+    ecs::EStatus update = ecs::EStatus::Internal;
+    std::string error;
+    int visits = -1;
+    bool get_null = false;
+    bool create_null = false;
+    ecs::EStatus add_status = ecs::EStatus::Internal;
+    ecs::EStatus remove_status = ecs::EStatus::Internal;
+    ecs::EStatus destroy_status = ecs::EStatus::Internal;
+    ecs::EStatus singleton_status = ecs::EStatus::Internal;
+    float foreign_x = 0.f;
+    float own_x = 0.f;
+    ecs::FrameIndex frame = 1;
+    bool foreign_alive = false;
+    bool has_velocity = true;
+    float clock = 0.f;
+    std::uint64_t foreign_hash = 0;
+};
+
+CrossRejectResult run_reject(std::uint32_t threads)
+{
+    ecs::WorldConfig cfg{};
+    cfg.thread_count = threads;
+    ecs::World a{cfg};
+    ecs::World b{cfg};
     register_components(a);
     register_components(b);
-    ASSERT_EQ(a.register_system<CrossTouchA>(), ecs::EStatus::Ok);
-    ASSERT_EQ(a.register_system<CrossEchoA>(), ecs::EStatus::Ok);
-    ASSERT_EQ(a.build(), ecs::EStatus::Ok);
-    ASSERT_EQ(b.build(), ecs::EStatus::Ok);
+    EXPECT_EQ(a.register_system<CrossTouchA>(), ecs::EStatus::Ok);
+    EXPECT_EQ(a.register_system<CrossEchoA>(), ecs::EStatus::Ok);
+    EXPECT_EQ(a.build(), ecs::EStatus::Ok);
+    EXPECT_EQ(b.build(), ecs::EStatus::Ok);
 
     const ecs::Entity own = a.create();
-    ASSERT_EQ(a.add<CrossPos>(own, {0.f}), ecs::EStatus::Ok);
-    ASSERT_EQ(a.add<CrossPad>(own, {1}), ecs::EStatus::Ok);
+    EXPECT_EQ(a.add<CrossPos>(own, {0.f}), ecs::EStatus::Ok);
+    EXPECT_EQ(a.add<CrossPad>(own, {1}), ecs::EStatus::Ok);
     const ecs::Entity foreign = b.create();
-    ASSERT_EQ(b.add<CrossPos>(foreign, {7.f}), ecs::EStatus::Ok);
-    ASSERT_EQ(b.set_singleton<CrossClock>({9.f}), ecs::EStatus::Ok);
-    const std::uint64_t hash_before = b.state_hash();
-    const ecs::EntityIndex living_before = b.living_count();
+    EXPECT_EQ(b.add<CrossPos>(foreign, {7.f}), ecs::EStatus::Ok);
+    EXPECT_EQ(b.set_singleton<CrossClock>({9.f}), ecs::EStatus::Ok);
 
     Probe probe;
     probe.other = &b;
@@ -181,69 +201,69 @@ TEST(CrossWorld, ParallelWorkerRejectsEachAndMutations)
     CrossTouchA::probe = &probe;
     CrossEchoA::probe = &probe;
 
-    EXPECT_EQ(a.update(0.016f), ecs::EStatus::AccessConflict);
-    EXPECT_STREQ(a.last_error(), "CrossEchoA cross-world");
-    EXPECT_EQ(a.frame(), 0u);
-    EXPECT_EQ(probe.visits, 0);
-    EXPECT_TRUE(probe.get_null);
-    EXPECT_TRUE(probe.create_null);
-    EXPECT_EQ(probe.add_status, ecs::EStatus::AccessConflict);
-    EXPECT_EQ(probe.remove_status, ecs::EStatus::AccessConflict);
-    EXPECT_EQ(probe.destroy_status, ecs::EStatus::AccessConflict);
-    EXPECT_EQ(probe.singleton_status, ecs::EStatus::AccessConflict);
-    EXPECT_EQ(b.state_hash(), hash_before);
-    EXPECT_EQ(b.living_count(), living_before);
-    EXPECT_TRUE(b.alive(foreign));
-    ASSERT_NE(b.get<CrossPos>(foreign), nullptr);
-    EXPECT_FLOAT_EQ(b.get<CrossPos>(foreign)->x, 7.f);
-    EXPECT_FALSE(b.has<CrossVel>(foreign));
-    ASSERT_NE(b.singleton<CrossClock>(), nullptr);
-    EXPECT_FLOAT_EQ(b.singleton<CrossClock>()->dt, 9.f);
-    ASSERT_NE(a.get<CrossPos>(own), nullptr);
-    EXPECT_FLOAT_EQ(a.get<CrossPos>(own)->x, 1.f);
-
-    int seen = 0;
-    b.query<CrossPos>().each(
-        [&](ecs::Entity, CrossPos& position)
-        {
-            ++seen;
-            position.x += 1.f;
-        });
-    EXPECT_EQ(seen, 1);
-    EXPECT_FLOAT_EQ(b.get<CrossPos>(foreign)->x, 8.f);
+    CrossRejectResult out;
+    out.update = a.update(0.016f);
+    out.error = a.last_error() != nullptr ? a.last_error() : "";
+    out.visits = probe.visits;
+    out.get_null = probe.get_null;
+    out.create_null = probe.create_null;
+    out.add_status = probe.add_status;
+    out.remove_status = probe.remove_status;
+    out.destroy_status = probe.destroy_status;
+    out.singleton_status = probe.singleton_status;
+    out.frame = a.frame();
+    out.foreign_alive = b.alive(foreign);
+    out.has_velocity = b.has<CrossVel>(foreign);
+    const CrossPos* foreign_pos = b.get<CrossPos>(foreign);
+    out.foreign_x = foreign_pos != nullptr ? foreign_pos->x : 0.f;
+    const CrossPos* own_pos = a.get<CrossPos>(own);
+    out.own_x = own_pos != nullptr ? own_pos->x : 0.f;
+    const CrossClock* clock = b.singleton<CrossClock>();
+    out.clock = clock != nullptr ? clock->dt : 0.f;
+    out.foreign_hash = b.state_hash();
 
     CrossTouchA::probe = nullptr;
     CrossEchoA::probe = nullptr;
+    return out;
 }
 
-TEST(CrossWorld, UpdateThreadAppliesOnTheOtherWorld)
+TEST(CrossWorld, EachAndMutationsRejectedForOneAndFourThreads)
 {
-    ecs::WorldConfig cfg{};
-    cfg.thread_count = 1;
-    ecs::World a{cfg};
-    ecs::World b{cfg};
-    register_components(a);
-    register_components(b);
-    ASSERT_EQ(a.register_system<CrossTouchA>(), ecs::EStatus::Ok);
-    ASSERT_EQ(a.build(), ecs::EStatus::Ok);
-    ASSERT_EQ(b.build(), ecs::EStatus::Ok);
-    const ecs::Entity foreign = b.create();
-    ASSERT_EQ(b.add<CrossPos>(foreign, {3.f}), ecs::EStatus::Ok);
-    ASSERT_FALSE(a.create().is_null());
+    const CrossRejectResult one = run_reject(1);
+    const CrossRejectResult four = run_reject(4);
 
-    Probe probe;
-    probe.other = &b;
-    probe.target = foreign;
-    probe.write_own = false;
-    CrossTouchA::probe = &probe;
-    CrossEchoA::probe = nullptr;
+    EXPECT_EQ(one.update, ecs::EStatus::AccessConflict);
+    EXPECT_EQ(one.error, "CrossEchoA cross-world");
+    EXPECT_EQ(one.visits, 0);
+    EXPECT_TRUE(one.get_null);
+    EXPECT_TRUE(one.create_null);
+    EXPECT_EQ(one.add_status, ecs::EStatus::AccessConflict);
+    EXPECT_EQ(one.remove_status, ecs::EStatus::AccessConflict);
+    EXPECT_EQ(one.destroy_status, ecs::EStatus::AccessConflict);
+    EXPECT_EQ(one.singleton_status, ecs::EStatus::AccessConflict);
+    EXPECT_EQ(one.frame, 0u);
+    EXPECT_TRUE(one.foreign_alive);
+    EXPECT_FALSE(one.has_velocity);
+    EXPECT_FLOAT_EQ(one.foreign_x, 7.f);
+    EXPECT_FLOAT_EQ(one.clock, 9.f);
+    EXPECT_FLOAT_EQ(one.own_x, 1.f);
 
-    EXPECT_EQ(a.update(0.016f), ecs::EStatus::Ok);
-    EXPECT_EQ(probe.visits, 1);
-    EXPECT_FALSE(probe.get_null);
-    EXPECT_EQ(probe.remove_status, ecs::EStatus::Ok);
-    EXPECT_FALSE(b.has<CrossPos>(foreign));
-    CrossTouchA::probe = nullptr;
+    EXPECT_EQ(four.update, one.update);
+    EXPECT_EQ(four.error, one.error);
+    EXPECT_EQ(four.visits, one.visits);
+    EXPECT_EQ(four.get_null, one.get_null);
+    EXPECT_EQ(four.create_null, one.create_null);
+    EXPECT_EQ(four.add_status, one.add_status);
+    EXPECT_EQ(four.remove_status, one.remove_status);
+    EXPECT_EQ(four.destroy_status, one.destroy_status);
+    EXPECT_EQ(four.singleton_status, one.singleton_status);
+    EXPECT_EQ(four.frame, one.frame);
+    EXPECT_EQ(four.foreign_alive, one.foreign_alive);
+    EXPECT_EQ(four.has_velocity, one.has_velocity);
+    EXPECT_FLOAT_EQ(four.foreign_x, one.foreign_x);
+    EXPECT_FLOAT_EQ(four.clock, one.clock);
+    EXPECT_FLOAT_EQ(four.own_x, one.own_x);
+    EXPECT_EQ(four.foreign_hash, one.foreign_hash);
 }
 
 TEST(CrossWorld, ConcurrentUpdatesDoNotShareState)
