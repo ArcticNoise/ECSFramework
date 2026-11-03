@@ -3,10 +3,12 @@
 #include <ecs/Added.hpp>
 #include <ecs/Changed.hpp>
 #include <ecs/CommandSink.hpp>
+#include <ecs/ComponentSerializer.hpp>
 #include <ecs/ComponentTraits.hpp>
 #include <ecs/ComponentTypeId.hpp>
 #include <ecs/DependsOn.hpp>
 #include <ecs/EComponentFlags.hpp>
+#include <ecs/ELoadMode.hpp>
 #include <ecs/EPhase.hpp>
 #include <ecs/ERelationCleanup.hpp>
 #include <ecs/ERelationFlags.hpp>
@@ -30,6 +32,7 @@
 #include <ecs/Reads.hpp>
 #include <ecs/RelationTraits.hpp>
 #include <ecs/Result.hpp>
+#include <ecs/SaveSelection.hpp>
 #include <ecs/SystemContext.hpp>
 #include <ecs/SystemDependsOn.hpp>
 #include <ecs/SystemExcludes.hpp>

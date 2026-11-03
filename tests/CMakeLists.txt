@@ -37,6 +37,8 @@ add_executable(ecs_tests
     test_determinism.cpp
     test_relations.cpp
     test_relation_model.cpp
+    test_serialize.cpp
+    test_serialize_model.cpp
 )
 
 target_link_libraries(ecs_tests

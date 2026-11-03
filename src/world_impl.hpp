@@ -8,6 +8,7 @@
 #include "scheduler.hpp"
 #include "thread_pool.hpp"
 
+#include <ecs/ComponentSerializer.hpp>
 #include <ecs/EComponentFlags.hpp>
 #include <ecs/World.hpp>
 
@@ -932,6 +933,14 @@ namespace ecs
         std::uint32_t relation_fire_depth_ = 0;
         bool relation_fire_overflow_ = false;
         std::unique_ptr<detail::RelationStore> relations_;
+
+        struct SerializerEntry
+        {
+            const void* key = nullptr;
+            ComponentSerializer serializer{};
+        };
+
+        std::vector<SerializerEntry> serializers_;
 
         [[nodiscard]] std::uint32_t resolved_threads() const
         {

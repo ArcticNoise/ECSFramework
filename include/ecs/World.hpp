@@ -1,8 +1,10 @@
 #pragma once
 
+#include <ecs/ComponentSerializer.hpp>
 #include <ecs/ComponentTraits.hpp>
 #include <ecs/ComponentTypeId.hpp>
 #include <ecs/EComponentFlags.hpp>
+#include <ecs/ELoadMode.hpp>
 #include <ecs/EPhase.hpp>
 #include <ecs/ERelationCleanup.hpp>
 #include <ecs/ERelationFlags.hpp>
@@ -21,6 +23,7 @@
 #include <ecs/QueryTerm.hpp>
 #include <ecs/RelationTraits.hpp>
 #include <ecs/Result.hpp>
+#include <ecs/SaveSelection.hpp>
 #include <ecs/SystemContext.hpp>
 #include <ecs/SystemDependsOn.hpp>
 #include <ecs/SystemExcludes.hpp>
@@ -35,6 +38,7 @@
 #include <cstdint>
 #include <memory>
 #include <new>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -155,6 +159,16 @@ namespace ecs
         [[nodiscard]] const WorldConfig& config() const;
         [[nodiscard]] EntityIndex living_count() const;
         [[nodiscard]] std::uint64_t state_hash() const;
+
+        template <typename T>
+        EStatus set_serializer(const ComponentSerializer& serializer)
+        {
+            return set_serializer_impl(component_type_key<T>(), serializer);
+        }
+
+        [[nodiscard]] Result<std::vector<std::byte>> save(
+            const SaveSelection& selection = {}) const;
+        EStatus load(std::span<const std::byte> bytes, ELoadMode mode = ELoadMode::RestoreIds);
 
         template <typename T>
         EStatus add(Entity entity, const T& value = {})
@@ -739,6 +753,10 @@ namespace ecs
         [[nodiscard]] bool relation_mark_interested(const void* key,
                                                     bool changed,
                                                     bool added) const;
+        EStatus set_serializer_impl(const void* key, const ComponentSerializer& serializer);
+        [[nodiscard]] const ComponentSerializer* serializer_for(ComponentTypeId id) const;
+        EStatus place_restored_entity(Entity entity);
+        EStatus note_restored_hole(EntityIndex index, EntityGeneration generation);
         const void* singleton_impl(const void* type_key) const;
         void* singleton_mut_impl(const void* type_key);
 

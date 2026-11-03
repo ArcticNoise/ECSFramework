@@ -1,0 +1,1025 @@
+#include "world_impl.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <string_view>
+
+namespace
+{
+    constexpr std::uint32_t kMagic = 0x31534345u;
+    constexpr std::uint32_t kVersion = 1;
+    constexpr std::uint32_t kFlagPool = 1u;
+    constexpr std::uint32_t kMaxName = 4096;
+    constexpr std::uint32_t kMaxBlobField = 16u * 1024u * 1024u;
+
+    struct Writer
+    {
+        std::vector<std::byte> bytes;
+
+        void u8(std::uint8_t value)
+        {
+            bytes.push_back(static_cast<std::byte>(value));
+        }
+
+        void u16(std::uint16_t value)
+        {
+            const auto* ptr = reinterpret_cast<const std::byte*>(&value);
+            bytes.insert(bytes.end(), ptr, ptr + sizeof(value));
+        }
+
+        void u32(std::uint32_t value)
+        {
+            const auto* ptr = reinterpret_cast<const std::byte*>(&value);
+            bytes.insert(bytes.end(), ptr, ptr + sizeof(value));
+        }
+
+        void raw(const void* data, std::uint32_t size)
+        {
+            if (data == nullptr || size == 0)
+            {
+                return;
+            }
+
+            const auto* ptr = static_cast<const std::byte*>(data);
+            bytes.insert(bytes.end(), ptr, ptr + size);
+        }
+    };
+
+    struct Reader
+    {
+        const std::byte* data = nullptr;
+        std::size_t size = 0;
+        std::size_t at = 0;
+        bool ok = true;
+
+        [[nodiscard]] std::size_t left() const
+        {
+            return at < size ? size - at : 0;
+        }
+
+        [[nodiscard]] bool take(void* dst, std::size_t n)
+        {
+            if (!ok || n > left())
+            {
+                ok = false;
+                return false;
+            }
+
+            if (n != 0 && dst != nullptr)
+            {
+                std::memcpy(dst, data + at, n);
+            }
+
+            at += n;
+            return ok;
+        }
+
+        [[nodiscard]] std::uint8_t u8()
+        {
+            std::uint8_t value = 0;
+            static_cast<void>(take(&value, sizeof(value)));
+            return value;
+        }
+
+        [[nodiscard]] std::uint16_t u16()
+        {
+            std::uint16_t value = 0;
+            static_cast<void>(take(&value, sizeof(value)));
+            return value;
+        }
+
+        [[nodiscard]] std::uint32_t u32()
+        {
+            std::uint32_t value = 0;
+            static_cast<void>(take(&value, sizeof(value)));
+            return value;
+        }
+    };
+
+    struct DirEntry
+    {
+        std::string name;
+        std::uint32_t size = 0;
+        ecs::ComponentTypeId id = 0;
+        bool singleton = false;
+        bool found = false;
+    };
+
+    struct Field
+    {
+        std::uint16_t dir = 0;
+        std::vector<std::byte> bytes;
+    };
+
+    struct EntRec
+    {
+        ecs::Entity entity{};
+        std::vector<Field> fields;
+    };
+
+    struct SlotRec
+    {
+        ecs::EntityIndex index = 0;
+        ecs::EntityGeneration generation = 0;
+        bool alive = false;
+    };
+
+    struct RelRec
+    {
+        std::string name;
+        std::uint16_t relation = 0;
+        ecs::Entity source{};
+        ecs::Entity target{};
+    };
+
+    struct SingRec
+    {
+        std::uint16_t dir = 0;
+        std::vector<std::byte> bytes;
+    };
+
+    [[nodiscard]] bool contains_entity(const std::vector<ecs::Entity>& entities, ecs::Entity entity)
+    {
+        return std::binary_search(entities.begin(), entities.end(), entity);
+    }
+
+    ecs::EStatus encode_component(Writer& out,
+                                  std::uint32_t size,
+                                  const void* src,
+                                  const ecs::ComponentSerializer* serializer)
+    {
+        if (serializer == nullptr || serializer->write == nullptr)
+        {
+            out.u32(size);
+            out.raw(src, size);
+            return ecs::EStatus::Ok;
+        }
+
+        std::vector<std::byte> buffer(size == 0 ? 1 : size);
+        std::uint32_t written = 0;
+        ecs::EStatus status = serializer->write(src,
+                                                buffer.data(),
+                                                static_cast<std::uint32_t>(buffer.size()),
+                                                &written,
+                                                serializer->user);
+
+        if (status == ecs::EStatus::CapacityExceeded && written > buffer.size() &&
+            written <= kMaxBlobField)
+        {
+            buffer.resize(written);
+            status = serializer->write(src, buffer.data(), written, &written, serializer->user);
+        }
+
+        if (status != ecs::EStatus::Ok || written > buffer.size())
+        {
+            return status == ecs::EStatus::Ok ? ecs::EStatus::CorruptData : status;
+        }
+
+        out.u32(written);
+        out.raw(buffer.data(), written);
+        return ecs::EStatus::Ok;
+    }
+
+    ecs::EStatus decode_component(std::uint32_t size,
+                                  const std::vector<std::byte>& bytes,
+                                  std::vector<std::byte>& dst,
+                                  const ecs::ComponentSerializer* serializer)
+    {
+        dst.assign(size, std::byte{0});
+
+        if (serializer == nullptr || serializer->read == nullptr)
+        {
+            if (bytes.size() != size)
+            {
+                return ecs::EStatus::CorruptData;
+            }
+
+            if (size != 0)
+            {
+                std::memcpy(dst.data(), bytes.data(), size);
+            }
+
+            return ecs::EStatus::Ok;
+        }
+
+        std::uint32_t consumed = 0;
+        const ecs::EStatus status = serializer->read(bytes.data(),
+                                                     static_cast<std::uint32_t>(bytes.size()),
+                                                     dst.data(),
+                                                     &consumed,
+                                                     serializer->user);
+
+        if (status != ecs::EStatus::Ok || consumed != bytes.size())
+        {
+            return status == ecs::EStatus::Ok ? ecs::EStatus::CorruptData : status;
+        }
+
+        return ecs::EStatus::Ok;
+    }
+} // namespace
+
+namespace ecs
+{
+    const ComponentSerializer* World::serializer_for(ComponentTypeId id) const
+    {
+        if (id >= impl_->components_.type_count())
+        {
+            return nullptr;
+        }
+
+        const void* key = impl_->components_.key_at(id);
+
+        for (const Impl::SerializerEntry& entry : impl_->serializers_)
+        {
+            if (entry.key == key)
+            {
+                return &entry.serializer;
+            }
+        }
+
+        return nullptr;
+    }
+
+    EStatus World::set_serializer_impl(const void* key, const ComponentSerializer& serializer)
+    {
+        if (key == nullptr)
+        {
+            return EStatus::InvalidComponent;
+        }
+
+        for (Impl::SerializerEntry& entry : impl_->serializers_)
+        {
+            if (entry.key == key)
+            {
+                entry.serializer = serializer;
+                return EStatus::Ok;
+            }
+        }
+
+        Impl::SerializerEntry entry;
+        entry.key = key;
+        entry.serializer = serializer;
+        impl_->serializers_.push_back(entry);
+        return EStatus::Ok;
+    }
+
+    EStatus World::place_restored_entity(Entity entity)
+    {
+        const EStatus status = impl_->pool_.restore_slot(entity.index, entity.generation, true);
+
+        if (status != EStatus::Ok)
+        {
+            return status;
+        }
+
+        const std::uint32_t row = impl_->store_.insert(0, entity);
+        impl_->locations_[entity.index] = Impl::Location{0, row};
+        return EStatus::Ok;
+    }
+
+    EStatus World::note_restored_hole(EntityIndex index, EntityGeneration generation)
+    {
+        return impl_->pool_.restore_slot(index, generation, false);
+    }
+
+    Result<std::vector<std::byte>> World::save(const SaveSelection& selection) const
+    {
+        if (!impl_->built_)
+        {
+            note_status(EStatus::WorldNotBuilt, "WorldNotBuilt");
+            return Result<std::vector<std::byte>>::err(EStatus::WorldNotBuilt, "WorldNotBuilt");
+        }
+
+        if (impl_->in_update_ || impl_->query_depth_ > 0)
+        {
+            note_status(EStatus::AccessConflict, "save");
+            return Result<std::vector<std::byte>>::err(EStatus::AccessConflict, "save");
+        }
+
+        const std::size_t type_count = impl_->components_.type_count();
+        std::vector<std::uint8_t> include(type_count, selection.components == nullptr ? 1 : 0);
+
+        if (selection.components != nullptr)
+        {
+            std::fill(include.begin(), include.end(), 0);
+
+            for (std::uint32_t i = 0; i < selection.component_count; ++i)
+            {
+                const char* name = selection.components[i];
+
+                if (name == nullptr)
+                {
+                    note_status(EStatus::InvalidComponent, "InvalidComponent");
+                    return Result<std::vector<std::byte>>::err(EStatus::InvalidComponent,
+                                                               "InvalidComponent");
+                }
+
+                bool found = false;
+
+                for (std::size_t type = 0; type < type_count; ++type)
+                {
+                    if (std::string_view(impl_->components_.name_at(type)) == name)
+                    {
+                        include[impl_->components_.type_at(type).id] = 1;
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
+                {
+                    note_status(EStatus::InvalidComponent, "InvalidComponent");
+                    return Result<std::vector<std::byte>>::err(EStatus::InvalidComponent,
+                                                               "InvalidComponent");
+                }
+            }
+        }
+
+        std::vector<Entity> entities;
+
+        if (selection.entities == nullptr)
+        {
+            const EntityIndex high = impl_->pool_.high_water();
+
+            for (EntityIndex index = 1; index < high; ++index)
+            {
+                if (impl_->pool_.slot_alive(index))
+                {
+                    entities.push_back(Entity{index, impl_->pool_.generation_at(index)});
+                }
+            }
+        }
+        else
+        {
+            for (std::uint32_t i = 0; i < selection.entity_count; ++i)
+            {
+                const Entity entity = selection.entities[i];
+
+                if (!impl_->pool_.alive(entity))
+                {
+                    note_status(EStatus::InvalidEntity, "InvalidEntity");
+                    return Result<std::vector<std::byte>>::err(EStatus::InvalidEntity,
+                                                               "InvalidEntity");
+                }
+
+                entities.push_back(entity);
+            }
+
+            std::sort(entities.begin(), entities.end());
+            entities.erase(std::unique(entities.begin(), entities.end()), entities.end());
+        }
+
+        std::vector<RelRec> relations;
+
+        if (selection.relations && impl_->relations_ != nullptr)
+        {
+            struct Gather
+            {
+                std::vector<RelRec>* relations = nullptr;
+                const std::vector<Entity>* entities = nullptr;
+                const detail::RelationStore* store = nullptr;
+            };
+            Gather gather{&relations, &entities, impl_->relations_.get()};
+            impl_->relations_->visit_pairs(
+                &gather,
+                [](void* user, std::uint16_t id, Entity source, Entity target)
+                {
+                    auto* state = static_cast<Gather*>(user);
+
+                    if (!contains_entity(*state->entities, source) ||
+                        !contains_entity(*state->entities, target))
+                    {
+                        return;
+                    }
+
+                    RelRec record;
+                    record.name = state->store->name_at(id);
+                    record.source = source;
+                    record.target = target;
+                    state->relations->push_back(std::move(record));
+                });
+        }
+
+        std::uint32_t singleton_count = 0;
+
+        if (selection.singletons)
+        {
+            for (std::size_t i = 0; i < type_count; ++i)
+            {
+                const auto info = impl_->components_.type_at(i);
+
+                if (include[info.id] == 0 || !has_flag(info.flags, EComponentFlags::Singleton))
+                {
+                    continue;
+                }
+
+                if (info.id < impl_->singletons_.size() && impl_->singletons_[info.id].present)
+                {
+                    ++singleton_count;
+                }
+            }
+        }
+
+        const bool full_pool = selection.entities == nullptr;
+        const EntityIndex next = impl_->pool_.high_water();
+        const std::uint32_t slot_count =
+            full_pool && next > 0 ? static_cast<std::uint32_t>(next - 1) : 0;
+        const std::uint32_t free_count = full_pool ? impl_->pool_.free_count() : 0;
+        Writer out;
+        out.u32(kMagic);
+        out.u32(kVersion);
+        out.u32(full_pool ? kFlagPool : 0);
+        out.u32(static_cast<std::uint32_t>(type_count));
+        out.u32(slot_count);
+        out.u32(free_count);
+        out.u32(static_cast<std::uint32_t>(entities.size()));
+        out.u32(singleton_count);
+        out.u32(static_cast<std::uint32_t>(relations.size()));
+        out.u32(0);
+
+        for (std::size_t i = 0; i < type_count; ++i)
+        {
+            const auto info = impl_->components_.type_at(i);
+            const char* name = impl_->components_.name_at(i);
+            const std::size_t length = std::strlen(name);
+
+            if (length > kMaxName)
+            {
+                note_status(EStatus::InvalidComponent, "InvalidComponent");
+                return Result<std::vector<std::byte>>::err(EStatus::InvalidComponent,
+                                                           "InvalidComponent");
+            }
+
+            out.u16(static_cast<std::uint16_t>(length));
+            out.raw(name, static_cast<std::uint32_t>(length));
+            out.u32(info.size);
+            out.u32(info.align);
+            out.u8(static_cast<std::uint8_t>(info.flags));
+        }
+
+        if (full_pool)
+        {
+            out.u32(next);
+
+            for (EntityIndex index = 1; index < next; ++index)
+            {
+                out.u32(index);
+                out.u32(impl_->pool_.generation_at(index));
+                out.u8(impl_->pool_.slot_alive(index) ? 1 : 0);
+            }
+
+            for (std::uint32_t i = 0; i < free_count; ++i)
+            {
+                out.u32(impl_->pool_.free_at(i));
+            }
+        }
+
+        for (Entity entity : entities)
+        {
+            out.u32(entity.index);
+            out.u32(entity.generation);
+            const Impl::Location loc = impl_->locations_[entity.index];
+            const std::vector<ComponentTypeId>& sig = impl_->store_.signature(loc.archetype);
+            std::uint16_t count = 0;
+
+            for (ComponentTypeId type : sig)
+            {
+                if (type < include.size() && include[type] != 0)
+                {
+                    ++count;
+                }
+            }
+
+            out.u16(count);
+
+            for (ComponentTypeId type : sig)
+            {
+                if (type >= include.size() || include[type] == 0)
+                {
+                    continue;
+                }
+
+                out.u16(type);
+                const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
+                const auto info = impl_->components_.type_at(type);
+                const EStatus status = encode_component(out, info.size, ptr, serializer_for(type));
+
+                if (status != EStatus::Ok)
+                {
+                    note_status(status, "save");
+                    return Result<std::vector<std::byte>>::err(status, "save");
+                }
+            }
+        }
+
+        if (selection.singletons)
+        {
+            for (std::size_t i = 0; i < type_count; ++i)
+            {
+                const auto info = impl_->components_.type_at(i);
+
+                if (include[info.id] == 0 || !has_flag(info.flags, EComponentFlags::Singleton) ||
+                    info.id >= impl_->singletons_.size() || !impl_->singletons_[info.id].present)
+                {
+                    continue;
+                }
+
+                out.u16(info.id);
+                const EStatus status = encode_component(out,
+                                                        info.size,
+                                                        impl_->singletons_[info.id].data.get(),
+                                                        serializer_for(info.id));
+
+                if (status != EStatus::Ok)
+                {
+                    note_status(status, "save");
+                    return Result<std::vector<std::byte>>::err(status, "save");
+                }
+            }
+        }
+
+        for (const RelRec& record : relations)
+        {
+            out.u16(static_cast<std::uint16_t>(record.name.size()));
+            out.raw(record.name.data(), static_cast<std::uint32_t>(record.name.size()));
+            out.u32(record.source.index);
+            out.u32(record.source.generation);
+            out.u32(record.target.index);
+            out.u32(record.target.generation);
+        }
+
+        note_status(EStatus::Ok, "");
+        return Result<std::vector<std::byte>>::ok(std::move(out.bytes));
+    }
+
+    EStatus World::load(std::span<const std::byte> bytes, ELoadMode mode)
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
+        if (impl_->in_update_ || impl_->query_depth_ > 0)
+        {
+            note_status(EStatus::AccessConflict, "load");
+            return EStatus::AccessConflict;
+        }
+
+        if (!impl_->built_)
+        {
+            note_status(EStatus::WorldNotBuilt, "WorldNotBuilt");
+            return EStatus::WorldNotBuilt;
+        }
+
+        Reader in{bytes.data(), bytes.size(), 0, true};
+        const std::uint32_t magic = in.u32();
+        const std::uint32_t version = in.u32();
+
+        if (!in.ok || magic != kMagic || version != kVersion)
+        {
+            note_status(EStatus::CorruptData, "CorruptData");
+            return EStatus::CorruptData;
+        }
+
+        const std::uint32_t flags = in.u32();
+        const std::uint32_t component_count = in.u32();
+        const std::uint32_t slot_count = in.u32();
+        const std::uint32_t free_count = in.u32();
+        const std::uint32_t alive_count = in.u32();
+        const std::uint32_t singleton_count = in.u32();
+        const std::uint32_t relation_count = in.u32();
+        const std::uint32_t prefab_count = in.u32();
+
+        if (!in.ok || prefab_count != 0 || component_count > 65535u || alive_count > 10'000'000u ||
+            relation_count > 10'000'000u || slot_count > impl_->config_.max_entities ||
+            free_count > impl_->config_.max_entities)
+        {
+            note_status(EStatus::CorruptData, "CorruptData");
+            return EStatus::CorruptData;
+        }
+
+        std::vector<DirEntry> directory;
+        directory.reserve(component_count);
+
+        for (std::uint32_t i = 0; i < component_count; ++i)
+        {
+            const std::uint16_t length = in.u16();
+
+            if (!in.ok || length > kMaxName || length > in.left())
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            DirEntry entry;
+            entry.name.assign(length, '\0');
+
+            if (length != 0 && !in.take(entry.name.data(), length))
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            entry.size = in.u32();
+            static_cast<void>(in.u32());
+            static_cast<void>(in.u8());
+
+            if (!in.ok)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            bool found = false;
+
+            for (std::size_t type = 0; type < impl_->components_.type_count(); ++type)
+            {
+                if (std::string_view(impl_->components_.name_at(type)) == entry.name)
+                {
+                    const auto info = impl_->components_.type_at(type);
+                    entry.id = info.id;
+                    entry.singleton = has_flag(info.flags, EComponentFlags::Singleton);
+                    entry.found = true;
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                note_status(EStatus::InvalidComponent, "InvalidComponent");
+                return EStatus::InvalidComponent;
+            }
+
+            directory.push_back(std::move(entry));
+        }
+
+        const bool full_pool = (flags & kFlagPool) != 0;
+        std::vector<SlotRec> slots;
+        std::vector<EntityIndex> free_list;
+        EntityIndex next_index = 1;
+
+        if (full_pool)
+        {
+            next_index = in.u32();
+            slots.reserve(slot_count);
+
+            for (std::uint32_t i = 0; i < slot_count; ++i)
+            {
+                SlotRec slot;
+                slot.index = in.u32();
+                slot.generation = in.u32();
+                slot.alive = in.u8() != 0;
+
+                if (!in.ok || slot.index == 0 || slot.index >= impl_->config_.max_entities)
+                {
+                    note_status(in.ok ? EStatus::CapacityExceeded : EStatus::CorruptData,
+                                in.ok ? "CapacityExceeded" : "CorruptData");
+                    return in.ok ? EStatus::CapacityExceeded : EStatus::CorruptData;
+                }
+
+                slots.push_back(slot);
+            }
+
+            free_list.reserve(free_count);
+
+            for (std::uint32_t i = 0; i < free_count; ++i)
+            {
+                const EntityIndex index = in.u32();
+
+                if (!in.ok || index == 0 || index >= impl_->config_.max_entities)
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                free_list.push_back(index);
+            }
+
+            if (!in.ok || next_index == 0 || next_index > impl_->config_.max_entities)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+        }
+        else if (slot_count != 0 || free_count != 0)
+        {
+            note_status(EStatus::CorruptData, "CorruptData");
+            return EStatus::CorruptData;
+        }
+
+        std::vector<EntRec> records;
+        records.reserve(alive_count);
+
+        for (std::uint32_t i = 0; i < alive_count; ++i)
+        {
+            EntRec record;
+            record.entity.index = in.u32();
+            record.entity.generation = in.u32();
+            const std::uint16_t fields = in.u16();
+
+            if (!in.ok || record.entity.index == 0 ||
+                record.entity.index >= impl_->config_.max_entities || fields > component_count)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            for (std::uint16_t field = 0; field < fields; ++field)
+            {
+                Field item;
+                item.dir = in.u16();
+                const std::uint32_t nbytes = in.u32();
+
+                if (!in.ok || item.dir >= directory.size() || nbytes > kMaxBlobField ||
+                    nbytes > in.left())
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                item.bytes.resize(nbytes);
+
+                if (nbytes != 0 && !in.take(item.bytes.data(), nbytes))
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                if (directory[item.dir].singleton)
+                {
+                    note_status(EStatus::InvalidComponent, "InvalidComponent");
+                    return EStatus::InvalidComponent;
+                }
+
+                record.fields.push_back(std::move(item));
+            }
+
+            records.push_back(std::move(record));
+        }
+
+        std::vector<SingRec> singletons;
+        singletons.reserve(singleton_count);
+
+        for (std::uint32_t i = 0; i < singleton_count; ++i)
+        {
+            SingRec record;
+            record.dir = in.u16();
+            const std::uint32_t nbytes = in.u32();
+
+            if (!in.ok || record.dir >= directory.size() || nbytes > kMaxBlobField ||
+                nbytes > in.left())
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            record.bytes.resize(nbytes);
+
+            if (nbytes != 0 && !in.take(record.bytes.data(), nbytes))
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            if (!directory[record.dir].singleton)
+            {
+                note_status(EStatus::InvalidComponent, "InvalidComponent");
+                return EStatus::InvalidComponent;
+            }
+
+            singletons.push_back(std::move(record));
+        }
+
+        std::vector<RelRec> relations;
+        relations.reserve(relation_count);
+
+        for (std::uint32_t i = 0; i < relation_count; ++i)
+        {
+            const std::uint16_t length = in.u16();
+
+            if (!in.ok || length > kMaxName || length > in.left())
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            RelRec record;
+            record.name.assign(length, '\0');
+
+            if (length != 0 && !in.take(record.name.data(), length))
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            record.source.index = in.u32();
+            record.source.generation = in.u32();
+            record.target.index = in.u32();
+            record.target.generation = in.u32();
+
+            if (!in.ok)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            std::uint16_t relation = 0;
+
+            if (impl_->relations_ == nullptr ||
+                !impl_->relations_->find_name(record.name.c_str(), relation))
+            {
+                note_status(EStatus::InvalidComponent, "InvalidComponent");
+                return EStatus::InvalidComponent;
+            }
+
+            record.relation = relation;
+
+            relations.push_back(std::move(record));
+        }
+
+        if (!in.ok || in.at != in.size)
+        {
+            note_status(EStatus::CorruptData, "CorruptData");
+            return EStatus::CorruptData;
+        }
+
+        std::vector<std::pair<Entity, Entity>> remap;
+        remap.reserve(records.size());
+
+        if (mode == ELoadMode::RestoreIds)
+        {
+            if (full_pool)
+            {
+                for (const SlotRec& slot : slots)
+                {
+                    if (impl_->pool_.slot_alive(slot.index))
+                    {
+                        note_status(EStatus::AlreadyExists, "AlreadyExists");
+                        return EStatus::AlreadyExists;
+                    }
+                }
+            }
+
+            for (const EntRec& record : records)
+            {
+                if (impl_->pool_.slot_alive(record.entity.index))
+                {
+                    note_status(EStatus::AlreadyExists, "AlreadyExists");
+                    return EStatus::AlreadyExists;
+                }
+            }
+
+            if (full_pool)
+            {
+                for (const SlotRec& slot : slots)
+                {
+                    const EStatus status =
+                        slot.alive ? place_restored_entity(Entity{slot.index, slot.generation})
+                                   : note_restored_hole(slot.index, slot.generation);
+
+                    if (status != EStatus::Ok)
+                    {
+                        note_status(status, "load");
+                        return status;
+                    }
+                }
+
+                impl_->pool_.set_free_list(free_list.empty() ? nullptr : free_list.data(),
+                                           static_cast<std::uint32_t>(free_list.size()));
+                impl_->pool_.set_next_index(next_index);
+            }
+            else
+            {
+                for (const EntRec& record : records)
+                {
+                    const EStatus status = place_restored_entity(record.entity);
+
+                    if (status != EStatus::Ok)
+                    {
+                        note_status(status, "load");
+                        return status;
+                    }
+                }
+            }
+
+            for (const EntRec& record : records)
+            {
+                remap.push_back({record.entity, record.entity});
+            }
+        }
+        else
+        {
+            for (const EntRec& record : records)
+            {
+                const Entity created = create();
+
+                if (created.is_null())
+                {
+                    note_status(EStatus::CapacityExceeded, "CapacityExceeded");
+                    return EStatus::CapacityExceeded;
+                }
+
+                remap.push_back({record.entity, created});
+            }
+        }
+
+        auto mapped = [&](Entity saved) -> Entity
+        {
+            for (const std::pair<Entity, Entity>& pair : remap)
+            {
+                if (pair.first == saved)
+                {
+                    return pair.second;
+                }
+            }
+
+            return kNullEntity;
+        };
+
+        for (std::size_t i = 0; i < records.size(); ++i)
+        {
+            const Entity real = remap[i].second;
+
+            for (const Field& field : records[i].fields)
+            {
+                std::vector<std::byte> decoded;
+                const auto info = impl_->components_.type_at(directory[field.dir].id);
+                const EStatus decoded_status =
+                    decode_component(info.size,
+                                     field.bytes,
+                                     decoded,
+                                     serializer_for(directory[field.dir].id));
+
+                if (decoded_status != EStatus::Ok)
+                {
+                    note_status(decoded_status, "load");
+                    return decoded_status;
+                }
+
+                const EStatus added = apply_add(real,
+                                                directory[field.dir].id,
+                                                decoded.empty() ? nullptr : decoded.data(),
+                                                info.size);
+
+                if (added != EStatus::Ok)
+                {
+                    note_status(added, "load");
+                    return added;
+                }
+            }
+        }
+
+        for (const SingRec& record : singletons)
+        {
+            std::vector<std::byte> decoded;
+            const auto info = impl_->components_.type_at(directory[record.dir].id);
+            const EStatus decoded_status =
+                decode_component(info.size,
+                                 record.bytes,
+                                 decoded,
+                                 serializer_for(directory[record.dir].id));
+
+            if (decoded_status != EStatus::Ok)
+            {
+                note_status(decoded_status, "load");
+                return decoded_status;
+            }
+
+            const EStatus set = apply_set_singleton(directory[record.dir].id,
+                                                    decoded.empty() ? nullptr : decoded.data(),
+                                                    info.size);
+
+            if (set != EStatus::Ok)
+            {
+                note_status(set, "load");
+                return set;
+            }
+        }
+
+        for (const RelRec& record : relations)
+        {
+            const Entity source = mapped(record.source);
+            const Entity target = mapped(record.target);
+
+            if (source.is_null() || target.is_null())
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            const EStatus linked = apply_add_relation(record.relation, source, target);
+
+            if (linked != EStatus::Ok)
+            {
+                note_status(linked, "load");
+                return linked;
+            }
+        }
+
+        note_status(EStatus::Ok, "");
+        return EStatus::Ok;
+    }
+} // namespace ecs

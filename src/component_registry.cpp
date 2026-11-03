@@ -111,6 +111,16 @@ namespace ecs::detail
         return entries_[index].name != nullptr ? entries_[index].name : "";
     }
 
+    const void* ComponentRegistry::key_at(std::size_t index) const
+    {
+        if (index >= entries_.size())
+        {
+            return nullptr;
+        }
+
+        return entries_[index].key;
+    }
+
     void ComponentRegistry::testing_pad_to(std::size_t count)
     {
         if (count > kMaxComponentTypes)

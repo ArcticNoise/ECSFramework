@@ -141,4 +141,78 @@ namespace ecs::detail
 
         return generations_[index];
     }
+
+    EStatus EntityPool::restore_slot(EntityIndex index, EntityGeneration generation, bool alive)
+    {
+        if (index == 0 || index >= max_entities_)
+        {
+            return index == 0 ? EStatus::InvalidEntity : EStatus::CapacityExceeded;
+        }
+
+        if (occupied_[index] != 0)
+        {
+            return EStatus::AlreadyExists;
+        }
+
+        generations_[index] = generation;
+
+        if (alive)
+        {
+            occupied_[index] = 1;
+            ++living_count_;
+        }
+        else
+        {
+            occupied_[index] = 0;
+        }
+
+        if (index + 1 > next_index_)
+        {
+            next_index_ = index + 1;
+        }
+
+        return EStatus::Ok;
+    }
+
+    void EntityPool::set_next_index(EntityIndex next)
+    {
+        if (next < 1)
+        {
+            next = 1;
+        }
+
+        if (next > max_entities_)
+        {
+            next = max_entities_;
+        }
+
+        next_index_ = next;
+    }
+
+    void EntityPool::set_free_list(const EntityIndex* indices, std::uint32_t count)
+    {
+        free_list_.clear();
+
+        if (indices == nullptr || count == 0)
+        {
+            return;
+        }
+
+        free_list_.assign(indices, indices + count);
+    }
+
+    std::uint32_t EntityPool::free_count() const
+    {
+        return static_cast<std::uint32_t>(free_list_.size());
+    }
+
+    EntityIndex EntityPool::free_at(std::uint32_t index) const
+    {
+        if (index >= free_list_.size())
+        {
+            return 0;
+        }
+
+        return free_list_[index];
+    }
 } // namespace ecs::detail

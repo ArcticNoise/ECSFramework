@@ -34,6 +34,8 @@ namespace
             return "WorldNotBuilt";
         case ecs::EStatus::Internal:
             return "Internal";
+        case ecs::EStatus::CorruptData:
+            return "CorruptData";
         }
 
         return "Internal";

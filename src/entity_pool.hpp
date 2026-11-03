@@ -30,6 +30,11 @@ namespace ecs::detail
         [[nodiscard]] EntityIndex high_water() const;
         [[nodiscard]] bool slot_alive(EntityIndex index) const;
         [[nodiscard]] EntityGeneration generation_at(EntityIndex index) const;
+        EStatus restore_slot(EntityIndex index, EntityGeneration generation, bool alive);
+        void set_next_index(EntityIndex next);
+        void set_free_list(const EntityIndex* indices, std::uint32_t count);
+        [[nodiscard]] std::uint32_t free_count() const;
+        [[nodiscard]] EntityIndex free_at(std::uint32_t index) const;
 
     private:
         EntityIndex max_entities_ = 0;
