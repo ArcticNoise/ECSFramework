@@ -198,8 +198,8 @@ A singleton may also be OneFrame.
 
 Exists from the moment it is added until the end of the **current** `update()` (after all Late systems and their observers, before the frame index increments). Then it is removed:
 
-- Regular OneFrame: stripped from all entities, `OnRemove` fires, deterministic order: `ComponentTypeId` ascending, then entity index ascending.
-- Singleton OneFrame: destroyed, `OnRemove` fires in the same component-id order among OneFrame singletons.
+- Regular OneFrame: stripped from all entities, `OnRemoved` fires, deterministic order: `ComponentTypeId` ascending, then entity index ascending.
+- Singleton OneFrame: destroyed, `OnRemoved` fires in the same component-id order among OneFrame singletons.
 
 OneFrame components added **during** OneFrame cleanup are illegal (`Status::Internal` / assert): cleanup is not a user phase. Systems in Late may still add OneFrame components; they live until the end of **this** `update()`, not the next.
 
@@ -385,7 +385,7 @@ Within a phase, systems are grouped into **waves**. A wave is a set of systems t
 - have all deps satisfied,
 - have **no access conflicts** with each other.
 
-Conflict: two systems conflict if they share a component type and at least one access is `Write` (including singleton write). Exclude is not an access. Observer systems that subscribe to `OnModified<T>` conflict with writers of T as if they read T; they run in a wave after those writers (implicit dep).
+Conflict: two systems conflict if they share a component type and at least one access is `Write` (including singleton write). Exclude is not an access. Observers are not systems and are not schedule nodes. After the wave's command buffers are merged, structural observers (`OnAdded` / `OnRemoved`) run, then `OnModified` for components this wave actually wrote.
 
 If two systems conflict and have **no** explicit `DependsOn` either way:
 
@@ -427,23 +427,18 @@ struct OnModified<T> {};
 struct OnRemoved<T> {};
 
 world.observer<OnAdded<Health>>([](Entity e, const Health& h) { /* ... */ });
+world.observer<OnModified<Health>>(/* [](Entity, const Health&) */);
+world.observer<OnRemoved<Health>>(/* [](Entity, const Health&) */);
 ```
 
-Observers may also be written as systems:
-
-```cpp
-struct OnHealthAdded {
-    using Trigger = OnAdded<Health>;
-    void update(ObserverContext& ctx); // ctx.each([](Entity, const Health&){})
-};
-```
+An observer is a callable registered with `World::observer<Event>`. The callable is invoked as `void(Entity, const T&)`.
 
 Rules:
 
 - `OnAdded`: after the structural add is applied, before the next wave. Payload is the new component (stored in a blob aligned to at least `max(16, alignof(T))`, so `alignas(32)` / `alignas(64)` types are safe).
 - `OnRemoved`: after remove is applied; payload is the last value. Entity is still `alive` during `OnRemoved` unless the trigger was `destroy` — then the entity is alive for the callback (generation not yet bumped from the observer's point of view: **decision: entity is still alive in OnRemoved; generation bumps after all OnRemoved for that destroy**). Destroy of an entity fires `OnRemoved` for every component it had, `ComponentTypeId` ascending.
 - `OnModified`: after the producing system/wave, before the next wave. Payload is the new value.
-- Observer callbacks are **serial**, ordered by observer registration id (assigned by sorting observer owner names, or insertion order for lambdas — lambdas get ids in the order `observer()` was called, which is part of the API sequence and therefore deterministic).
+- Observer callbacks are **serial**, in the order `observer()` was called. That order is part of the API sequence and therefore deterministic.
 - Observers must not register new systems. They may enqueue structural commands (deferred).
 - Recursive storms: an observer that adds a component fires nested `OnAdded` after the current observer list of this event type finishes, still in the same wave drain, with a loop ceiling (default 1'000'000) → `Internal` if exceeded.
 
