@@ -31,6 +31,7 @@ add_executable(ecs_tests
     test_query_terms.cpp
     test_mark_model.cpp
     test_mark_threads.cpp
+    test_mark_late.cpp
     test_macros.cpp
     test_public_headers.cpp
     test_limits.cpp
@@ -44,6 +45,16 @@ target_link_libraries(ecs_tests
 )
 
 target_include_directories(ecs_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+
+if(NOT MSVC)
+    add_library(ecs_mark_late_plugin SHARED mark_late_plugin.cpp)
+    target_include_directories(ecs_mark_late_plugin PRIVATE ${CMAKE_SOURCE_DIR}/include)
+    target_compile_features(ecs_mark_late_plugin PRIVATE cxx_std_20)
+    target_compile_options(ecs_mark_late_plugin PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_dependencies(ecs_tests ecs_mark_late_plugin)
+    target_link_options(ecs_tests PRIVATE -rdynamic)
+    target_compile_definitions(ecs_tests PRIVATE ECS_MARK_LATE_PLUGIN="$<TARGET_FILE:ecs_mark_late_plugin>")
+endif()
 
 if(MSVC)
     target_compile_options(ecs_tests PRIVATE /W4 /WX /permissive- /Zc:preprocessor)

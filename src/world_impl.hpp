@@ -336,6 +336,8 @@ namespace ecs
             std::vector<ModifiedMark> modified;
             std::vector<ObserverId> pending_removes;
             std::vector<std::pair<const void*, bool>> pending_enables;
+            std::vector<ComponentTypeId> pending_track_changed;
+            std::vector<ComponentTypeId> pending_track_added;
             EStatus access_status = EStatus::Ok;
             std::string access_error;
             bool enabled = true;
@@ -359,6 +361,8 @@ namespace ecs
             std::string* access_error = nullptr;
             std::vector<ObserverId>* pending_removes = nullptr;
             std::vector<std::pair<const void*, bool>>* pending_enables = nullptr;
+            std::vector<ComponentTypeId>* pending_track_changed = nullptr;
+            std::vector<ComponentTypeId>* pending_track_added = nullptr;
             float dt = 0.f;
         };
 
@@ -377,6 +381,8 @@ namespace ecs
             std::string* access_error = nullptr;
             std::vector<ObserverId>* pending_removes = nullptr;
             std::vector<std::pair<const void*, bool>>* pending_enables = nullptr;
+            std::vector<ComponentTypeId>* pending_track_changed = nullptr;
+            std::vector<ComponentTypeId>* pending_track_added = nullptr;
             bool enforce_access = false;
         };
 
@@ -840,6 +846,13 @@ namespace ecs
 
         void note_track_changed(ComponentTypeId id) const
         {
+            if (ThreadFrame* frame = thread_frame();
+                frame != nullptr && frame->pending_track_changed != nullptr)
+            {
+                frame->pending_track_changed->push_back(id);
+                return;
+            }
+
             if (track_changed_.size() <= id)
             {
                 track_changed_.resize(static_cast<std::size_t>(id) + 1u, 0);
@@ -857,6 +870,13 @@ namespace ecs
 
         void note_track_added(ComponentTypeId id) const
         {
+            if (ThreadFrame* frame = thread_frame();
+                frame != nullptr && frame->pending_track_added != nullptr)
+            {
+                frame->pending_track_added->push_back(id);
+                return;
+            }
+
             if (track_added_.size() <= id)
             {
                 track_added_.resize(static_cast<std::size_t>(id) + 1u, 0);

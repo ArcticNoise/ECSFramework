@@ -385,6 +385,8 @@ namespace ecs
         frame->access_error = job->access_error;
         frame->pending_removes = job->pending_removes;
         frame->pending_enables = job->pending_enables;
+        frame->pending_track_changed = job->pending_track_changed;
+        frame->pending_track_added = job->pending_track_added;
         frame->enforce_access = true;
 
         if (job->modified != nullptr)
@@ -448,6 +450,8 @@ namespace ecs
                 rec.modified.clear();
                 rec.pending_removes.clear();
                 rec.pending_enables.clear();
+                rec.pending_track_changed.clear();
+                rec.pending_track_added.clear();
                 rec.access_status = EStatus::Ok;
                 rec.access_error.clear();
 
@@ -473,6 +477,8 @@ namespace ecs
                 job.access_error = &rec.access_error;
                 job.pending_removes = &rec.pending_removes;
                 job.pending_enables = &rec.pending_enables;
+                job.pending_track_changed = &rec.pending_track_changed;
+                job.pending_track_added = &rec.pending_track_added;
                 job.dt = dt;
                 jobs.push_back(job);
             }
@@ -516,6 +522,25 @@ namespace ecs
             }
 
             impl_->current_commands_ = nullptr;
+
+            for (const auto& entry : wave.systems)
+            {
+                Impl::SystemRecord& rec = impl_->systems_[entry.index];
+
+                for (const ComponentTypeId id : rec.pending_track_changed)
+                {
+                    impl_->note_track_changed(id);
+                }
+
+                for (const ComponentTypeId id : rec.pending_track_added)
+                {
+                    impl_->note_track_added(id);
+                }
+
+                rec.pending_track_changed.clear();
+                rec.pending_track_added.clear();
+            }
+
             ++impl_->defer_observer_drain_;
 
             for (const auto& entry : wave.systems)
