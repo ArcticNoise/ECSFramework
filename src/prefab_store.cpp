@@ -39,12 +39,24 @@ namespace ecs::detail
         return &node;
     }
 
-    PrefabId PrefabStore::create_graph()
+    EStatus PrefabStore::create_graph(PrefabId& out)
     {
+        out = {};
+
         if (graphs_.empty())
         {
             graphs_.emplace_back();
             nodes_.emplace_back();
+        }
+
+        if (free_graphs_.empty() && graphs_.size() >= kMaxPrefabIndex)
+        {
+            return EStatus::CapacityExceeded;
+        }
+
+        if (free_nodes_.empty() && nodes_.size() >= kMaxPrefabIndex)
+        {
+            return EStatus::CapacityExceeded;
         }
 
         std::uint32_t graph_index = 0;
@@ -94,7 +106,8 @@ namespace ecs::detail
             node.generation = 1;
         }
 
-        return PrefabId{node_index, node.generation};
+        out = PrefabId{node_index, node.generation};
+        return EStatus::Ok;
     }
 
     EStatus PrefabStore::add_node(PrefabId member, PrefabId& out)
@@ -107,6 +120,12 @@ namespace ecs::detail
         }
 
         const std::uint32_t graph_index = existing->graph;
+
+        if (free_nodes_.empty() && nodes_.size() >= kMaxPrefabIndex)
+        {
+            return EStatus::CapacityExceeded;
+        }
+
         std::uint32_t node_index = 0;
 
         if (!free_nodes_.empty())
@@ -452,10 +471,18 @@ namespace ecs::detail
         }
     }
 
+    bool PrefabStore::graph_index_alive(std::uint32_t index) const
+    {
+        return index < graphs_.size() && graphs_[index].alive;
+    }
+
+    bool PrefabStore::node_index_alive(std::uint32_t index) const
+    {
+        return index < nodes_.size() && nodes_[index].alive;
+    }
+
     EStatus PrefabStore::import_graph(const SavedGraph& graph)
     {
-        constexpr std::uint32_t kMaxPrefabIndex = 1u << 20;
-
         if (graph.index == 0 || graph.index >= kMaxPrefabIndex || graph.nodes.empty())
         {
             return EStatus::CorruptData;

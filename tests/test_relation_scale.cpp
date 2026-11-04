@@ -136,6 +136,72 @@ TEST(RelationScale, RemovalAndDestroyStayNearLinear)
     }
 }
 
+double fan_out(int count)
+{
+    ecs::World world = make_world(static_cast<ecs::EntityIndex>(count) + 8);
+    const std::vector<ecs::Entity> entities = fill(world, count + 1);
+    const auto start = std::chrono::steady_clock::now();
+
+    for (int i = 1; i <= count; ++i)
+    {
+        EXPECT_EQ(
+            world.add_relation<ScaleLink>(entities.front(), entities[static_cast<std::size_t>(i)]),
+            ecs::EStatus::Ok);
+    }
+
+    const double added = millis_since(start);
+    const auto destroy_at = std::chrono::steady_clock::now();
+    EXPECT_EQ(world.destroy(entities.front()), ecs::EStatus::Ok);
+    const double destroyed = millis_since(destroy_at);
+    EXPECT_FALSE(world.alive(entities.front()));
+    EXPECT_EQ(world.living_count(), static_cast<ecs::EntityIndex>(count));
+    return std::max(added, destroyed);
+}
+
+TEST(RelationScale, FanOutAddAndDestroyStayNearLinear)
+{
+    const int sizes[] = {1000, 10000, 100000};
+    double previous = 0.0;
+
+    for (int size : sizes)
+    {
+        const double elapsed = fan_out(size);
+
+        if (previous > 0.0)
+        {
+            EXPECT_LT(elapsed, previous * 40.0) << size;
+        }
+
+        previous = std::max(elapsed, 0.01);
+    }
+}
+
+TEST(RelationScale, FanOutPastObserverCeilingStillDestroys)
+{
+    constexpr int count = 1000001;
+    ecs::World world = make_world(static_cast<ecs::EntityIndex>(count) + 8);
+    const ecs::Entity source = world.create();
+    ASSERT_FALSE(source.is_null());
+
+    for (int i = 0; i < count; ++i)
+    {
+        const ecs::Entity target = world.create();
+        ASSERT_FALSE(target.is_null());
+        ASSERT_EQ(world.add_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+    }
+
+    EXPECT_EQ(world.destroy(source), ecs::EStatus::Ok);
+    EXPECT_FALSE(world.alive(source));
+    EXPECT_EQ(world.living_count(), static_cast<ecs::EntityIndex>(count));
+    int left = 0;
+    world.each_relation<ScaleLink>(
+        [&](ecs::Entity, ecs::Entity)
+        {
+            ++left;
+        });
+    EXPECT_EQ(left, 0);
+}
+
 TEST(RelationObs, ReaddDuringDestroyDoesNotKeepTarget)
 {
     ecs::World world = make_world(32);

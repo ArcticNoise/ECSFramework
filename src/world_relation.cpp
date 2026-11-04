@@ -40,7 +40,8 @@ namespace ecs
         }
 
         if (!impl_->pool_.alive(source) || !impl_->pool_.alive(target) || impl_->doomed(source) ||
-            impl_->doomed(target) || impl_->relations_->cascade_contains(target.index))
+            impl_->doomed(target) || impl_->relations_->cascade_contains(source.index) ||
+            impl_->relations_->cascade_contains(target.index))
         {
             return EStatus::InvalidEntity;
         }
@@ -374,7 +375,7 @@ namespace ecs
             return EStatus::Ok;
         }
 
-        std::uint32_t steps = 0;
+        bool storm = false;
 
         for (;;)
         {
@@ -383,16 +384,11 @@ namespace ecs
 
             if (touches.empty())
             {
-                return EStatus::Ok;
+                return storm ? EStatus::Internal : EStatus::Ok;
             }
 
             for (const detail::RelationStore::Touch& touch : touches)
             {
-                if (++steps > detail::RelationStore::kObserverCeiling)
-                {
-                    return EStatus::Internal;
-                }
-
                 if (!impl_->relations_->has(touch.relation, touch.source, touch.target))
                 {
                     continue;
@@ -413,7 +409,7 @@ namespace ecs
                 if (impl_->relation_fire_overflow_)
                 {
                     impl_->relation_fire_overflow_ = false;
-                    return EStatus::Internal;
+                    storm = true;
                 }
             }
         }

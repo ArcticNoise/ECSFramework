@@ -25,10 +25,14 @@ namespace ecs::detail
             bool exclusive = false;
         };
 
-        [[nodiscard]] PrefabId create_graph();
+        static constexpr std::uint32_t kMaxPrefabIndex = 1u << 20;
+
+        [[nodiscard]] EStatus create_graph(PrefabId& out);
         [[nodiscard]] EStatus add_node(PrefabId member, PrefabId& out);
         [[nodiscard]] EStatus destroy_graph(PrefabId member);
         [[nodiscard]] bool alive(PrefabId id) const;
+        [[nodiscard]] bool graph_index_alive(std::uint32_t index) const;
+        [[nodiscard]] bool node_index_alive(std::uint32_t index) const;
         [[nodiscard]] std::uint32_t graph_of(PrefabId id) const;
         [[nodiscard]] std::uint32_t node_count(PrefabId id) const;
         [[nodiscard]] PrefabId node_at(PrefabId id, std::uint32_t ordinal) const;

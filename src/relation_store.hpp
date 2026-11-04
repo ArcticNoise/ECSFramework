@@ -95,7 +95,12 @@ namespace ecs::detail
 
         struct Bucket
         {
+            static constexpr std::uint32_t kEmpty = 0xffffffffu;
+            static constexpr std::uint32_t kTomb = 0xfffffffeu;
+
             std::vector<Link> links;
+            std::vector<std::uint32_t> map_index;
+            std::vector<std::uint32_t> map_slot;
         };
 
         struct Pair
@@ -126,6 +131,10 @@ namespace ecs::detail
         void grow(Type& type, EntityIndex index);
         [[nodiscard]] int find_out(const Type& type, Entity source, Entity target) const;
         void swap_pop(std::vector<Link>& bucket, std::uint32_t slot, std::vector<Bucket>& mirror);
+        void rehash(Bucket& bucket, std::size_t cap);
+        void note_slot(Bucket& bucket, EntityIndex target, std::uint32_t slot);
+        void retarget(Bucket& bucket, EntityIndex target, std::uint32_t slot);
+        void clear_slot(Bucket& bucket, EntityIndex target);
         void erase_out_slot(Type& type, EntityIndex source, std::uint32_t slot);
         void note_added(Type& type, Entity source, Entity target);
         void note_changed(Type& type, Entity source, Entity target);

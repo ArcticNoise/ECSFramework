@@ -206,6 +206,30 @@ TEST(Prefab, SaveRestoresTemplate)
     EXPECT_NE(extra, entity);
 }
 
+TEST(Prefab, CreateStopsAtTheLoadIndexCap)
+{
+    ecs::World world{cfg()};
+    prepare(world);
+    constexpr std::uint32_t kCap = 1u << 20;
+    std::uint32_t made = 0;
+
+    for (; made < kCap; ++made)
+    {
+        const ecs::PrefabId id = world.create_prefab();
+
+        if (id.is_null())
+        {
+            break;
+        }
+    }
+
+    EXPECT_EQ(made, kCap - 1);
+    EXPECT_TRUE(world.create_prefab().is_null());
+    EXPECT_EQ(world.last_status(), ecs::EStatus::CapacityExceeded);
+    const ecs::PrefabId root = world.create_prefab();
+    EXPECT_TRUE(root.is_null());
+}
+
 TEST(Prefab, MissingPrefabIsNotFound)
 {
     ecs::World world{cfg()};

@@ -202,17 +202,171 @@ namespace ecs::detail
             return -1;
         }
 
-        const std::vector<Link>& links = type.outgoing[source.index].links;
+        const Bucket& bucket = type.outgoing[source.index];
 
-        for (std::uint32_t i = 0; i < links.size(); ++i)
+        if (bucket.map_index.empty())
         {
-            if (links[i].index == target.index && links[i].generation == target.generation)
+            return -1;
+        }
+
+        const std::uint32_t mask = static_cast<std::uint32_t>(bucket.map_index.size() - 1);
+        std::uint32_t cursor = (target.index * 0x9E3779B1u) & mask;
+
+        for (std::size_t step = 0; step < bucket.map_index.size(); ++step)
+        {
+            const std::uint32_t key = bucket.map_index[cursor];
+
+            if (key == Bucket::kEmpty)
             {
-                return static_cast<int>(i);
+                return -1;
             }
+
+            if (key == target.index)
+            {
+                const std::uint32_t slot = bucket.map_slot[cursor];
+
+                if (slot < bucket.links.size() && bucket.links[slot].index == target.index &&
+                    bucket.links[slot].generation == target.generation)
+                {
+                    return static_cast<int>(slot);
+                }
+
+                return -1;
+            }
+
+            cursor = (cursor + 1u) & mask;
         }
 
         return -1;
+    }
+
+    void RelationStore::rehash(Bucket& bucket, std::size_t cap)
+    {
+        std::vector<std::uint32_t> index(cap, Bucket::kEmpty);
+        std::vector<std::uint32_t> slots(cap, 0);
+        const auto mask = static_cast<std::uint32_t>(cap - 1);
+
+        for (std::uint32_t slot = 0; slot < bucket.links.size(); ++slot)
+        {
+            std::uint32_t cursor = (bucket.links[slot].index * 0x9E3779B1u) & mask;
+
+            while (index[cursor] != Bucket::kEmpty)
+            {
+                cursor = (cursor + 1u) & mask;
+            }
+
+            index[cursor] = bucket.links[slot].index;
+            slots[cursor] = slot;
+        }
+
+        bucket.map_index.swap(index);
+        bucket.map_slot.swap(slots);
+    }
+
+    void RelationStore::note_slot(Bucket& bucket, EntityIndex target, std::uint32_t slot)
+    {
+        if (bucket.map_index.empty() || bucket.links.size() * 2 > bucket.map_index.size())
+        {
+            std::size_t cap = bucket.map_index.empty() ? 2 : bucket.map_index.size() * 2;
+
+            while (cap < bucket.links.size() * 2)
+            {
+                cap *= 2;
+            }
+
+            rehash(bucket, cap);
+            return;
+        }
+
+        const auto mask = static_cast<std::uint32_t>(bucket.map_index.size() - 1);
+        std::uint32_t cursor = (target * 0x9E3779B1u) & mask;
+        std::uint32_t tomb = Bucket::kEmpty;
+
+        for (std::size_t step = 0; step < bucket.map_index.size(); ++step)
+        {
+            const std::uint32_t key = bucket.map_index[cursor];
+
+            if (key == target)
+            {
+                bucket.map_slot[cursor] = slot;
+                return;
+            }
+
+            if (key == Bucket::kTomb && tomb == Bucket::kEmpty)
+            {
+                tomb = cursor;
+            }
+
+            if (key == Bucket::kEmpty)
+            {
+                const std::uint32_t at = tomb == Bucket::kEmpty ? cursor : tomb;
+                bucket.map_index[at] = target;
+                bucket.map_slot[at] = slot;
+                return;
+            }
+
+            cursor = (cursor + 1u) & mask;
+        }
+
+        rehash(bucket, bucket.map_index.size() * 2);
+    }
+
+    void RelationStore::retarget(Bucket& bucket, EntityIndex target, std::uint32_t slot)
+    {
+        if (bucket.map_index.empty())
+        {
+            return;
+        }
+
+        const auto mask = static_cast<std::uint32_t>(bucket.map_index.size() - 1);
+        std::uint32_t cursor = (target * 0x9E3779B1u) & mask;
+
+        for (std::size_t step = 0; step < bucket.map_index.size(); ++step)
+        {
+            const std::uint32_t key = bucket.map_index[cursor];
+
+            if (key == Bucket::kEmpty)
+            {
+                return;
+            }
+
+            if (key == target)
+            {
+                bucket.map_slot[cursor] = slot;
+                return;
+            }
+
+            cursor = (cursor + 1u) & mask;
+        }
+    }
+
+    void RelationStore::clear_slot(Bucket& bucket, EntityIndex target)
+    {
+        if (bucket.map_index.empty())
+        {
+            return;
+        }
+
+        const auto mask = static_cast<std::uint32_t>(bucket.map_index.size() - 1);
+        std::uint32_t cursor = (target * 0x9E3779B1u) & mask;
+
+        for (std::size_t step = 0; step < bucket.map_index.size(); ++step)
+        {
+            const std::uint32_t key = bucket.map_index[cursor];
+
+            if (key == Bucket::kEmpty)
+            {
+                return;
+            }
+
+            if (key == target)
+            {
+                bucket.map_index[cursor] = Bucket::kTomb;
+                return;
+            }
+
+            cursor = (cursor + 1u) & mask;
+        }
     }
 
     void RelationStore::swap_pop(std::vector<Link>& bucket,
@@ -233,31 +387,22 @@ namespace ecs::detail
 
     void RelationStore::erase_out_slot(Type& type, EntityIndex source, std::uint32_t slot)
     {
-        std::vector<Link>& outgoing = type.outgoing[source].links;
-        const Link gone = outgoing[slot];
+        Bucket& bucket = type.outgoing[source];
+        const Link gone = bucket.links[slot];
+        clear_slot(bucket, gone.index);
         swap_pop(type.incoming[gone.index].links, gone.mirror, type.outgoing);
-        std::vector<Link>& again = type.outgoing[source].links;
-        std::uint32_t use = slot;
+        std::vector<Link>& links = type.outgoing[source].links;
+        const std::uint32_t last = static_cast<std::uint32_t>(links.size() - 1);
 
-        if (use >= again.size() || again[use].index != gone.index ||
-            again[use].generation != gone.generation)
+        if (slot != last)
         {
-            use = static_cast<std::uint32_t>(again.size());
-
-            for (std::uint32_t i = 0; i < again.size(); ++i)
-            {
-                if (again[i].index == gone.index && again[i].generation == gone.generation)
-                {
-                    use = i;
-                    break;
-                }
-            }
+            links[slot] = links[last];
+            const Link moved = links[slot];
+            type.incoming[moved.index].links[moved.mirror].mirror = slot;
+            retarget(type.outgoing[source], moved.index, slot);
         }
 
-        if (use < again.size())
-        {
-            swap_pop(again, use, type.incoming);
-        }
+        links.pop_back();
     }
 
     void RelationStore::note_added(Type& type, Entity source, Entity target)
@@ -329,6 +474,7 @@ namespace ecs::detail
         type.outgoing[source.index].links.push_back(Link{target.index, target.generation, in_slot});
         type.incoming[target.index].links.push_back(
             Link{source.index, source.generation, out_slot});
+        note_slot(type.outgoing[source.index], target.index, out_slot);
 
         if (outcome.replaced)
         {
@@ -468,11 +614,6 @@ namespace ecs::detail
 
         for (const Link& link : links)
         {
-            if (link.generation == 0 && link.index == 0)
-            {
-                continue;
-            }
-
             fn(user, Entity{link.index, link.generation});
         }
     }
@@ -497,10 +638,7 @@ namespace ecs::detail
 
         for (const Link& link : links)
         {
-            if (link.index != target.index || link.generation != target.generation)
-            {
-                fn(user, Entity{link.index, link.generation});
-            }
+            fn(user, Entity{link.index, link.generation});
         }
     }
 

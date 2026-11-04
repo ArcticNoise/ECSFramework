@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <random>
@@ -37,6 +38,35 @@ struct FuzzChild
 {
 };
 ECS_RELATION_CHILD(FuzzChild);
+
+struct P
+{
+    int value;
+    float scale;
+};
+ECS_COMPONENT(P);
+
+struct Q
+{
+    double depth;
+};
+ECS_COMPONENT(Q);
+
+struct G
+{
+    int tick;
+};
+ECS_COMPONENT_SINGLETON(G);
+
+struct L
+{
+};
+ECS_RELATION(L);
+
+struct C
+{
+};
+ECS_RELATION_CHILD(C);
 
 namespace
 {
@@ -100,14 +130,43 @@ namespace
 
         if (status != ecs::EStatus::Ok)
         {
-            if (world.state_hash() != hash || world.living_count() != living)
-            {
-                ADD_FAILURE() << "st=" << static_cast<int>(status) << " bytes=" << bytes.size()
-                              << " living=" << world.living_count();
-            }
-
+            ecs::World twin{cfg()};
+            prepare(twin);
             EXPECT_EQ(world.state_hash(), hash);
+            EXPECT_EQ(world.state_hash(), twin.state_hash());
             EXPECT_EQ(world.living_count(), living);
+            int left = 0;
+            int right = 0;
+            world.each_relation<FuzzLikes>(
+                [&](ecs::Entity, ecs::Entity)
+                {
+                    ++left;
+                });
+            world.each_relation<FuzzChild>(
+                [&](ecs::Entity, ecs::Entity)
+                {
+                    ++left;
+                });
+            twin.each_relation<FuzzLikes>(
+                [&](ecs::Entity, ecs::Entity)
+                {
+                    ++right;
+                });
+            twin.each_relation<FuzzChild>(
+                [&](ecs::Entity, ecs::Entity)
+                {
+                    ++right;
+                });
+            EXPECT_EQ(left, right);
+            EXPECT_EQ(world.has_singleton<FuzzClock>(), twin.has_singleton<FuzzClock>());
+            const ecs::Entity next = world.create();
+            const ecs::Entity twin_next = twin.create();
+            EXPECT_EQ(next.index, twin_next.index);
+            EXPECT_EQ(next.generation, twin_next.generation);
+            const ecs::PrefabId prefab = world.create_prefab();
+            const ecs::PrefabId twin_prefab = twin.create_prefab();
+            EXPECT_EQ(prefab.index, twin_prefab.index);
+            EXPECT_EQ(prefab.generation, twin_prefab.generation);
         }
     }
 } // namespace
@@ -165,5 +224,132 @@ TEST(LoadFuzz, HugeCountsDoNotAbort)
         std::vector<std::byte> deep = blob;
         std::memcpy(deep.data() + 2009, &huge, sizeof(huge));
         expect_unchanged(deep, ecs::ELoadMode::RestoreIds);
+    }
+}
+
+TEST(LoadFuzz, PatchedSlotGenerationDoesNotChangeTheNextId)
+{
+    ecs::WorldConfig config{};
+    config.thread_count = 1;
+    config.max_entities = 4096;
+    ecs::World source{config};
+    ASSERT_EQ(source.register_component<P>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_component<Q>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_component<G>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_relation<C>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.build(), ecs::EStatus::Ok);
+    std::vector<ecs::Entity> entities;
+
+    for (int i = 0; i < 40; ++i)
+    {
+        const ecs::Entity entity = source.create();
+        entities.push_back(entity);
+        ASSERT_EQ(source.add<P>(entity, {i, 1.5f}), ecs::EStatus::Ok);
+
+        if ((i % 3) == 0)
+        {
+            ASSERT_EQ(source.add<Q>(entity, {i * 0.5}), ecs::EStatus::Ok);
+        }
+    }
+
+    for (int i = 0; i < 40; i += 7)
+    {
+        ASSERT_EQ(source.destroy(entities[static_cast<std::size_t>(i)]), ecs::EStatus::Ok);
+    }
+
+    ASSERT_EQ(source.add_relation<L>(entities[2], entities[3]), ecs::EStatus::Ok);
+    ASSERT_EQ(source.add_relation<C>(entities[4], entities[5]), ecs::EStatus::Ok);
+    ASSERT_EQ(source.set_singleton<G>({5}), ecs::EStatus::Ok);
+    const ecs::PrefabId root = source.create_prefab();
+    const auto child = source.prefab_add_node(root);
+    ASSERT_TRUE(child.has_value());
+    ASSERT_EQ(source.prefab_set<P>(root, {1, 2.f}), ecs::EStatus::Ok);
+    ASSERT_EQ(source.prefab_relate<C>(child.value(), root), ecs::EStatus::Ok);
+    const auto saved = source.save();
+    ASSERT_TRUE(saved.has_value());
+    ASSERT_GT(saved.value().size(), 90u);
+    std::vector<std::byte> patched = saved.value();
+    const std::uint32_t huge = 0x7fffffffu;
+    std::memcpy(patched.data() + 86, &huge, sizeof(huge));
+    ecs::World world{config};
+    ASSERT_EQ(world.register_component<P>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<Q>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<G>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_relation<C>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    ecs::World twin{config};
+    ASSERT_EQ(twin.register_component<P>(), ecs::EStatus::Ok);
+    ASSERT_EQ(twin.register_component<Q>(), ecs::EStatus::Ok);
+    ASSERT_EQ(twin.register_component<G>(), ecs::EStatus::Ok);
+    ASSERT_EQ(twin.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(twin.register_relation<C>(), ecs::EStatus::Ok);
+    ASSERT_EQ(twin.build(), ecs::EStatus::Ok);
+    const ecs::EStatus status = world.load(patched);
+    EXPECT_NE(status, ecs::EStatus::Ok);
+    EXPECT_EQ(world.living_count(), 0u);
+    EXPECT_FALSE(world.has_singleton<G>());
+    const ecs::Entity next = world.create();
+    const ecs::Entity twin_next = twin.create();
+    EXPECT_EQ(next.index, twin_next.index);
+    EXPECT_EQ(next.generation, twin_next.generation);
+    const ecs::Entity first{1, 0};
+    EXPECT_EQ(next, first);
+}
+
+TEST(LoadScale, IndexedLoadStaysNearLinear)
+{
+    const int sizes[] = {10000, 100000, 1000000};
+    double previous = 0.0;
+
+    for (int count : sizes)
+    {
+        ecs::WorldConfig config{};
+        config.thread_count = 1;
+        config.max_entities = static_cast<ecs::EntityIndex>(count) + 8;
+        ecs::World world{config};
+        ASSERT_EQ(world.register_component<FuzzP>(), ecs::EStatus::Ok);
+        ASSERT_EQ(world.register_relation<FuzzLikes>(), ecs::EStatus::Ok);
+        ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+        std::vector<ecs::Entity> entities;
+        entities.reserve(static_cast<std::size_t>(count));
+
+        for (int i = 0; i < count; ++i)
+        {
+            const ecs::Entity entity = world.create();
+            ASSERT_FALSE(entity.is_null());
+            ASSERT_EQ(world.add<FuzzP>(entity, {i, 1.f}), ecs::EStatus::Ok);
+            entities.push_back(entity);
+        }
+
+        for (int i = 0; i < count; ++i)
+        {
+            ASSERT_EQ(
+                world.add_relation<FuzzLikes>(entities[static_cast<std::size_t>(i)],
+                                              entities[static_cast<std::size_t>((i + 1) % count)]),
+                ecs::EStatus::Ok);
+        }
+
+        const auto saved = world.save();
+        ASSERT_TRUE(saved.has_value());
+        ecs::World loaded{config};
+        ASSERT_EQ(loaded.register_component<FuzzP>(), ecs::EStatus::Ok);
+        ASSERT_EQ(loaded.register_relation<FuzzLikes>(), ecs::EStatus::Ok);
+        ASSERT_EQ(loaded.build(), ecs::EStatus::Ok);
+        const auto start = std::chrono::steady_clock::now();
+        ASSERT_EQ(loaded.load(saved.value()), ecs::EStatus::Ok);
+        const double elapsed =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                .count();
+        EXPECT_EQ(loaded.living_count(), static_cast<ecs::EntityIndex>(count));
+        EXPECT_EQ(loaded.state_hash(), world.state_hash());
+
+        if (previous > 0.0)
+        {
+            EXPECT_LT(elapsed, previous * 40.0) << count;
+        }
+
+        previous = std::max(elapsed, 0.01);
     }
 }

@@ -537,3 +537,55 @@ TEST(Relations, CrossWorldMutationIsRejected)
         });
     EXPECT_EQ(links, 1);
 }
+
+TEST(Relations, SelfLinkIsReportedByBothWalks)
+{
+    ecs::World world = make_world();
+    const ecs::Entity self = world.create();
+    ASSERT_EQ(world.add_relation<Likes>(self, self), ecs::EStatus::Ok);
+    EXPECT_TRUE(world.has_relation<Likes>(self, self));
+    int from = 0;
+    int to = 0;
+    world.each_relation_from<Likes>(self,
+                                    [&](ecs::Entity target)
+                                    {
+                                        ++from;
+                                        EXPECT_EQ(target, self);
+                                    });
+    world.each_relation_to<Likes>(self,
+                                  [&](ecs::Entity source)
+                                  {
+                                      ++to;
+                                      EXPECT_EQ(source, self);
+                                  });
+    EXPECT_EQ(from, 1);
+    EXPECT_EQ(to, 1);
+}
+
+TEST(Relations, FanOutRemoveKeepsRemainingTargets)
+{
+    ecs::World world = make_world();
+    const ecs::Entity source = world.create();
+    std::vector<ecs::Entity> targets;
+
+    for (int i = 0; i < 5; ++i)
+    {
+        targets.push_back(world.create());
+        ASSERT_EQ(world.add_relation<Likes>(source, targets.back()), ecs::EStatus::Ok);
+    }
+
+    ASSERT_EQ(world.remove_relation<Likes>(source, targets.front()), ecs::EStatus::Ok);
+    EXPECT_FALSE(world.has_relation<Likes>(source, targets.front()));
+    int seen = 0;
+    world.each_relation_from<Likes>(source,
+                                    [&](ecs::Entity)
+                                    {
+                                        ++seen;
+                                    });
+    EXPECT_EQ(seen, 4);
+
+    for (std::size_t i = 1; i < targets.size(); ++i)
+    {
+        EXPECT_TRUE(world.has_relation<Likes>(source, targets[i]));
+    }
+}

@@ -20,7 +20,16 @@ namespace ecs
             impl_->prefabs_ = std::make_unique<detail::PrefabStore>();
         }
 
-        return impl_->prefabs_->create_graph();
+        PrefabId created{};
+        const EStatus status = impl_->prefabs_->create_graph(created);
+
+        if (status != EStatus::Ok)
+        {
+            note_status(status, "CapacityExceeded");
+            return kNullPrefab;
+        }
+
+        return created;
     }
 
     Result<PrefabId> World::prefab_add_node(PrefabId member)
@@ -41,7 +50,9 @@ namespace ecs
 
         if (status != EStatus::Ok)
         {
-            return Result<PrefabId>::err(status, "NotFound");
+            const char* message =
+                status == EStatus::CapacityExceeded ? "CapacityExceeded" : "NotFound";
+            return Result<PrefabId>::err(status, message);
         }
 
         return Result<PrefabId>::ok(created);

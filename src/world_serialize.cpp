@@ -1044,28 +1044,123 @@ namespace ecs
             return EStatus::CorruptData;
         }
 
-        std::vector<Entity> saved_alive;
-        saved_alive.reserve(records.size());
+        struct IdSlot
+        {
+            EntityGeneration generation = 0;
+            std::uint8_t seen = 0;
+        };
+        std::vector<IdSlot> ids;
 
         for (const EntRec& record : records)
         {
-            if (std::find(saved_alive.begin(), saved_alive.end(), record.entity) !=
-                saved_alive.end())
+            if (record.entity.index == 0 || record.entity.index >= impl_->config_.max_entities)
             {
                 note_status(EStatus::CorruptData, "CorruptData");
                 return EStatus::CorruptData;
             }
 
-            saved_alive.push_back(record.entity);
-
-            if (mode == ELoadMode::RestoreIds && impl_->pool_.slot_alive(record.entity.index))
+            if (ids.size() <= record.entity.index)
             {
-                note_status(EStatus::AlreadyExists, "AlreadyExists");
-                return EStatus::AlreadyExists;
+                ids.resize(static_cast<std::size_t>(record.entity.index) + 1);
             }
+
+            IdSlot& id_slot = ids[record.entity.index];
+
+            if (id_slot.seen != 0)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            id_slot.seen = 1;
+            id_slot.generation = record.entity.generation;
         }
 
-        if (mode == ELoadMode::Append)
+        const auto known = [&ids](Entity entity) -> bool
+        {
+            return entity.index < ids.size() && ids[entity.index].seen != 0 &&
+                   ids[entity.index].generation == entity.generation;
+        };
+
+        if (mode == ELoadMode::RestoreIds)
+        {
+            if (full_pool)
+            {
+                std::vector<std::uint8_t> slot_filled;
+                std::vector<EntityGeneration> slot_generation;
+                std::vector<std::uint8_t> slot_alive_bit;
+
+                for (const SlotRec& slot : slots)
+                {
+                    if (slot.index == 0 || slot.index >= impl_->config_.max_entities)
+                    {
+                        note_status(EStatus::CorruptData, "CorruptData");
+                        return EStatus::CorruptData;
+                    }
+
+                    if (slot_filled.size() <= slot.index)
+                    {
+                        slot_filled.resize(static_cast<std::size_t>(slot.index) + 1, 0);
+                        slot_generation.resize(static_cast<std::size_t>(slot.index) + 1, 0);
+                        slot_alive_bit.resize(static_cast<std::size_t>(slot.index) + 1, 0);
+                    }
+
+                    if (slot_filled[slot.index] != 0)
+                    {
+                        note_status(EStatus::CorruptData, "CorruptData");
+                        return EStatus::CorruptData;
+                    }
+
+                    slot_filled[slot.index] = 1;
+                    slot_generation[slot.index] = slot.generation;
+                    slot_alive_bit[slot.index] = slot.alive ? 1 : 0;
+
+                    if (impl_->pool_.slot_alive(slot.index))
+                    {
+                        note_status(EStatus::AlreadyExists, "AlreadyExists");
+                        return EStatus::AlreadyExists;
+                    }
+                }
+
+                for (const EntRec& record : records)
+                {
+                    if (record.entity.index >= slot_filled.size() ||
+                        slot_filled[record.entity.index] == 0 ||
+                        slot_alive_bit[record.entity.index] == 0 ||
+                        slot_generation[record.entity.index] != record.entity.generation)
+                    {
+                        note_status(EStatus::CorruptData, "CorruptData");
+                        return EStatus::CorruptData;
+                    }
+                }
+
+                for (const SlotRec& slot : slots)
+                {
+                    if (!slot.alive)
+                    {
+                        continue;
+                    }
+
+                    if (!known(Entity{slot.index, slot.generation}))
+                    {
+                        note_status(EStatus::CorruptData, "CorruptData");
+                        return EStatus::CorruptData;
+                    }
+                }
+            }
+            else
+            {
+                for (const EntRec& record : records)
+                {
+                    if (impl_->pool_.slot_alive(record.entity.index))
+                    {
+                        note_status(EStatus::AlreadyExists, "AlreadyExists");
+                        return EStatus::AlreadyExists;
+                    }
+                }
+            }
+        }
+        else if (mode == ELoadMode::Append)
         {
             const EntityIndex cap =
                 impl_->config_.max_entities < 1 ? 0 : impl_->config_.max_entities - 1;
@@ -1079,13 +1174,131 @@ namespace ecs
 
         for (const RelRec& record : relations)
         {
-            if (std::find(saved_alive.begin(), saved_alive.end(), record.source) ==
-                    saved_alive.end() ||
-                std::find(saved_alive.begin(), saved_alive.end(), record.target) ==
-                    saved_alive.end())
+            if (!known(record.source) || !known(record.target))
             {
                 note_status(EStatus::CorruptData, "CorruptData");
                 return EStatus::CorruptData;
+            }
+        }
+
+        struct RelKey
+        {
+            std::uint16_t relation = 0;
+            EntityIndex source = 0;
+            EntityGeneration source_generation = 0;
+            EntityIndex target = 0;
+            EntityGeneration target_generation = 0;
+        };
+        std::vector<RelKey> rel_keys;
+        rel_keys.reserve(relations.size());
+
+        for (const RelRec& record : relations)
+        {
+            rel_keys.push_back(RelKey{record.relation,
+                                      record.source.index,
+                                      record.source.generation,
+                                      record.target.index,
+                                      record.target.generation});
+        }
+
+        std::sort(rel_keys.begin(),
+                  rel_keys.end(),
+                  [](const RelKey& left, const RelKey& right)
+                  {
+                      if (left.relation != right.relation)
+                      {
+                          return left.relation < right.relation;
+                      }
+
+                      if (left.source != right.source)
+                      {
+                          return left.source < right.source;
+                      }
+
+                      if (left.source_generation != right.source_generation)
+                      {
+                          return left.source_generation < right.source_generation;
+                      }
+
+                      if (left.target != right.target)
+                      {
+                          return left.target < right.target;
+                      }
+
+                      return left.target_generation < right.target_generation;
+                  });
+
+        for (std::size_t index = 1; index < rel_keys.size(); ++index)
+        {
+            const RelKey& left = rel_keys[index - 1];
+            const RelKey& right = rel_keys[index];
+
+            if (left.relation == right.relation && left.source == right.source &&
+                left.source_generation == right.source_generation && left.target == right.target &&
+                left.target_generation == right.target_generation)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+        }
+
+        std::vector<std::uint8_t> graph_seen;
+        std::vector<std::uint8_t> node_seen;
+
+        for (const detail::PrefabStore::SavedGraph& graph : prefabs)
+        {
+            if (graph.index == 0 || graph.index >= detail::PrefabStore::kMaxPrefabIndex ||
+                graph.nodes.empty())
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            if (graph_seen.size() <= graph.index)
+            {
+                graph_seen.resize(static_cast<std::size_t>(graph.index) + 1, 0);
+            }
+
+            if (graph_seen[graph.index] != 0)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            graph_seen[graph.index] = 1;
+
+            if (impl_->prefabs_ != nullptr && impl_->prefabs_->graph_index_alive(graph.index))
+            {
+                note_status(EStatus::AlreadyExists, "AlreadyExists");
+                return EStatus::AlreadyExists;
+            }
+
+            for (const detail::PrefabStore::SavedNode& node : graph.nodes)
+            {
+                if (node.index == 0 || node.index >= detail::PrefabStore::kMaxPrefabIndex)
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                if (node_seen.size() <= node.index)
+                {
+                    node_seen.resize(static_cast<std::size_t>(node.index) + 1, 0);
+                }
+
+                if (node_seen[node.index] != 0)
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                node_seen[node.index] = 1;
+
+                if (impl_->prefabs_ != nullptr && impl_->prefabs_->node_index_alive(node.index))
+                {
+                    note_status(EStatus::AlreadyExists, "AlreadyExists");
+                    return EStatus::AlreadyExists;
+                }
             }
         }
 
@@ -1094,112 +1307,21 @@ namespace ecs
             impl_->prefabs_ = std::make_unique<detail::PrefabStore>();
         }
 
-        constexpr std::uint32_t kMaxPrefabIndex = 1u << 20;
-
-        for (const detail::PrefabStore::SavedGraph& graph : prefabs)
-        {
-            if (graph.index == 0 || graph.index >= kMaxPrefabIndex || graph.nodes.empty())
-            {
-                note_status(EStatus::CorruptData, "CorruptData");
-                return EStatus::CorruptData;
-            }
-
-            for (const detail::PrefabStore::SavedNode& node : graph.nodes)
-            {
-                if (node.index == 0 || node.index >= kMaxPrefabIndex)
-                {
-                    note_status(EStatus::CorruptData, "CorruptData");
-                    return EStatus::CorruptData;
-                }
-            }
-        }
-
-        std::vector<Entity> born;
-        std::vector<PrefabId> imported_prefabs;
-        struct PreviousSingleton
-        {
-            ComponentTypeId id = 0;
-            bool present = false;
-            std::vector<std::byte> bytes;
-        };
-        std::vector<PreviousSingleton> previous_singletons;
-        const auto rollback = [&]()
-        {
-            for (Entity entity : born)
-            {
-                if (impl_->pool_.alive(entity))
-                {
-                    static_cast<void>(destroy(entity));
-                }
-            }
-
-            for (PrefabId id : imported_prefabs)
-            {
-                static_cast<void>(destroy_prefab(id));
-            }
-
-            for (const PreviousSingleton& previous : previous_singletons)
-            {
-                if (previous.present)
-                {
-                    static_cast<void>(apply_set_singleton(
-                        previous.id,
-                        previous.bytes.empty() ? nullptr : previous.bytes.data(),
-                        static_cast<std::uint32_t>(previous.bytes.size())));
-                }
-                else
-                {
-                    static_cast<void>(apply_remove_singleton(previous.id));
-                }
-            }
-        };
-
         for (const detail::PrefabStore::SavedGraph& graph : prefabs)
         {
             const EStatus imported = impl_->prefabs_->import_graph(graph);
 
             if (imported != EStatus::Ok)
             {
-                rollback();
                 note_status(imported, "load");
                 return imported;
             }
-
-            if (!graph.nodes.empty())
-            {
-                imported_prefabs.push_back(
-                    PrefabId{graph.nodes.front().index, graph.nodes.front().generation});
-            }
         }
 
-        std::vector<std::pair<Entity, Entity>> remap;
-        remap.reserve(records.size());
+        std::vector<Entity> remap_of(ids.size());
 
         if (mode == ELoadMode::RestoreIds)
         {
-            if (full_pool)
-            {
-                for (const SlotRec& slot : slots)
-                {
-                    if (impl_->pool_.slot_alive(slot.index))
-                    {
-                        rollback();
-                        note_status(EStatus::AlreadyExists, "AlreadyExists");
-                        return EStatus::AlreadyExists;
-                    }
-                }
-            }
-
-            for (const EntRec& record : records)
-            {
-                if (impl_->pool_.slot_alive(record.entity.index))
-                {
-                    rollback();
-                    note_status(EStatus::AlreadyExists, "AlreadyExists");
-                    return EStatus::AlreadyExists;
-                }
-            }
-
             if (full_pool)
             {
                 for (const SlotRec& slot : slots)
@@ -1210,14 +1332,8 @@ namespace ecs
 
                     if (status != EStatus::Ok)
                     {
-                        rollback();
                         note_status(status, "load");
                         return status;
-                    }
-
-                    if (slot.alive)
-                    {
-                        born.push_back(Entity{slot.index, slot.generation});
                     }
                 }
 
@@ -1233,18 +1349,15 @@ namespace ecs
 
                     if (status != EStatus::Ok)
                     {
-                        rollback();
                         note_status(status, "load");
                         return status;
                     }
-
-                    born.push_back(record.entity);
                 }
             }
 
             for (const EntRec& record : records)
             {
-                remap.push_back({record.entity, record.entity});
+                remap_of[record.entity.index] = record.entity;
             }
         }
         else
@@ -1255,34 +1368,19 @@ namespace ecs
 
                 if (created.is_null())
                 {
-                    rollback();
                     note_status(EStatus::CapacityExceeded, "CapacityExceeded");
                     return EStatus::CapacityExceeded;
                 }
 
-                born.push_back(created);
-                remap.push_back({record.entity, created});
+                remap_of[record.entity.index] = created;
             }
         }
 
-        auto mapped = [&](Entity saved) -> Entity
+        for (std::size_t record_index = 0; record_index < records.size(); ++record_index)
         {
-            for (const std::pair<Entity, Entity>& pair : remap)
-            {
-                if (pair.first == saved)
-                {
-                    return pair.second;
-                }
-            }
+            const Entity real = remap_of[records[record_index].entity.index];
 
-            return kNullEntity;
-        };
-
-        for (std::size_t i = 0; i < records.size(); ++i)
-        {
-            const Entity real = remap[i].second;
-
-            for (const Field& field : records[i].fields)
+            for (const Field& field : records[record_index].fields)
             {
                 const auto info = impl_->components_.type_at(directory[field.dir].id);
                 const EStatus added = apply_add(real,
@@ -1292,7 +1390,6 @@ namespace ecs
 
                 if (added != EStatus::Ok)
                 {
-                    rollback();
                     note_status(added, "load");
                     return added;
                 }
@@ -1302,18 +1399,6 @@ namespace ecs
         for (const SingRec& record : singletons)
         {
             const auto info = impl_->components_.type_at(directory[record.dir].id);
-            PreviousSingleton previous;
-            previous.id = directory[record.dir].id;
-
-            if (previous.id < impl_->singletons_.size() &&
-                impl_->singletons_[previous.id].present && impl_->singletons_[previous.id].data)
-            {
-                previous.present = true;
-                previous.bytes.assign(impl_->singletons_[previous.id].data.get(),
-                                      impl_->singletons_[previous.id].data.get() +
-                                          impl_->singletons_[previous.id].size);
-            }
-
             const EStatus set =
                 apply_set_singleton(directory[record.dir].id,
                                     record.bytes.empty() ? nullptr : record.bytes.data(),
@@ -1321,22 +1406,20 @@ namespace ecs
 
             if (set != EStatus::Ok)
             {
-                rollback();
                 note_status(set, "load");
                 return set;
             }
-
-            previous_singletons.push_back(std::move(previous));
         }
 
         for (const RelRec& record : relations)
         {
-            const Entity source = mapped(record.source);
-            const Entity target = mapped(record.target);
+            const Entity source =
+                record.source.index < remap_of.size() ? remap_of[record.source.index] : kNullEntity;
+            const Entity target =
+                record.target.index < remap_of.size() ? remap_of[record.target.index] : kNullEntity;
 
             if (source.is_null() || target.is_null())
             {
-                rollback();
                 note_status(EStatus::CorruptData, "CorruptData");
                 return EStatus::CorruptData;
             }
@@ -1345,7 +1428,6 @@ namespace ecs
 
             if (linked != EStatus::Ok)
             {
-                rollback();
                 note_status(linked, "load");
                 return linked;
             }

@@ -262,22 +262,17 @@ namespace ecs
             std::vector<Entity> order;
             plan_relation_cascade(entity, order);
 
+            EStatus status = EStatus::Ok;
+
             for (Entity dying : order)
             {
                 const EStatus relations = cleanup_relations(dying);
 
-                if (relations != EStatus::Ok)
+                if (relations != EStatus::Ok && status == EStatus::Ok)
                 {
-                    for (Entity marked : order)
-                    {
-                        impl_->relations_->cascade_unmark(marked.index);
-                    }
-
-                    return relations;
+                    status = relations;
                 }
             }
-
-            EStatus status = EStatus::Ok;
 
             for (Entity dying : order)
             {

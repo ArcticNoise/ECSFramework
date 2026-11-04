@@ -163,7 +163,7 @@ world.add_relation<ChildOf>(child, parent);
 world.each_relation_to<ChildOf>(parent, [](ecs::Entity child) {});
 ```
 
-`ECS_RELATION` uses `ERelationCleanup::RemoveLink`. `ECS_RELATION_CHILD` is exclusive and `DestroySource`: destroying the target destroys each source on a heap worklist, and a cycle does not loop. Unlink is O(1) after an O(degree) lookup. A chain or a hub of N is O(N log N) and does not recurse on the C stack. Re-adding a pair whose target is in that destroy set returns `InvalidEntity`. `each_relation_added<R>` / `each_relation_changed<R>` are the change filters. `query<Added<R>>` stays an archetype query and does not walk pairs. Inside `update`, relation edits are deferred like `add`. A system must not mutate another world's relations.
+`ECS_RELATION` uses `ERelationCleanup::RemoveLink`. `ECS_RELATION_CHILD` is exclusive and `DestroySource`: destroying the target destroys each source on a heap worklist, and a cycle does not loop. `has` / `add` / `remove` find the source bucket slot in expected O(1) (open-addressed target index to slot, sized to that entity's degree). Erase is swap-remove, O(1) once the slot is known. Adding N targets on one source is O(N). A fan-out, a hub, or a chain of N is O(N log N) and does not recurse on the C stack. The 1'000'000 observer ceiling counts nested calls, not links; destroy still finishes. Re-adding a pair whose source or target is in that destroy set returns `InvalidEntity`. A self-link shows up in both `each_relation_from` and `each_relation_to`. `each_relation_added<R>` / `each_relation_changed<R>` are the change filters. `query<Added<R>>` stays an archetype query and does not walk pairs. Inside `update`, relation edits are deferred like `add`. A system must not mutate another world's relations.
 
 ```cpp
 auto blob = world.save();
@@ -171,7 +171,7 @@ loaded.load(blob.value());                         // ELoadMode::RestoreIds
 loaded.load(blob.value(), ecs::ELoadMode::Append); // new ids, relations remapped
 ```
 
-Pass `ComponentSerializer` to `set_serializer<T>` when the bytes are not raw `sizeof(T)`. Corrupt input returns `EStatus::CorruptData` or `InvalidComponent`. Counts and prefab indices are bounded by the unread bytes before allocation. A failed `load` does not change `state_hash()`.
+Pass `ComponentSerializer` to `set_serializer<T>` when the bytes are not raw `sizeof(T)`. Corrupt input returns `EStatus::CorruptData` or `InvalidComponent`. Counts are bounded by the unread bytes before allocation. Prefab indices stop at 2^20 on both `create_prefab` (`CapacityExceeded`) and `load`, so a save cannot contain an index load will reject. A failed `load` does not change the pool: the next `create()` id matches the pre-load id, and `state_hash()` is unchanged. Load maps entities by index, not by a linear scan.
 
 ```cpp
 ecs::PrefabId root = world.create_prefab();
