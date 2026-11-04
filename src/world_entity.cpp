@@ -197,14 +197,6 @@ namespace ecs
             return EStatus::Internal;
         }
 
-        // query().each always plays this buffer, and it is empty unless the
-        // visitor recorded a command. Playback's relation and prefab cases
-        // made that function large; entering it is the fixed cost on a cold read.
-        if (commands->size() == 0)
-        {
-            return EStatus::Ok;
-        }
-
         CommandSink sink{*this};
         return commands->playback(sink);
     }
