@@ -269,3 +269,34 @@ TEST(RelationScale, EmptyPagesAreReleased)
         EXPECT_LT(kept, 200000L);
     }
 }
+
+TEST(RelationScale, HighIndexChurnDoesNotRebuildThePageIndex)
+{
+    auto churn_ns = [](int count) -> double
+    {
+        ecs::World world = make_world(static_cast<ecs::EntityIndex>(count) + 8);
+        const std::vector<ecs::Entity> entities = fill(world, count);
+        const ecs::Entity entity = entities.back();
+        EXPECT_EQ(world.add_relation<ScaleLink>(entity, entity), ecs::EStatus::Ok);
+        EXPECT_EQ(world.remove_relation<ScaleLink>(entity, entity), ecs::EStatus::Ok);
+        constexpr int iterations = 2000;
+        const auto start = std::chrono::steady_clock::now();
+
+        for (int i = 0; i < iterations; ++i)
+        {
+            EXPECT_EQ(world.add_relation<ScaleLink>(entity, entity), ecs::EStatus::Ok);
+            EXPECT_EQ(world.remove_relation<ScaleLink>(entity, entity), ecs::EStatus::Ok);
+        }
+
+        const double nanos =
+            std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start)
+                .count();
+        return nanos / static_cast<double>(iterations * 2);
+    };
+
+    const double at_1k = churn_ns(1000);
+    const double at_100k = churn_ns(100000);
+    const double at_1m = churn_ns(1000000);
+    EXPECT_LT(at_100k, std::max(at_1k, 50.0) * 8.0);
+    EXPECT_LT(at_1m, std::max(at_1k, 50.0) * 8.0);
+}

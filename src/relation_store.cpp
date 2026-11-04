@@ -295,7 +295,6 @@ namespace ecs::detail
         {
             std::vector<Bucket>().swap(buckets);
             std::vector<EntityIndex>().swap(owners);
-            std::vector<std::unique_ptr<Page>>().swap(pages);
         }
     }
 
