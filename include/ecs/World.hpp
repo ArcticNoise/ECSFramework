@@ -758,6 +758,7 @@ namespace ecs
         [[nodiscard]] bool has_relation_impl(const void* type_key,
                                              Entity source,
                                              Entity target) const;
+        [[nodiscard]] std::size_t relation_slot_capacity(const void* type_key, Entity source) const;
         [[nodiscard]] Entity relation_target_impl(const void* type_key, Entity source) const;
         void each_relation_impl(const void* type_key,
                                 void* user,

@@ -109,6 +109,29 @@ namespace ecs::detail
         return false;
     }
 
+    std::size_t RelationStore::testing_outgoing_slot_capacity(std::uint16_t id,
+                                                              EntityIndex source) const
+    {
+        if (id >= types_.size())
+        {
+            return 0;
+        }
+
+        const Bucket* bucket = types_[id].outgoing.find(source);
+
+        if (bucket != nullptr)
+        {
+            return bucket->map_index.capacity();
+        }
+
+        if (types_[id].outgoing.spare_bucket.has_value())
+        {
+            return types_[id].outgoing.spare_bucket->map_index.capacity();
+        }
+
+        return 0;
+    }
+
     bool RelationStore::find_name(const char* name, std::uint16_t& id) const
     {
         if (!built_ || name == nullptr)
@@ -439,7 +462,7 @@ namespace ecs::detail
             cursor = (cursor + 1u) & mask;
         }
 
-        rehash(bucket, bucket.map_index.size() * 2);
+        rehash(bucket, bucket.map_index.size());
     }
 
     void RelationStore::retarget(Bucket& bucket, EntityIndex target, std::uint32_t slot)

@@ -5,6 +5,7 @@
 #include <ecs/EStatus.hpp>
 #include <ecs/Entity.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -43,6 +44,8 @@ namespace ecs::detail
         [[nodiscard]] const char* name_at(std::uint16_t id) const;
         [[nodiscard]] ERelationCleanup cleanup_at(std::uint16_t id) const;
         [[nodiscard]] bool exclusive_at(std::uint16_t id) const;
+        [[nodiscard]] std::size_t testing_outgoing_slot_capacity(std::uint16_t id,
+                                                                 EntityIndex source) const;
 
         void set_track_added(std::uint16_t id);
         void set_track_changed(std::uint16_t id);

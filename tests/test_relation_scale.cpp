@@ -1,3 +1,5 @@
+#include "testing.hpp"
+
 #include <ecs/OnRelationRemoved.hpp>
 #include <ecs/World.hpp>
 #include <ecs/WorldConfig.hpp>
@@ -303,6 +305,47 @@ TEST(RelationScale, EmptyPagesAreReleased)
         EXPECT_LT(kept, grew / 10);
         EXPECT_LT(kept, 200000L);
     }
+}
+
+TEST(RelationScale, SlotTableGrowsWithLiveDegree)
+{
+    constexpr int count = 64;
+    ecs::World world = make_world(static_cast<ecs::EntityIndex>(count) + 8);
+    const ecs::Entity source = world.create();
+    ASSERT_FALSE(source.is_null());
+
+    for (int i = 0; i < count; ++i)
+    {
+        const ecs::Entity target = world.create();
+        ASSERT_EQ(world.add_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+    }
+
+    const std::size_t cap = ecs::testing::relation_slot_capacity<ScaleLink>(world, source);
+    EXPECT_GE(cap, static_cast<std::size_t>(count) * 2u);
+    EXPECT_LT(cap, static_cast<std::size_t>(count) * 4u);
+}
+
+TEST(RelationScale, SlotTableStaysSizedToDegree)
+{
+    constexpr int count = 1000000;
+    ecs::World world = make_world(static_cast<ecs::EntityIndex>(count) + 8);
+    const ecs::Entity source = world.create();
+    ASSERT_FALSE(source.is_null());
+    ecs::Entity last{};
+
+    for (int i = 0; i < count; ++i)
+    {
+        const ecs::Entity target = world.create();
+        ASSERT_EQ(world.add_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+        ASSERT_EQ(world.remove_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+        last = target;
+    }
+
+    ASSERT_EQ(world.add_relation<ScaleLink>(source, last), ecs::EStatus::Ok);
+    const std::size_t cap = ecs::testing::relation_slot_capacity<ScaleLink>(world, source);
+    EXPECT_GE(cap, 2u);
+    EXPECT_LE(cap, 8u);
+    EXPECT_TRUE(world.has_relation<ScaleLink>(source, last));
 }
 
 TEST(RelationScale, HighIndexChurnDoesNotRebuildThePageIndex)
