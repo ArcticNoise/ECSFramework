@@ -66,9 +66,9 @@ namespace ecs
             impl_->fire_relation(EObserverKind::Added, key, source, target);
         }
 
-        if (impl_->relation_fire_overflow_)
+        if (!impl_->relation_draining_ && impl_->relation_overflow_)
         {
-            impl_->relation_fire_overflow_ = false;
+            impl_->relation_overflow_ = false;
             return EStatus::Internal;
         }
 
@@ -99,9 +99,9 @@ namespace ecs
                              source,
                              target);
 
-        if (impl_->relation_fire_overflow_)
+        if (!impl_->relation_draining_ && impl_->relation_overflow_)
         {
-            impl_->relation_fire_overflow_ = false;
+            impl_->relation_overflow_ = false;
             return EStatus::Internal;
         }
 
@@ -375,63 +375,43 @@ namespace ecs
             return EStatus::Ok;
         }
 
-        bool storm = false;
+        std::vector<detail::RelationStore::Touch> touches;
+        impl_->relations_->collect_touches(entity, touches);
 
-        for (;;)
+        for (const detail::RelationStore::Touch& touch : touches)
         {
-            std::vector<detail::RelationStore::Touch> touches;
-            impl_->relations_->collect_touches(entity, touches);
+            const EStatus status = impl_->relations_->unlink(touch);
 
-            if (touches.empty())
+            if (status == EStatus::NotFound)
             {
-                return storm ? EStatus::Internal : EStatus::Ok;
+                continue;
             }
 
-            for (const detail::RelationStore::Touch& touch : touches)
+            if (status != EStatus::Ok)
             {
-                if (!impl_->relations_->has(touch.relation, touch.source, touch.target))
-                {
-                    continue;
-                }
-
-                const EStatus status = impl_->relations_->unlink(touch);
-
-                if (status != EStatus::Ok)
-                {
-                    return status;
-                }
-
-                impl_->fire_relation(EObserverKind::Removed,
-                                     impl_->relations_->key_at(touch.relation),
-                                     touch.source,
-                                     touch.target);
-
-                if (impl_->relation_fire_overflow_)
-                {
-                    impl_->relation_fire_overflow_ = false;
-                    storm = true;
-                }
+                return status;
             }
+
+            impl_->fire_relation(EObserverKind::Removed,
+                                 impl_->relations_->key_at(touch.relation),
+                                 touch.source,
+                                 touch.target);
         }
+
+        if (impl_->relation_overflow_)
+        {
+            impl_->relation_overflow_ = false;
+            return EStatus::Internal;
+        }
+
+        return EStatus::Ok;
     }
 
-    void World::Impl::fire_relation(EObserverKind kind,
-                                    const void* type_key,
-                                    Entity source,
-                                    Entity target)
+    void World::Impl::invoke_relation(EObserverKind kind,
+                                      const void* type_key,
+                                      Entity source,
+                                      Entity target)
     {
-        if (type_key == nullptr || !has_kind(kind))
-        {
-            return;
-        }
-
-        if (relation_fire_depth_ >= detail::RelationStore::kObserverCeiling)
-        {
-            relation_fire_overflow_ = true;
-            return;
-        }
-
-        ++relation_fire_depth_;
         Commands* const previous = current_commands_;
         const bool redirect = in_update_ && previous == nullptr;
 
@@ -484,7 +464,54 @@ namespace ecs
         {
             current_commands_ = previous;
         }
+    }
 
-        --relation_fire_depth_;
+    void World::Impl::drain_relation_events()
+    {
+        if (relation_draining_)
+        {
+            return;
+        }
+
+        relation_draining_ = true;
+        relation_fired_ = 0;
+
+        while (!relation_queue_.empty() && !relation_overflow_)
+        {
+            std::vector<RelationEvent> batch;
+            batch.swap(relation_queue_);
+
+            for (const RelationEvent& event : batch)
+            {
+                if (++relation_fired_ > detail::RelationStore::kObserverCeiling)
+                {
+                    relation_overflow_ = true;
+                    relation_queue_.clear();
+                    break;
+                }
+
+                invoke_relation(event.kind, event.type_key, event.source, event.target);
+            }
+        }
+
+        relation_draining_ = false;
+    }
+
+    void World::Impl::fire_relation(EObserverKind kind,
+                                    const void* type_key,
+                                    Entity source,
+                                    Entity target)
+    {
+        if (type_key == nullptr || !has_kind(kind) || relation_overflow_)
+        {
+            return;
+        }
+
+        relation_queue_.push_back(RelationEvent{kind, type_key, source, target});
+
+        if (!relation_draining_)
+        {
+            drain_relation_events();
+        }
     }
 } // namespace ecs

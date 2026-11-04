@@ -33,6 +33,18 @@ namespace ecs::detail
         EStatus restore_slot(EntityIndex index, EntityGeneration generation, bool alive);
         void set_next_index(EntityIndex next);
         void set_free_list(const EntityIndex* indices, std::uint32_t count);
+
+        struct Image
+        {
+            EntityIndex next_index = 1;
+            EntityIndex living_count = 0;
+            std::vector<EntityGeneration> generations;
+            std::vector<std::uint8_t> occupied;
+            std::vector<EntityIndex> free_list;
+        };
+
+        [[nodiscard]] Image capture() const;
+        void restore(const Image& image);
         [[nodiscard]] std::uint32_t free_count() const;
         [[nodiscard]] EntityIndex free_at(std::uint32_t index) const;
 

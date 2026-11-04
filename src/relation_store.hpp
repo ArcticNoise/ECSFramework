@@ -6,6 +6,7 @@
 #include <ecs/Entity.hpp>
 
 #include <cstdint>
+#include <map>
 #include <vector>
 
 namespace ecs::detail
@@ -109,6 +110,16 @@ namespace ecs::detail
             End target{};
         };
 
+        struct Spine
+        {
+            std::map<EntityIndex, Bucket> buckets;
+
+            [[nodiscard]] const Bucket* find(EntityIndex index) const;
+            [[nodiscard]] Bucket* find_mut(EntityIndex index);
+            Bucket& ensure(EntityIndex index);
+            void drop_if_empty(EntityIndex index);
+        };
+
         struct Type
         {
             const void* key = nullptr;
@@ -116,8 +127,8 @@ namespace ecs::detail
             ERelationCleanup cleanup = ERelationCleanup::RemoveLink;
             ERelationFlags flags = ERelationFlags::None;
             std::uint16_t id = 0;
-            std::vector<Bucket> outgoing;
-            std::vector<Bucket> incoming;
+            Spine outgoing;
+            Spine incoming;
             std::vector<Pair> added;
             std::vector<Pair> changed;
             std::uint8_t track_added = 0;
@@ -128,9 +139,8 @@ namespace ecs::detail
         [[nodiscard]] static Entity entity_of(End end);
         [[nodiscard]] static bool end_less(End a, End b);
         [[nodiscard]] static bool end_eq(End a, End b);
-        void grow(Type& type, EntityIndex index);
         [[nodiscard]] int find_out(const Type& type, Entity source, Entity target) const;
-        void swap_pop(std::vector<Link>& bucket, std::uint32_t slot, std::vector<Bucket>& mirror);
+        void swap_pop(std::vector<Link>& bucket, std::uint32_t slot, Spine& mirror);
         void rehash(Bucket& bucket, std::size_t cap);
         void note_slot(Bucket& bucket, EntityIndex target, std::uint32_t slot);
         void retarget(Bucket& bucket, EntityIndex target, std::uint32_t slot);

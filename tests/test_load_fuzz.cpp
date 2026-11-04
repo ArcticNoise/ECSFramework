@@ -298,6 +298,69 @@ TEST(LoadFuzz, PatchedSlotGenerationDoesNotChangeTheNextId)
     EXPECT_EQ(next, first);
 }
 
+TEST(LoadFuzz, DuplicateDirectoryNameLeavesNoEntities)
+{
+    ecs::WorldConfig config{};
+    config.thread_count = 1;
+    config.max_entities = 4096;
+    ecs::World source{config};
+    ASSERT_EQ(source.register_component<P>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_component<Q>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_component<G>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.build(), ecs::EStatus::Ok);
+
+    for (int i = 0; i < 40; ++i)
+    {
+        const ecs::Entity entity = source.create();
+        ASSERT_EQ(source.add<P>(entity, {i, 1.5f}), ecs::EStatus::Ok);
+    }
+
+    const auto saved = source.save();
+    ASSERT_TRUE(saved.has_value());
+    ASSERT_GT(saved.value().size(), 54u);
+    std::vector<std::byte> patched = saved.value();
+    ASSERT_EQ(static_cast<unsigned>(patched[54]), 0x50u);
+    patched[54] = std::byte{0x51};
+
+    auto check = [&](ecs::ELoadMode mode, bool prefill)
+    {
+        ecs::World world{config};
+        ASSERT_EQ(world.register_component<P>(), ecs::EStatus::Ok);
+        ASSERT_EQ(world.register_component<Q>(), ecs::EStatus::Ok);
+        ASSERT_EQ(world.register_component<G>(), ecs::EStatus::Ok);
+        ASSERT_EQ(world.register_relation<L>(), ecs::EStatus::Ok);
+        ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+        ecs::World twin{config};
+        ASSERT_EQ(twin.register_component<P>(), ecs::EStatus::Ok);
+        ASSERT_EQ(twin.register_component<Q>(), ecs::EStatus::Ok);
+        ASSERT_EQ(twin.register_component<G>(), ecs::EStatus::Ok);
+        ASSERT_EQ(twin.register_relation<L>(), ecs::EStatus::Ok);
+        ASSERT_EQ(twin.build(), ecs::EStatus::Ok);
+
+        if (prefill)
+        {
+            ASSERT_FALSE(world.create().is_null());
+            ASSERT_FALSE(twin.create().is_null());
+        }
+
+        const std::uint64_t hash = world.state_hash();
+        const ecs::EntityIndex living = world.living_count();
+        EXPECT_EQ(world.load(patched, mode), ecs::EStatus::CorruptData);
+        EXPECT_EQ(world.state_hash(), hash);
+        EXPECT_EQ(world.living_count(), living);
+        const ecs::Entity next = world.create();
+        const ecs::Entity twin_next = twin.create();
+        EXPECT_EQ(next.index, twin_next.index);
+        EXPECT_EQ(next.generation, twin_next.generation);
+    };
+
+    check(ecs::ELoadMode::RestoreIds, false);
+    check(ecs::ELoadMode::Append, false);
+    check(ecs::ELoadMode::RestoreIds, true);
+    check(ecs::ELoadMode::Append, true);
+}
+
 TEST(LoadScale, IndexedLoadStaysNearLinear)
 {
     const int sizes[] = {10000, 100000, 1000000};

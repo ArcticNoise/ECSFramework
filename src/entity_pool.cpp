@@ -189,6 +189,26 @@ namespace ecs::detail
         next_index_ = next;
     }
 
+    EntityPool::Image EntityPool::capture() const
+    {
+        Image image;
+        image.next_index = next_index_;
+        image.living_count = living_count_;
+        image.generations = generations_;
+        image.occupied = occupied_;
+        image.free_list = free_list_;
+        return image;
+    }
+
+    void EntityPool::restore(const Image& image)
+    {
+        next_index_ = image.next_index;
+        living_count_ = image.living_count;
+        generations_ = image.generations;
+        occupied_ = image.occupied;
+        free_list_ = image.free_list;
+    }
+
     void EntityPool::set_free_list(const EntityIndex* indices, std::uint32_t count)
     {
         free_list_.clear();

@@ -186,35 +186,67 @@ namespace ecs::detail
         }
     }
 
-    void RelationStore::grow(Type& type, EntityIndex index)
+    const RelationStore::Bucket* RelationStore::Spine::find(EntityIndex index) const
     {
-        if (type.outgoing.size() <= index)
+        const auto it = buckets.find(index);
+
+        if (it == buckets.end())
         {
-            type.outgoing.resize(static_cast<std::size_t>(index) + 1);
-            type.incoming.resize(static_cast<std::size_t>(index) + 1);
+            return nullptr;
         }
+
+        return &it->second;
+    }
+
+    RelationStore::Bucket* RelationStore::Spine::find_mut(EntityIndex index)
+    {
+        const auto it = buckets.find(index);
+
+        if (it == buckets.end())
+        {
+            return nullptr;
+        }
+
+        return &it->second;
+    }
+
+    RelationStore::Bucket& RelationStore::Spine::ensure(EntityIndex index)
+    {
+        return buckets[index];
+    }
+
+    void RelationStore::Spine::drop_if_empty(EntityIndex index)
+    {
+        const auto it = buckets.find(index);
+
+        if (it == buckets.end() || !it->second.links.empty())
+        {
+            return;
+        }
+
+        buckets.erase(it);
     }
 
     int RelationStore::find_out(const Type& type, Entity source, Entity target) const
     {
-        if (source.index >= type.outgoing.size())
+        const Bucket* bucket = type.outgoing.find(source.index);
+
+        if (bucket == nullptr)
         {
             return -1;
         }
 
-        const Bucket& bucket = type.outgoing[source.index];
-
-        if (bucket.map_index.empty())
+        if (bucket->map_index.empty())
         {
             return -1;
         }
 
-        const std::uint32_t mask = static_cast<std::uint32_t>(bucket.map_index.size() - 1);
+        const std::uint32_t mask = static_cast<std::uint32_t>(bucket->map_index.size() - 1);
         std::uint32_t cursor = (target.index * 0x9E3779B1u) & mask;
 
-        for (std::size_t step = 0; step < bucket.map_index.size(); ++step)
+        for (std::size_t step = 0; step < bucket->map_index.size(); ++step)
         {
-            const std::uint32_t key = bucket.map_index[cursor];
+            const std::uint32_t key = bucket->map_index[cursor];
 
             if (key == Bucket::kEmpty)
             {
@@ -223,10 +255,10 @@ namespace ecs::detail
 
             if (key == target.index)
             {
-                const std::uint32_t slot = bucket.map_slot[cursor];
+                const std::uint32_t slot = bucket->map_slot[cursor];
 
-                if (slot < bucket.links.size() && bucket.links[slot].index == target.index &&
-                    bucket.links[slot].generation == target.generation)
+                if (slot < bucket->links.size() && bucket->links[slot].index == target.index &&
+                    bucket->links[slot].generation == target.generation)
                 {
                     return static_cast<int>(slot);
                 }
@@ -369,17 +401,20 @@ namespace ecs::detail
         }
     }
 
-    void RelationStore::swap_pop(std::vector<Link>& bucket,
-                                 std::uint32_t slot,
-                                 std::vector<Bucket>& mirror)
+    void RelationStore::swap_pop(std::vector<Link>& bucket, std::uint32_t slot, Spine& mirror)
     {
         const std::uint32_t last = static_cast<std::uint32_t>(bucket.size() - 1);
 
         if (slot != last)
         {
             bucket[slot] = bucket[last];
-            Link& moved = bucket[slot];
-            mirror[moved.index].links[moved.mirror].mirror = slot;
+            const Link moved = bucket[slot];
+            Bucket* other = mirror.find_mut(moved.index);
+
+            if (other != nullptr && moved.mirror < other->links.size())
+            {
+                other->links[moved.mirror].mirror = slot;
+            }
         }
 
         bucket.pop_back();
@@ -387,22 +422,50 @@ namespace ecs::detail
 
     void RelationStore::erase_out_slot(Type& type, EntityIndex source, std::uint32_t slot)
     {
-        Bucket& bucket = type.outgoing[source];
-        const Link gone = bucket.links[slot];
-        clear_slot(bucket, gone.index);
-        swap_pop(type.incoming[gone.index].links, gone.mirror, type.outgoing);
-        std::vector<Link>& links = type.outgoing[source].links;
+        Bucket* bucket = type.outgoing.find_mut(source);
+
+        if (bucket == nullptr || slot >= bucket->links.size())
+        {
+            return;
+        }
+
+        const Link gone = bucket->links[slot];
+        clear_slot(*bucket, gone.index);
+        Bucket* incoming = type.incoming.find_mut(gone.index);
+
+        if (incoming != nullptr && gone.mirror < incoming->links.size())
+        {
+            swap_pop(incoming->links, gone.mirror, type.outgoing);
+        }
+
+        bucket = type.outgoing.find_mut(source);
+
+        if (bucket == nullptr || slot >= bucket->links.size())
+        {
+            type.incoming.drop_if_empty(gone.index);
+            return;
+        }
+
+        std::vector<Link>& links = bucket->links;
         const std::uint32_t last = static_cast<std::uint32_t>(links.size() - 1);
 
         if (slot != last)
         {
             links[slot] = links[last];
             const Link moved = links[slot];
-            type.incoming[moved.index].links[moved.mirror].mirror = slot;
-            retarget(type.outgoing[source], moved.index, slot);
+            Bucket* moved_in = type.incoming.find_mut(moved.index);
+
+            if (moved_in != nullptr && moved.mirror < moved_in->links.size())
+            {
+                moved_in->links[moved.mirror].mirror = slot;
+            }
+
+            retarget(*bucket, moved.index, slot);
         }
 
         links.pop_back();
+        type.outgoing.drop_if_empty(source);
+        type.incoming.drop_if_empty(gone.index);
     }
 
     void RelationStore::note_added(Type& type, Entity source, Entity target)
@@ -436,8 +499,6 @@ namespace ecs::detail
         }
 
         Type& type = types_[id];
-        grow(type, source.index);
-        grow(type, target.index);
 
         if (find_out(type, source, target) >= 0)
         {
@@ -445,9 +506,11 @@ namespace ecs::detail
             return outcome;
         }
 
-        if (exclusive_at(id) && source.index < type.outgoing.size())
+        if (exclusive_at(id))
         {
-            std::vector<Link> previous = type.outgoing[source.index].links;
+            const Bucket* existing = type.outgoing.find(source.index);
+            std::vector<Link> previous =
+                existing != nullptr ? existing->links : std::vector<Link>{};
 
             for (const Link& link : previous)
             {
@@ -467,14 +530,13 @@ namespace ecs::detail
             }
         }
 
-        const std::uint32_t out_slot =
-            static_cast<std::uint32_t>(type.outgoing[source.index].links.size());
-        const std::uint32_t in_slot =
-            static_cast<std::uint32_t>(type.incoming[target.index].links.size());
-        type.outgoing[source.index].links.push_back(Link{target.index, target.generation, in_slot});
-        type.incoming[target.index].links.push_back(
-            Link{source.index, source.generation, out_slot});
-        note_slot(type.outgoing[source.index], target.index, out_slot);
+        Bucket& out_bucket = type.outgoing.ensure(source.index);
+        Bucket& in_bucket = type.incoming.ensure(target.index);
+        const std::uint32_t out_slot = static_cast<std::uint32_t>(out_bucket.links.size());
+        const std::uint32_t in_slot = static_cast<std::uint32_t>(in_bucket.links.size());
+        out_bucket.links.push_back(Link{target.index, target.generation, in_slot});
+        in_bucket.links.push_back(Link{source.index, source.generation, out_slot});
+        note_slot(out_bucket, target.index, out_slot);
 
         if (outcome.replaced)
         {
@@ -520,12 +582,15 @@ namespace ecs::detail
 
     Entity RelationStore::first_target(std::uint16_t id, Entity source) const
     {
-        if (id >= types_.size() || source.index >= types_[id].outgoing.size())
+        const Bucket* bucket =
+            id < types_.size() ? types_[id].outgoing.find(source.index) : nullptr;
+
+        if (bucket == nullptr)
         {
             return kNullEntity;
         }
 
-        const std::vector<Link>& links = types_[id].outgoing[source.index].links;
+        const std::vector<Link>& links = bucket->links;
 
         if (links.empty())
         {
@@ -551,9 +616,9 @@ namespace ecs::detail
 
         for (const Type& type : types_)
         {
-            for (const Bucket& bucket : type.outgoing)
+            for (const auto& entry : type.outgoing.buckets)
             {
-                n += bucket.links.size();
+                n += entry.second.links.size();
             }
         }
 
@@ -576,9 +641,9 @@ namespace ecs::detail
 
         const Type& type = types_[id];
 
-        for (EntityIndex index = 0; index < type.outgoing.size(); ++index)
+        for (const auto& entry : type.outgoing.buckets)
         {
-            std::vector<Link> links = type.outgoing[index].links;
+            std::vector<Link> links = entry.second.links;
             std::sort(links.begin(),
                       links.end(),
                       [](const Link& a, const Link& b)
@@ -588,7 +653,14 @@ namespace ecs::detail
 
             for (const Link& link : links)
             {
-                const Link& back = type.incoming[link.index].links[link.mirror];
+                const Bucket* incoming = type.incoming.find(link.index);
+
+                if (incoming == nullptr || link.mirror >= incoming->links.size())
+                {
+                    continue;
+                }
+
+                const Link& back = incoming->links[link.mirror];
                 fn(user, Entity{back.index, back.generation}, Entity{link.index, link.generation});
             }
         }
@@ -599,12 +671,15 @@ namespace ecs::detail
                                   void* user,
                                   void (*fn)(void*, Entity)) const
     {
-        if (id >= types_.size() || fn == nullptr || source.index >= types_[id].outgoing.size())
+        const Bucket* bucket =
+            id < types_.size() ? types_[id].outgoing.find(source.index) : nullptr;
+
+        if (id >= types_.size() || fn == nullptr || bucket == nullptr)
         {
             return;
         }
 
-        std::vector<Link> links = types_[id].outgoing[source.index].links;
+        std::vector<Link> links = bucket->links;
         std::sort(links.begin(),
                   links.end(),
                   [](const Link& a, const Link& b)
@@ -623,12 +698,15 @@ namespace ecs::detail
                                 void* user,
                                 void (*fn)(void*, Entity)) const
     {
-        if (id >= types_.size() || fn == nullptr || target.index >= types_[id].incoming.size())
+        const Bucket* bucket =
+            id < types_.size() ? types_[id].incoming.find(target.index) : nullptr;
+
+        if (id >= types_.size() || fn == nullptr || bucket == nullptr)
         {
             return;
         }
 
-        std::vector<Link> links = types_[id].incoming[target.index].links;
+        std::vector<Link> links = bucket->links;
         std::sort(links.begin(),
                   links.end(),
                   [](const Link& a, const Link& b)
@@ -736,9 +814,9 @@ namespace ecs::detail
         {
             const Type& type = types_[id];
 
-            for (EntityIndex index = 0; index < type.outgoing.size(); ++index)
+            for (const auto& entry : type.outgoing.buckets)
             {
-                std::vector<Link> links = type.outgoing[index].links;
+                std::vector<Link> links = entry.second.links;
                 std::sort(links.begin(),
                           links.end(),
                           [](const Link& a, const Link& b)
@@ -749,7 +827,14 @@ namespace ecs::detail
 
                 for (const Link& link : links)
                 {
-                    const Link& back = type.incoming[link.index].links[link.mirror];
+                    const Bucket* incoming = type.incoming.find(link.index);
+
+                    if (incoming == nullptr || link.mirror >= incoming->links.size())
+                    {
+                        continue;
+                    }
+
+                    const Link& back = incoming->links[link.mirror];
                     fn(user,
                        id,
                        Entity{back.index, back.generation},
@@ -765,13 +850,14 @@ namespace ecs::detail
 
         for (const Type& type : types_)
         {
-            if (type.cleanup != ERelationCleanup::DestroySource ||
-                target.index >= type.incoming.size())
+            const Bucket* incoming = type.incoming.find(target.index);
+
+            if (type.cleanup != ERelationCleanup::DestroySource || incoming == nullptr)
             {
                 continue;
             }
 
-            std::vector<Link> links = type.incoming[target.index].links;
+            std::vector<Link> links = incoming->links;
             std::sort(links.begin(),
                       links.end(),
                       [](const Link& a, const Link& b)
@@ -799,9 +885,11 @@ namespace ecs::detail
         {
             const Type& type = types_[id];
 
-            if (entity.index < type.outgoing.size())
+            const Bucket* outgoing = type.outgoing.find(entity.index);
+
+            if (outgoing != nullptr)
             {
-                std::vector<Link> links = type.outgoing[entity.index].links;
+                std::vector<Link> links = outgoing->links;
                 std::sort(links.begin(),
                           links.end(),
                           [](const Link& a, const Link& b)
@@ -820,12 +908,14 @@ namespace ecs::detail
                 }
             }
 
-            if (entity.index >= type.incoming.size())
+            const Bucket* incoming = type.incoming.find(entity.index);
+
+            if (incoming == nullptr)
             {
                 continue;
             }
 
-            std::vector<Link> links = type.incoming[entity.index].links;
+            std::vector<Link> links = incoming->links;
             std::sort(links.begin(),
                       links.end(),
                       [](const Link& a, const Link& b)

@@ -813,6 +813,11 @@ namespace ecs
         }
 
         void fire_relation(EObserverKind kind, const void* type_key, Entity source, Entity target);
+        void invoke_relation(EObserverKind kind,
+                             const void* type_key,
+                             Entity source,
+                             Entity target);
+        void drain_relation_events();
 
         [[nodiscard]] bool is_one_frame(ComponentTypeId type) const
         {
@@ -931,8 +936,18 @@ namespace ecs
         bool in_update_ = false;
         bool draining_ = false;
         bool stripping_ = false;
-        std::uint32_t relation_fire_depth_ = 0;
-        bool relation_fire_overflow_ = false;
+        struct RelationEvent
+        {
+            EObserverKind kind = EObserverKind::Added;
+            const void* type_key = nullptr;
+            Entity source{};
+            Entity target{};
+        };
+
+        std::vector<RelationEvent> relation_queue_;
+        bool relation_draining_ = false;
+        bool relation_overflow_ = false;
+        std::uint32_t relation_fired_ = 0;
         std::unique_ptr<detail::RelationStore> relations_;
         std::unique_ptr<detail::PrefabStore> prefabs_;
 

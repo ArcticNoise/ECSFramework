@@ -538,6 +538,45 @@ TEST(Relations, CrossWorldMutationIsRejected)
     EXPECT_EQ(links, 1);
 }
 
+TEST(Relations, DeepRelationObserversDoNotGrowTheStack)
+{
+    ecs::World world = make_world();
+    constexpr int count = 40000;
+    std::vector<ecs::Entity> targets;
+    targets.reserve(static_cast<std::size_t>(count));
+
+    for (int i = 0; i < count; ++i)
+    {
+        targets.push_back(world.create());
+    }
+
+    const ecs::Entity source = world.create();
+    int depth = 0;
+    ASSERT_TRUE(world
+                    .observer<ecs::OnRelationAdded<Likes>>(
+                        [&](ecs::Entity from, ecs::Entity)
+                        {
+                            if (depth + 1 < count)
+                            {
+                                const int next = ++depth;
+                                EXPECT_EQ(world.add_relation<Likes>(
+                                              from,
+                                              targets[static_cast<std::size_t>(next)]),
+                                          ecs::EStatus::Ok);
+                            }
+                        })
+                    .has_value());
+    EXPECT_EQ(world.add_relation<Likes>(source, targets.front()), ecs::EStatus::Ok);
+    EXPECT_EQ(depth, count - 1);
+    int seen = 0;
+    world.each_relation_from<Likes>(source,
+                                    [&](ecs::Entity)
+                                    {
+                                        ++seen;
+                                    });
+    EXPECT_EQ(seen, count);
+}
+
 TEST(Relations, SelfLinkIsReportedByBothWalks)
 {
     ecs::World world = make_world();
