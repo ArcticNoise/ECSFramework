@@ -6,7 +6,8 @@
 #include <ecs/Entity.hpp>
 
 #include <cstdint>
-#include <map>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace ecs::detail
@@ -112,12 +113,50 @@ namespace ecs::detail
 
         struct Spine
         {
-            std::map<EntityIndex, Bucket> buckets;
+            static constexpr std::uint32_t kShift = 6;
+            static constexpr std::uint32_t kPage = 1u << kShift;
+            static constexpr std::uint32_t kMask = kPage - 1u;
+
+            struct Page
+            {
+                std::uint32_t slot[kPage] = {};
+            };
+
+            std::vector<std::unique_ptr<Page>> pages;
+            std::vector<Bucket> buckets;
+            std::vector<EntityIndex> owners;
 
             [[nodiscard]] const Bucket* find(EntityIndex index) const;
             [[nodiscard]] Bucket* find_mut(EntityIndex index);
             Bucket& ensure(EntityIndex index);
             void drop_if_empty(EntityIndex index);
+
+            template <typename Fn>
+            void for_each(Fn&& fn) const
+            {
+                for (std::size_t page = 0; page < pages.size(); ++page)
+                {
+                    const Page* node = pages[page].get();
+
+                    if (node == nullptr)
+                    {
+                        continue;
+                    }
+
+                    for (std::uint32_t slot = 0; slot < kPage; ++slot)
+                    {
+                        const std::uint32_t id = node->slot[slot];
+
+                        if (id == 0)
+                        {
+                            continue;
+                        }
+
+                        const auto index = static_cast<EntityIndex>((page << kShift) | slot);
+                        fn(index, buckets[id - 1]);
+                    }
+                }
+            }
         };
 
         struct Type

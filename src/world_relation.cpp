@@ -509,7 +509,7 @@ namespace ecs
 
         relation_queue_.push_back(RelationEvent{kind, type_key, source, target});
 
-        if (!relation_draining_)
+        if (!relation_draining_ && !hold_relation_observers_)
         {
             drain_relation_events();
         }

@@ -947,6 +947,7 @@ namespace ecs
         std::vector<RelationEvent> relation_queue_;
         bool relation_draining_ = false;
         bool relation_overflow_ = false;
+        bool hold_relation_observers_ = false;
         std::uint32_t relation_fired_ = 0;
         std::unique_ptr<detail::RelationStore> relations_;
         std::unique_ptr<detail::PrefabStore> prefabs_;

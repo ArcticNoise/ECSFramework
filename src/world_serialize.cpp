@@ -846,6 +846,7 @@ namespace ecs
         }
 
         std::vector<SingRec> singletons;
+        std::vector<std::uint8_t> seen_singleton(directory.size(), 0);
 
         for (std::uint32_t i = 0; i < singleton_count; ++i)
         {
@@ -873,6 +874,14 @@ namespace ecs
                 note_status(EStatus::InvalidComponent, "InvalidComponent");
                 return EStatus::InvalidComponent;
             }
+
+            if (seen_singleton[record.dir] != 0)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            seen_singleton[record.dir] = 1;
 
             const auto info = impl_->components_.type_at(directory[record.dir].id);
             const EStatus decoded_status =
@@ -1333,19 +1342,35 @@ namespace ecs
             Entity target{};
         };
         std::vector<Linked> linked;
+        ++impl_->defer_observer_drain_;
+        impl_->hold_relation_observers_ = true;
+        const auto discard_observers = [&]()
+        {
+            impl_->events_.clear();
+            impl_->event_data_.clear();
+            impl_->modified_.clear();
+            impl_->relation_queue_.clear();
+            impl_->relation_overflow_ = false;
+            impl_->hold_relation_observers_ = false;
+
+            if (impl_->defer_observer_drain_ > 0)
+            {
+                --impl_->defer_observer_drain_;
+            }
+        };
         const auto rollback = [&]()
         {
-            if (impl_->relations_ != nullptr)
+            for (std::size_t i = linked.size(); i-- > 0;)
             {
-                for (const Linked& item : linked)
-                {
-                    static_cast<void>(
-                        impl_->relations_->remove(item.relation, item.source, item.target));
-                }
+                const Linked& item = linked[i];
+                static_cast<void>(
+                    impl_->relations_->remove(item.relation, item.source, item.target));
             }
 
-            for (const PreviousSingleton& previous : previous_singletons)
+            for (std::size_t i = previous_singletons.size(); i-- > 0;)
             {
+                const PreviousSingleton& previous = previous_singletons[i];
+
                 if (previous.present)
                 {
                     static_cast<void>(apply_set_singleton(
@@ -1359,8 +1384,10 @@ namespace ecs
                 }
             }
 
-            for (Entity entity : placed)
+            for (std::size_t i = placed.size(); i-- > 0;)
             {
+                const Entity entity = placed[i];
+
                 if (entity.index < impl_->locations_.size())
                 {
                     impl_->detach(entity);
@@ -1369,17 +1396,22 @@ namespace ecs
 
             impl_->pool_.restore(pool_image);
 
+            for (std::size_t i = imported_prefabs.size(); i-- > 0;)
+            {
+                if (made_prefabs)
+                {
+                    break;
+                }
+
+                static_cast<void>(destroy_prefab(imported_prefabs[i]));
+            }
+
             if (made_prefabs)
             {
                 impl_->prefabs_.reset();
             }
-            else
-            {
-                for (PrefabId id : imported_prefabs)
-                {
-                    static_cast<void>(destroy_prefab(id));
-                }
-            }
+
+            discard_observers();
         };
 
         if (!prefabs.empty() && impl_->prefabs_ == nullptr)
@@ -1552,7 +1584,33 @@ namespace ecs
             linked.push_back(Linked{record.relation, source, target});
         }
 
-        note_status(EStatus::Ok, "");
-        return EStatus::Ok;
+        if (impl_->defer_observer_drain_ > 0)
+        {
+            --impl_->defer_observer_drain_;
+        }
+
+        EStatus observers = drain_observers();
+        impl_->hold_relation_observers_ = false;
+        impl_->drain_relation_events();
+
+        if (impl_->relation_overflow_)
+        {
+            impl_->relation_overflow_ = false;
+
+            if (observers == EStatus::Ok)
+            {
+                observers = EStatus::Internal;
+            }
+        }
+
+        const EStatus after = drain_observers();
+
+        if (observers == EStatus::Ok)
+        {
+            observers = after;
+        }
+
+        note_status(observers, observers == EStatus::Ok ? "" : "load");
+        return observers;
     }
 } // namespace ecs

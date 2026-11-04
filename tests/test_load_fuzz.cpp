@@ -1,3 +1,5 @@
+#include <ecs/OnAdded.hpp>
+#include <ecs/OnRelationAdded.hpp>
 #include <ecs/World.hpp>
 #include <ecs/WorldConfig.hpp>
 #include <ecs/macros.hpp>
@@ -67,6 +69,12 @@ struct C
 {
 };
 ECS_RELATION_CHILD(C);
+
+struct Z
+{
+    int value;
+};
+ECS_COMPONENT(Z);
 
 namespace
 {
@@ -359,6 +367,148 @@ TEST(LoadFuzz, DuplicateDirectoryNameLeavesNoEntities)
     check(ecs::ELoadMode::Append, false);
     check(ecs::ELoadMode::RestoreIds, true);
     check(ecs::ELoadMode::Append, true);
+}
+
+TEST(LoadFuzz, RepeatedSingletonStaysAtThePreviousValue)
+{
+    ecs::WorldConfig config{};
+    config.thread_count = 1;
+    config.max_entities = 64;
+    ecs::World source{config};
+    ASSERT_EQ(source.register_component<G>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.build(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.set_singleton<G>({777}), ecs::EStatus::Ok);
+    const auto saved = source.save();
+    ASSERT_TRUE(saved.has_value());
+    ASSERT_GE(saved.value().size(), 10u);
+    ecs::World once{config};
+    ASSERT_EQ(once.register_component<G>(), ecs::EStatus::Ok);
+    ASSERT_EQ(once.build(), ecs::EStatus::Ok);
+    EXPECT_EQ(once.load(saved.value()), ecs::EStatus::Ok);
+    ASSERT_NE(once.singleton<G>(), nullptr);
+    EXPECT_EQ(once.singleton<G>()->tick, 777);
+    std::vector<std::byte> patched = saved.value();
+    const std::uint32_t singleton_count = 2;
+    std::memcpy(patched.data() + 28, &singleton_count, sizeof(singleton_count));
+    const std::size_t record = 10;
+    ASSERT_GE(patched.size(), record);
+    std::vector<std::byte> extra(patched.end() - static_cast<std::ptrdiff_t>(record),
+                                 patched.end());
+    int second = 888;
+    std::memcpy(extra.data() + extra.size() - sizeof(second), &second, sizeof(second));
+    patched.insert(patched.end(), extra.begin(), extra.end());
+
+    ecs::World world{config};
+    ASSERT_EQ(world.register_component<G>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_singleton<G>({111}), ecs::EStatus::Ok);
+    const std::uint64_t hash = world.state_hash();
+    EXPECT_EQ(world.load(patched), ecs::EStatus::CorruptData);
+    EXPECT_EQ(world.state_hash(), hash);
+    ASSERT_NE(world.singleton<G>(), nullptr);
+    EXPECT_EQ(world.singleton<G>()->tick, 111);
+}
+
+TEST(LoadFuzz, FailedLoadDoesNotRunObservers)
+{
+    ecs::WorldConfig config{};
+    config.thread_count = 1;
+    config.max_entities = 4;
+    ecs::World source{config};
+    ASSERT_EQ(source.register_component<P>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.build(), ecs::EStatus::Ok);
+    const ecs::Entity left = source.create();
+    const ecs::Entity right = source.create();
+    ASSERT_EQ(source.add<P>(left, {1, 1.f}), ecs::EStatus::Ok);
+    ASSERT_EQ(source.add<P>(right, {2, 1.f}), ecs::EStatus::Ok);
+    ASSERT_EQ(source.add_relation<L>(left, right), ecs::EStatus::Ok);
+    const auto saved = source.save();
+    ASSERT_TRUE(saved.has_value());
+
+    ecs::World world{config};
+    ASSERT_EQ(world.register_component<P>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<Z>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    ASSERT_FALSE(world.create().is_null());
+    ASSERT_FALSE(world.create().is_null());
+    const std::uint64_t hash = world.state_hash();
+    const ecs::EntityIndex living = world.living_count();
+    ASSERT_TRUE(world
+                    .observer<ecs::OnAdded<P>>(
+                        [&](ecs::Entity entity, const P&)
+                        {
+                            const ecs::Entity created = world.create();
+                            static_cast<void>(world.add<Z>(created, {1}));
+                            static_cast<void>(world.destroy(entity));
+                        })
+                    .has_value());
+    ASSERT_TRUE(world
+                    .observer<ecs::OnRelationAdded<L>>(
+                        [&](ecs::Entity, ecs::Entity target)
+                        {
+                            const ecs::Entity created = world.create();
+                            static_cast<void>(world.add<Z>(created, {2}));
+                            static_cast<void>(world.destroy(target));
+                        })
+                    .has_value());
+    ecs::World twin{config};
+    ASSERT_EQ(twin.register_component<P>(), ecs::EStatus::Ok);
+    ASSERT_EQ(twin.register_component<Z>(), ecs::EStatus::Ok);
+    ASSERT_EQ(twin.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(twin.build(), ecs::EStatus::Ok);
+    ASSERT_FALSE(twin.create().is_null());
+    ASSERT_FALSE(twin.create().is_null());
+    EXPECT_EQ(world.load(saved.value(), ecs::ELoadMode::Append), ecs::EStatus::CapacityExceeded);
+    EXPECT_EQ(world.state_hash(), hash);
+    EXPECT_EQ(world.living_count(), living);
+    EXPECT_EQ(world.query<Z>().count(), 0u);
+    const ecs::Entity next = world.create();
+    const ecs::Entity twin_next = twin.create();
+    EXPECT_EQ(next.index, twin_next.index);
+    EXPECT_EQ(next.generation, twin_next.generation);
+    EXPECT_EQ(world.query<Z>().count(), 0u);
+}
+
+TEST(LoadFuzz, SuccessfulLoadFiresRelationObserversAfterCommit)
+{
+    ecs::WorldConfig config{};
+    config.thread_count = 1;
+    ecs::World source{config};
+    ASSERT_EQ(source.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_component<Z>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.build(), ecs::EStatus::Ok);
+    const ecs::Entity left = source.create();
+    const ecs::Entity right = source.create();
+    ASSERT_EQ(source.add_relation<L>(left, right), ecs::EStatus::Ok);
+    const auto saved = source.save();
+    ASSERT_TRUE(saved.has_value());
+    ecs::World world{config};
+    ASSERT_EQ(world.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<Z>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    int fired = 0;
+    ASSERT_TRUE(world
+                    .observer<ecs::OnRelationAdded<L>>(
+                        [&](ecs::Entity, ecs::Entity)
+                        {
+                            ++fired;
+                            const ecs::Entity created = world.create();
+                            ASSERT_EQ(world.add<Z>(created, {3}), ecs::EStatus::Ok);
+                        })
+                    .has_value());
+    EXPECT_EQ(world.load(saved.value()), ecs::EStatus::Ok);
+    EXPECT_EQ(fired, 1);
+    EXPECT_EQ(world.query<Z>().count(), 1u);
+    int alive_rows = 0;
+    world.query<Z>().each(
+        [&](ecs::Entity entity, const Z&)
+        {
+            ++alive_rows;
+            EXPECT_TRUE(world.alive(entity));
+        });
+    EXPECT_EQ(alive_rows, 1);
 }
 
 TEST(LoadScale, IndexedLoadStaysNearLinear)
