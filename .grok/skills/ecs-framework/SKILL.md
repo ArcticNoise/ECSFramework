@@ -153,6 +153,34 @@ world.query<ecs::Changed<const Position>>().each([](const Position& p) { /* */ }
 
 `observer` returns `Result<ObserverId>` (`kNullObserver` is index 0). `remove_observer` is `NotFound` for a null, unknown, or stale id. During a drain, removal is immediate and the snapshot of `(index, generation)` skips an id removed before its turn. Inside `update`, removal and `set_system_enabled` apply after the wave joins, in `SystemId` order, before playback. A disabled system does not run and does not rebuild the schedule. `Changed` is set by mutable access of an existing component, not by the add. `Added` is set by the structural add. Both are one bit per row. The bytes are owned by that `World`'s archetype store, one page per chunk, not inside `chunk_bytes` and not in a process-global table. A type is tracked from `build()` when the program instantiates `Changed<T>` or `Added<T>`. A resolved query after `build()` tracks a missed type immediately when no system is running. Inside `update`, the system queues that request and the wave applies it after the systems join, so marks for that type start on the next wave. The interest list of type keys is process-wide, written at instantiation and only read by `build()`. Writes and adds before tracking starts are not reconstructed. An untracked type skips bit fills and move-time bit copies. The flag is checked once per structural call or once per archetype fill, not per row. A query that does not use `Changed` or `Added` does not test marks inside the row loop. A swap-remove of a tracked column moves the surviving row's bit into the hole and clears the vacated index. An archetype move and a OneFrame range strip copy a tracked bit with the column. Both clear once after a successful `update`, on the caller after the wave joins, not per system. Threads that own different `World`s do not share those pages. Inside one `World`, one wave still has a single writer per component, so a column's bits have one writer. There is no atomic on the mark bytes. `each` may omit `Entity`. `ctx.each` maps `T*` to `Optional<T>`.
 
+## Relations, save/load, prefabs
+
+```cpp
+ECS_RELATION(Likes);
+ECS_RELATION_CHILD(ChildOf);
+world.register_relation<ChildOf>();
+world.add_relation<ChildOf>(child, parent);
+world.each_relation_to<ChildOf>(parent, [](ecs::Entity child) {});
+```
+
+`ECS_RELATION` uses `ERelationCleanup::RemoveLink`. `ECS_RELATION_CHILD` is exclusive and `DestroySource`: destroying the target destroys each source on a heap worklist, and a cycle does not loop. `has` / `add` / `remove` find the source bucket slot in expected O(1) (open-addressed target index to slot, sized to that entity's degree). Erase is swap-remove, O(1) once the slot is known. Adding N targets on one source is O(N). A fan-out, a hub, or a chain of N is O(N log N) and does not recurse on the C stack. Nested relation callbacks are a FIFO queue drained breadth-first. The outermost call returns after the drain. A callback still runs if an earlier callback destroyed one of its endpoints; check `alive` before using it. The 1'000'000 ceiling counts those callbacks. Overflow returns `Internal` from the outermost caller, and destroy still removes the entity. A large fan-out with no observer storm returns `Ok`. Bucket lookup is O(1) through a sparse page. The page object is released when its last link is removed. The page index is kept, so one add and remove at an index already used stays O(1). Re-adding a pair whose source or target is in that destroy set returns `InvalidEntity`. A self-link shows up in both `each_relation_from` and `each_relation_to`. `each_relation_added<R>` / `each_relation_changed<R>` are the change filters. `query<Added<R>>` stays an archetype query and does not walk pairs. Inside `update`, relation edits are deferred like `add`. A system must not mutate another world's relations.
+
+```cpp
+auto blob = world.save();
+loaded.load(blob.value());                         // ELoadMode::RestoreIds
+loaded.load(blob.value(), ecs::ELoadMode::Append); // new ids, relations remapped
+```
+
+Pass `ComponentSerializer` to `set_serializer<T>` when the bytes are not raw `sizeof(T)`. Corrupt input returns `EStatus::CorruptData` or `InvalidComponent`. Counts are bounded by the unread bytes before allocation. Prefab indices stop at 2^20 on both `create_prefab` (`CapacityExceeded`) and `load`, so a save cannot contain an index load will reject. A failed `load` does not change the pool: the next `create()` id matches the pre-load id, and `state_hash()` is unchanged. `load` pauses the active command buffer, so calling it from a system applies immediately. Observers do not run until the load succeeds. A failure truncates the queued callbacks back to the size they had when that `load` started, so a nested `load` does not drop the outer drain. A repeated singleton record is `CorruptData`. Load maps entities by index, not by a linear scan.
+
+```cpp
+ecs::PrefabId root = world.create_prefab();
+world.prefab_set<Position>(root, position);
+ecs::Entity copy = world.instantiate(root);
+```
+
+`prefab_add_node` grows the graph. `prefab_relate<R>` links two nodes in that graph. `instantiate_n` writes one entity per copy. `ctx.instantiate` inside `update` is deferred. Destroying a `ChildOf` parent destroys the instantiated children.
+
 ## Determinism
 
 Same public API call sequence, same registered names, same `WorldConfig` except `thread_count`, same `dt` sequence → bit-identical simulation. `thread_count` 1 vs N must not change that.

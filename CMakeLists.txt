@@ -16,6 +16,7 @@ option(ECS_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(ECS_BUILD_SHARED "Build shared library" OFF)
 option(ECS_BUILD_CODEGEN "Build codegen tool" ${PROJECT_IS_TOP_LEVEL})
 option(ECS_BUILD_BENCH "Build the ecs_bench executable" ${PROJECT_IS_TOP_LEVEL})
+option(ECS_BENCH_FEATURES "Time relation, prefab, and save cases in ecs_bench" OFF)
 
 if(ECS_BUILD_SHARED)
     set(ECS_LIB_TYPE SHARED)
@@ -29,7 +30,12 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/command_buffer.cpp
     src/component_registry.cpp
     src/entity_pool.cpp
+    src/prefab_store.cpp
+    src/relation_store.cpp
+    src/world_prefab.cpp
     src/scheduler.cpp
+    src/world_relation.cpp
+    src/world_serialize.cpp
     src/thread_pool.cpp
     src/world.cpp
     src/world_component.cpp
@@ -72,6 +78,10 @@ endif()
 if(ECS_BUILD_BENCH)
     add_executable(ecs_bench bench/main.cpp)
     target_link_libraries(ecs_bench PRIVATE ECSFramework)
+
+    if(ECS_BENCH_FEATURES)
+        target_compile_definitions(ecs_bench PRIVATE ECS_BENCH_FEATURES=1)
+    endif()
 
     if(MSVC)
         target_compile_options(ecs_bench PRIVATE /W4 /WX /permissive- /Zc:preprocessor)

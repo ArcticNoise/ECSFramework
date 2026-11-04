@@ -4,9 +4,12 @@
 #include "command_buffer.hpp"
 #include "component_registry.hpp"
 #include "entity_pool.hpp"
+#include "prefab_store.hpp"
+#include "relation_store.hpp"
 #include "scheduler.hpp"
 #include "thread_pool.hpp"
 
+#include <ecs/ComponentSerializer.hpp>
 #include <ecs/EComponentFlags.hpp>
 #include <ecs/World.hpp>
 
@@ -809,6 +812,13 @@ namespace ecs
             }
         }
 
+        void fire_relation(EObserverKind kind, const void* type_key, Entity source, Entity target);
+        void invoke_relation(EObserverKind kind,
+                             const void* type_key,
+                             Entity source,
+                             Entity target);
+        void drain_relation_events();
+
         [[nodiscard]] bool is_one_frame(ComponentTypeId type) const
         {
             if (type >= components_.type_count())
@@ -926,6 +936,29 @@ namespace ecs
         bool in_update_ = false;
         bool draining_ = false;
         bool stripping_ = false;
+        struct RelationEvent
+        {
+            EObserverKind kind = EObserverKind::Added;
+            const void* type_key = nullptr;
+            Entity source{};
+            Entity target{};
+        };
+
+        std::vector<RelationEvent> relation_queue_;
+        bool relation_draining_ = false;
+        bool relation_overflow_ = false;
+        bool hold_relation_observers_ = false;
+        std::uint32_t relation_fired_ = 0;
+        std::unique_ptr<detail::RelationStore> relations_;
+        std::unique_ptr<detail::PrefabStore> prefabs_;
+
+        struct SerializerEntry
+        {
+            const void* key = nullptr;
+            ComponentSerializer serializer{};
+        };
+
+        std::vector<SerializerEntry> serializers_;
 
         [[nodiscard]] std::uint32_t resolved_threads() const
         {

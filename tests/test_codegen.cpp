@@ -225,3 +225,31 @@ TEST(Codegen, DuplicateBasenamesAreRejected)
     EXPECT_NE(err.find(a), std::string::npos) << err;
     EXPECT_NE(err.find(b), std::string::npos) << err;
 }
+
+TEST(Codegen, RelationsRegisterAfterComponents)
+{
+    const std::filesystem::path tmp{ECS_CODEGEN_TMP_DIR};
+    std::error_code ec;
+    std::filesystem::create_directories(tmp, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    const std::filesystem::path header = tmp / "relations.hpp";
+    {
+        std::ofstream out(header, std::ios::binary);
+        ASSERT_TRUE(out.good());
+        out << "struct ZebraLink {};\nECS_RELATION(ZebraLink);\n";
+        out << "struct AppleLink {};\nECS_RELATION_CHILD(AppleLink);\n";
+        out << "struct Pos {};\nECS_COMPONENT(Pos);\n";
+    }
+
+    const std::filesystem::path generated = tmp / "relations_register.cpp";
+    ASSERT_EQ(run_codegen({header.string()}, generated), 0);
+    const std::string text = slurp(generated);
+    const std::string::size_type component = text.find("register_component<Pos>");
+    const std::string::size_type apple = text.find("register_relation<AppleLink>");
+    const std::string::size_type zebra = text.find("register_relation<ZebraLink>");
+    ASSERT_NE(component, std::string::npos);
+    ASSERT_NE(apple, std::string::npos);
+    ASSERT_NE(zebra, std::string::npos);
+    EXPECT_LT(component, apple);
+    EXPECT_LT(apple, zebra);
+}

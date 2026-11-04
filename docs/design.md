@@ -21,7 +21,7 @@ Standalone deterministic C++ ECS library, shipped as a CMake package. This file 
 - Reflection of arbitrary user structs beyond the component/system registry.
 - SIMD kernels inside the framework (chunk alignment is prepared for callers that vectorize their own systems).
 - Job-graph API beyond the system scheduler.
-- Hierarchical transforms, physics, or any domain simulation module.
+- Physics, or any domain simulation module. Entity-to-entity relationships are part of the framework (see Relationships). A transform hierarchy is not.
 
 ## Tech stack
 
@@ -156,6 +156,7 @@ enum class EStatus : std::uint8_t {
     IsSingleton,
     WorldNotBuilt,   // update() before bake, or register_* after the first successful build()
     Internal,
+    CorruptData, // blob magic, version, length, or encoding is not a readable world
 };
 
 template <typename T>
@@ -321,7 +322,7 @@ public:
 };
 ```
 
-`state_hash()` exists for tests and regression checks. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`.
+`state_hash()` exists for tests and regression checks. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`. Relation pairs are fed after singletons only when at least one pair exists: relation id ascending, then source `Entity`, then target `Entity`. A world that has never registered a relation, or has registered relations but stores no pairs, feeds no extra bytes. Prefab definitions are not part of the hash. Change-filter marks are not part of the hash.
 
 ## Queries
 
@@ -476,6 +477,156 @@ Outside `update()`, structural ops apply immediately and fire observers immediat
 
 Playback still runs every recorded command. `last_status()` / `last_error()` report the first command that did not return `Ok`. `last_error()` is the enumerator name (`"InvalidEntity"`). Example: `destroy(e)` then `add<Q>(e)` inside `each` both return `Ok` while deferred; after the flush `e` is dead, `Q` was not added, and `last_status()` is `InvalidEntity`.
 
+`add_relation` / `remove_relation` are recorded the same way as `add` / `remove`. Playback remaps pending entities on both ends. A relation command does not run until playback, so a later `destroy` in the same buffer still sees the pair and applies cleanup then. Relation observers run when the pair is applied, before the wave's component-observer drain. Structural calls made from a relation observer during `update` are recorded on the observer command buffer and play in that drain.
+
+## Relationships
+
+A relation is a pair `(source, R, target)`: both ends are entities, `R` is a trivially copyable and trivially destructible type. The pair is not an archetype column. `each`, component `add` / `remove`, and the OneFrame strip do not consult relation storage. The storage is allocated on the first `register_relation`. A world that never registers one keeps a null store.
+
+```cpp
+enum class ERelationCleanup : std::uint8_t {
+    RemoveLink = 0,    // destroying the target drops pairs that point at it
+    DestroySource = 1, // destroying the target destroys each source (ChildOf)
+};
+
+enum class ERelationFlags : std::uint8_t {
+    None = 0,
+    Exclusive = 1 << 0, // at most one target per source
+};
+
+template <typename T>
+struct RelationTraits {
+    static constexpr const char* name();
+    static constexpr ERelationCleanup cleanup();
+    static constexpr ERelationFlags flags();
+};
+```
+
+```cpp
+ECS_RELATION(Likes);       // RemoveLink, not exclusive
+ECS_RELATION_CHILD(ChildOf); // Exclusive and DestroySource
+ECS_RELATION_EX(Type, ecs::ERelationCleanup::RemoveLink, ecs::ERelationFlags::None);
+```
+
+The macro specializes `RelationTraits` and `static_assert`s trivial copy and destruction. It does not register the type.
+
+```cpp
+world.register_relation<ChildOf>(); // before build(); after build → WorldNotBuilt
+world.add_relation<ChildOf>(child, parent);
+world.remove_relation<ChildOf>(child, parent);
+bool linked = world.has_relation<ChildOf>(child, parent);
+Entity parent_of = world.relation_target<ChildOf>(child); // lowest target, or null
+world.each_relation<ChildOf>([](Entity source, Entity target) {});
+world.each_relation_to<ChildOf>(parent, [](Entity source) {});
+world.each_relation_from<ChildOf>(child, [](Entity target) {});
+```
+
+`register_relation` assigns dense ids at `build()` by sorting relation names lexicographically. Those ids are not `ComponentTypeId`s and do not shift component ids. Duplicate type or duplicate name → `DuplicateRegistration`. The name `"UNREGISTERED"` → `InvalidComponent`. Cap is 65535 types.
+
+Rules:
+
+- Both ends must be alive. Null or stale → `InvalidEntity`. A source may link to itself. `each_relation_from` and `each_relation_to` both report that pair: the target walk includes the source when source and target are the same entity.
+- Pairs and walks are ordered by `Entity` (`operator<`): source, then target. `each_relation_to` walks sources in that order. `relation_target` returns the first target, or `kNullEntity`.
+- A duplicate pair → `AlreadyExists`.
+- `Exclusive`: a second target replaces the first. The old pair is removed, then the new pair is inserted.
+- `add_relation` / `remove_relation` / the matching `SystemContext` methods defer inside `update` and inside `query().each`, like structural component edits. In-wave reads see the pre-wave graph. Two systems may record relation commands in one wave; playback merges buffers in `SystemId` order. Relation types are not scheduler accesses, so they add no conflict edge and no branch to component `add` / `remove`.
+- A running system that mutates relations on another `World` gets `AccessConflict` (`"<SystemName> cross-world"`) and does not write the other store. Reads (`has_relation`, `relation_target`, `each_relation*`) may read another world.
+
+Cleanup runs when `destroy` is applied (immediately, or when a deferred destroy plays). It runs even when the entity has no component `OnRemoved` observers.
+
+1. Build the destroy set with an explicit heap worklist, not C stack recursion. Membership in that set is O(1) in the entity index. Snapshot sources of each `DestroySource` relation whose target is the dying entity, ordered by relation id, then source `Entity`. The walk is depth-first. A cycle does not loop: an entity already in the set is skipped, then its pairs are still removed when that entity is finished.
+2. Remove every remaining pair that touches the entity, relation id ascending. Outgoing pairs (this entity is source) come before incoming pairs. Within a direction, the other end is `Entity` ascending. Each removal can fire `OnRelationRemoved`. `add_relation` whose source or target is in the destroy set returns `InvalidEntity` and does not insert, so an `OnRelationRemoved` callback cannot put the pair back. Destroy does not return before the unlink and the component removal have both finished.
+3. Then the existing component `OnRemoved` path runs, in the same depth-first order (dependents before the entity that reached them). The entity is still alive through relation callbacks and component `OnRemoved`. The generation bumps after those callbacks, as for component destroy.
+
+A direction stores a bucket only for an entity that currently has a link on that side. The entity index selects a page (64 slots) and then a slot in that page, both in O(1). A page is allocated on the first link in that range and released when its live-link count returns to zero. The page-index vector is kept, so the next add at an index already touched does not allocate or zero that index again. Empty page objects are not kept. Each bucket is a dense vector of links plus an open-addressed table from the other end's entity index to the slot. The table is sized to that entity's degree, not to the world. `has`, `add`, and `remove` find the bucket in O(1) and the link slot in expected O(1). Erase is swap-remove through the back-index, O(1) once the slot is known. Adding N targets on one source is O(N). Destroy sorts the pairs it will drop, so a fan-out, a hub, or a chain of N is O(N log N) for that snapshot and O(N) for the unlinks. The unlink uses the slot table; it does not scan the bucket. Iteration order is entity index, then `Entity` order inside the bucket. It does not follow hash order or pointer addresses.
+
+After step 2 the entity id is not stored on any pair. A recycled index does not see the previous generation's links.
+
+Observers:
+
+```cpp
+world.observer<OnRelationAdded<ChildOf>>([](Entity source, Entity target) {});
+world.observer<OnRelationRemoved<ChildOf>>([](Entity source, Entity target) {});
+world.observer<OnRelationModified<ChildOf>>([](Entity source, Entity target) {});
+```
+
+`OnRelationAdded` fires for a new pair. An exclusive replace fires `OnRelationRemoved` for the old target, then `OnRelationModified` for the new target (not a second `OnRelationAdded`). Callbacks run in `observer()` order, same as component observers, and may enqueue structural commands. They must not register systems. Re-adding a pair whose source or target is already in the destroy set fails with `InvalidEntity`. Nested relation callbacks are queued and drained on a heap loop, the same way component observers are, so the C stack does not grow with the callback chain. The queue is FIFO and the drain is breadth-first: a callback that adds another pair appends that callback, and it runs after the current batch, not inside the caller. A callback can therefore run after an earlier callback in the same drain destroyed one of its endpoints. The callback is still invoked. Observers check `alive` before using an endpoint. The outermost `add_relation`, `remove_relation`, or `destroy` returns only after that drain finishes. The 1'000'000 ceiling counts drained callbacks, not pairs removed. When it is hit, further callbacks are skipped and that outermost call returns `Internal`. A nested call does not clear that failure. Destroy still unlinks every pair and removes the entity before it returns, including when the result is `Internal`. A fan-out larger than 1'000'000 pairs and with no observer storm returns `Ok`.
+
+Changed / Added:
+
+Relation pairs are not archetype rows, so `query<Added<R>>` / `query<Changed<R>>` do not iterate them and the archetype mark bits are not allocated for `R`. The same interest list is used. Instantiating `Added<R>`, `Changed<R>`, `each_relation_added<R>`, or `each_relation_changed<R>` records interest. `build()` copies that onto the relation type. A later `each_relation_added<R>` / `each_relation_changed<R>` turns the flag on if `build()` already ran. Pairs added or exclusively replaced after the flag is on are marked; earlier pairs are not reconstructed.
+
+- `each_relation_added<R>` walks pairs inserted since the last successful clear, source then target, skipping a pair that has since been removed.
+- `each_relation_changed<R>` walks exclusive replaces the same way (the new pair). The insert path sets `Added` only. The replace path sets `Changed` only.
+- Both clear once at the end of a successful `update`, on the caller, after the OneFrame strip, and only when a relation store exists. A failed `update` leaves the marks, same as column marks. The clear is a null check on the store; it is not inside the OneFrame strip or the row loop.
+
+## Prefabs
+
+A prefab is a template graph stored beside archetypes. It is allocated on the first `create_prefab`. `each`, component `add` / `remove`, and the OneFrame strip do not read it. Definitions are not part of `state_hash`. Graph and node indices stop at 2^20. `create_prefab` / `prefab_add_node` return `CapacityExceeded` at that index (`create_prefab` returns a null id and sets `last_status`). Load rejects a larger index as `CorruptData`. The same constant is used on create and on load so `save` cannot emit an index `load` will refuse, and so a blob cannot resize the store from an untrusted index.
+
+```cpp
+PrefabId root = world.create_prefab();          // node 0 of a new graph
+Result<PrefabId> child = world.prefab_add_node(root);
+world.prefab_set<Position>(root, position);     // requires build(); component must be registered
+world.prefab_relate<ChildOf>(child.value(), root); // both nodes, same graph
+Entity copy = world.instantiate(root);          // returns the clone of that node
+Entity roots[8];
+world.instantiate_n(root, 8, roots);
+```
+
+`instantiate` clones every node in the graph. Creation order is node order (the root is first, then `prefab_add_node` order). Components are applied in `ComponentTypeId` order, then relations in relation-id order. The returned entity is the clone of the `PrefabId` that was passed, which is the root when that id is the root. `DestroySource` links such as `ChildOf` are real relations on the clones, so destroying the parent destroys the children.
+
+Inside `update` and `query().each`, `instantiate` / `instantiate_n` are command-buffer commands. The caller receives pending entity ids for the requested node of each copy and may `add` to those ids in the same buffer. Child entities are created at playback and are not pending ids. Playback order is the command order, so ids match a single-threaded `instantiate` sequence. Two systems may instantiate in one wave; buffers merge in `SystemId` order.
+
+A null or stale `PrefabId` is `NotFound` (`instantiate` returns `kNullEntity`). A running system that instantiates into another `World` gets `AccessConflict` and does not create entities. `prefab_set` / `prefab_relate` require a built world. `prefab_relate` requires the relation type to be registered.
+
+## Serialization
+
+`save` / `load` copy a built world to a host-endian byte blob. No third-party format library. Worlds that never save or load do not touch `each` / `add` / `remove` / OneFrame. `save` and `load` during `update` or `query().each`, and `load` from a running system on another world, return `AccessConflict` and do not mutate.
+
+```cpp
+struct ComponentSerializer {
+    EStatus (*write)(const void* src, std::byte* dst, std::uint32_t capacity,
+                     std::uint32_t* written, void* user) = nullptr;
+    EStatus (*read)(const std::byte* src, std::uint32_t size, void* dst,
+                    std::uint32_t* consumed, void* user) = nullptr;
+    void* user = nullptr;
+};
+
+struct SaveSelection {
+    const Entity* entities = nullptr;          // null = every live entity
+    std::uint32_t entity_count = 0;
+    const char* const* components = nullptr;   // null = every registered component
+    std::uint32_t component_count = 0;
+    bool singletons = true;
+    bool relations = true;
+};
+
+Result<std::vector<std::byte>> save(const SaveSelection& selection = {}) const;
+EStatus load(std::span<const std::byte> bytes, ELoadMode mode = ELoadMode::RestoreIds);
+template <typename T>
+EStatus set_serializer(const ComponentSerializer& serializer);
+```
+
+`set_serializer<T>` binds a pair of callbacks to that component. A null `write` / `read` means raw `sizeof(T)` bytes. A custom `write` that needs a larger buffer returns `CapacityExceeded` and sets `*written` to the size required; `save` retries once. `read` must set `*consumed` to the field size. The callbacks are not part of `state_hash`.
+
+Blob layout, version 1, little-endian integers packed with `memcpy` (no unaligned typed loads):
+
+- `u32` magic `0x31534345` (`'ECS1'`), `u32` version `1`, `u32` flags (bit 0 = full pool image).
+- Counts: component directory, pool slots, free-list entries, live entities, singletons, relations, prefab graphs.
+- Directory, sorted by component name: `u16` name length, name bytes, `u32` size, `u32` align, `u8` flags.
+- Pool image when bit 0 is set: `u32` next index, then each slot `u32` index, `u32` generation, `u8` alive, then the free list from bottom to top.
+- Live entities in index order: index, generation, component count, then directory index, byte count, bytes. Components are in `ComponentTypeId` order.
+- Singletons in component-id order, same byte framing.
+- Relations in relation-id order, then source, then target: name, source index, source generation, target index, target generation.
+- Prefab graphs follow the relations. Each graph is an index, a generation, and its nodes in instantiation order. A node stores its index, generation, component bytes (directory index, size, bytes), and relations (relation name, target node index). `prefab_count` is 0 when the world has no prefab. A short prefab section returns `CorruptData`. Prefab definitions are not part of `state_hash`.
+
+`ELoadMode::RestoreIds` places saved entities at their index and generation. The destination slots must be free; overlap is `AlreadyExists` and the world is unchanged. A full save into an empty world with the same `max_entities` and the same registered names restores the pool, including the free-list order, so `state_hash()` matches and later `create()` recycles in the same order. `ELoadMode::Append` allocates fresh entities in saved index order and remaps relation targets. Component bytes are not scanned for `Entity` fields; a custom serializer that wants that calls its own map. Relation targets are remapped by the loader.
+
+Unknown component or relation names return `InvalidComponent`. A short buffer, bad magic, unknown version, inconsistent count, or a default serializer whose byte count is not `sizeof(T)` returns `CorruptData`. Every count is bounded by the bytes still unread before any allocation from that count. Duplicate entities, two directory entries that resolve to the same component id, a repeated directory index in one record, a repeated singleton directory index, slot generations that do not match the entity records, relation endpoints, and duplicate pairs are checked with tables indexed by entity index (relation-pair duplicates are a sort of those keys) before the pool is written. Those checks return `CorruptData`. `load` clears `current_commands_` for the duration of the call and restores it afterward, so a `load` inside a system or an observer runs immediately instead of being recorded on the command buffer. Component and relation observer callbacks are not invoked while `load` is applying the blob. They stay queued. On failure the queues are truncated back to the sizes they had when that `load` began, so a nested `load` does not drop callbacks the outer drain still has to deliver, and a failed `load` adds no observer effects of its own. On success the queued component callbacks run, then the queued relation callbacks, and the outermost `load` returns after that drain. If a later apply still fails, `load` undoes relations, singletons, placed entities, and prefabs in reverse order, then restores the pool image (next index, free list, generations, occupied slots). The next `create()` returns the same index and generation, and `state_hash()`, `living_count()`, relations, singletons, and prefab ids match the pre-load world. Entity and relation lookups inside `load` are index-keyed. Applying the blob then uses the same `add` and `add_relation` path as a live world, so a large load has that cost, which is superlinear at 1'000'000 entities. It is not a separate quadratic scan of the saved entity list.
+
+`save` with a non-null `entities` pointer is a subset: no pool image, entities written in index order, relations kept only when both ends are in the subset. A null `entities` pointer is the full save even when `entity_count` is 0.
+
 ## Registration ergonomics
 
 Layer 1 — always available, used by all unit tests:
@@ -505,8 +656,8 @@ struct MovementSystem {
 Layer 3 — codegen (`tools/codegen`):
 
 - CLI: `ecs_codegen --input a.hpp --input b.hpp --output register_all.cpp`.
-- Simple text scan (no C++ parser): `ECS_COMPONENT(` / `ECS_COMPONENT_EX(` / `ECS_COMPONENT_ONEFRAME(` / `ECS_COMPONENT_SINGLETON(` / `ECS_COMPONENT_ONEFRAME_SINGLETON(` / `ECS_SYSTEM_NAME(` / `ECS_SYSTEM(` / `struct Name` with `ecs_name`.
-- Output: a single `.cpp` with `ecs_register_all(ecs::World&)` that `#include`s scanned headers and registers every component then every system, each group in **lexicographic type-name order**. LF line endings.
+- Simple text scan (no C++ parser): `ECS_COMPONENT(` / `ECS_COMPONENT_EX(` / `ECS_COMPONENT_ONEFRAME(` / `ECS_COMPONENT_SINGLETON(` / `ECS_COMPONENT_ONEFRAME_SINGLETON(` / `ECS_RELATION(` / `ECS_RELATION_EX(` / `ECS_RELATION_CHILD(` / `ECS_SYSTEM_NAME(` / `ECS_SYSTEM(` / `struct Name` with `ecs_name`.
+- Output: a single `.cpp` with `ecs_register_all(ecs::World&)` that `#include`s scanned headers and registers every component, then every relation, then every system, each group in **lexicographic type-name order**. LF line endings. A header with no relation macros emits no `register_relation` lines.
 - Invoked from CMake: `ecs_generate_registration(TARGET t HEADERS ...)`.
 - The tool is deterministic: same inputs → byte-identical output.
 - Duplicate `--input` basenames (same `#include` spelling) are an error: non-zero exit; the message names both paths.
@@ -538,7 +689,7 @@ Static constructors in headers are forbidden as the only registration path.
      - Fire OnAdded/OnRemoved from that playback.
      - Fire OnModified from the modified marks of this wave's writes.
 3. Strip OneFrame (commands + observers).
-4. Clear `Added` and `Changed` marks.
+4. Clear `Added` and `Changed` marks, then relation Added/Changed marks when a relation store exists.
 5. `frame++`.
 
 Skip steps 3–5 when the frame stops early (`AccessConflict`, or an observer drain that returns `Internal`). A failed OneFrame strip returns before the clear and before `frame++`.
@@ -584,6 +735,16 @@ ecs/ObserverId.hpp           ObserverId, kNullObserver
 ecs/OnAdded.hpp              OnAdded
 ecs/OnModified.hpp           OnModified
 ecs/OnRemoved.hpp            OnRemoved
+ecs/ERelationCleanup.hpp     ERelationCleanup
+ecs/ERelationFlags.hpp       ERelationFlags, has_relation_flag
+ecs/RelationTraits.hpp       RelationTraits
+ecs/OnRelationAdded.hpp      OnRelationAdded
+ecs/OnRelationRemoved.hpp    OnRelationRemoved
+ecs/OnRelationModified.hpp   OnRelationModified
+ecs/PrefabId.hpp             PrefabId, kNullPrefab
+ecs/ELoadMode.hpp            ELoadMode
+ecs/SaveSelection.hpp        SaveSelection
+ecs/ComponentSerializer.hpp  ComponentSerializer
 ecs/World.hpp                World
 ecs/CommandSink.hpp          World::CommandSink
 ```
@@ -615,6 +776,8 @@ Every public API has tests. Required boundary classes:
 - Parallel: identical `state_hash` for `thread_count` 1, 2, 8 on a world with independent systems and with conflicting systems.
 - Observers: add, modify, remove, destroy-with-many-components, no false OnModified on add.
 - Deferred: add+remove same frame; destroy entity then add in same buffer (invalid).
+- Relations: query by target; `RemoveLink` drops pairs when the target dies; `DestroySource` destroys sources and does not leave a dangling id; exclusive replace; deferred `add_relation` then `destroy` in one buffer; 1 vs N `state_hash`.
+- Serialization: full save/load restores `state_hash`; `Append` remaps relation targets; truncated, bad magic, unknown version, and unknown component names return `CorruptData` or `InvalidComponent` without mutating the world.
 - Determinism: 100 repeated runs, same hash; hash independent of thread count.
 - `query.each` on empty world; exclude-only; write marks modified; read does not.
 
@@ -636,6 +799,7 @@ After the library is test-green, add a skill `ecs-framework` that teaches an age
 8. **Google Test only in tests.**
 9. **OneFrame stripped after Late** — values added during this `update()` stay visible through Late.
 10. **Codegen emits one sorted registration TU** — easy registration without static-init UB.
+11. **Relations live beside archetypes** — pair storage is allocated only after `register_relation`, so component iteration does not pay for an unused link graph. `DestroySource` is the parent/child cleanup; every other relation drops the pair.
 
 ## Alternatives considered
 
