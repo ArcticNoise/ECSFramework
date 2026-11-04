@@ -200,13 +200,7 @@ namespace ecs
             }
 
             ++impl_->defer_observer_drain_;
-            EStatus played = EStatus::Ok;
-
-            if (impl_->iteration_commands_.size() != 0)
-            {
-                played = play_commands(&impl_->iteration_commands_);
-            }
-
+            const EStatus played = play_commands(&impl_->iteration_commands_);
             impl_->iteration_commands_.clear();
             --impl_->defer_observer_drain_;
 
