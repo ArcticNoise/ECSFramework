@@ -120,6 +120,7 @@ namespace ecs::detail
             struct Page
             {
                 std::uint32_t slot[kPage] = {};
+                std::uint32_t live = 0;
             };
 
             std::vector<std::unique_ptr<Page>> pages;

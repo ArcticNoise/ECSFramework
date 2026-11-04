@@ -624,6 +624,19 @@ namespace ecs
             return EStatus::WorldNotBuilt;
         }
 
+        Commands* const paused_commands = impl_->current_commands_;
+        impl_->current_commands_ = nullptr;
+        struct RestoreCommands
+        {
+            World::Impl* impl = nullptr;
+            Commands* previous = nullptr;
+
+            ~RestoreCommands()
+            {
+                impl->current_commands_ = previous;
+            }
+        } restore_commands{impl_.get(), paused_commands};
+
         Reader in{bytes.data(), bytes.size(), 0, true};
         const std::uint32_t magic = in.u32();
         const std::uint32_t version = in.u32();
@@ -1182,17 +1195,6 @@ namespace ecs
                 }
             }
         }
-        else if (mode == ELoadMode::Append)
-        {
-            const EntityIndex cap =
-                impl_->config_.max_entities < 1 ? 0 : impl_->config_.max_entities - 1;
-
-            if (impl_->pool_.living_count() + records.size() > cap)
-            {
-                note_status(EStatus::CapacityExceeded, "CapacityExceeded");
-                return EStatus::CapacityExceeded;
-            }
-        }
 
         for (const RelRec& record : relations)
         {
@@ -1342,16 +1344,35 @@ namespace ecs
             Entity target{};
         };
         std::vector<Linked> linked;
+        const std::size_t event_mark = impl_->events_.size();
+        const std::size_t event_bytes = impl_->event_data_.size;
+        const std::size_t modified_mark = impl_->modified_.size();
+        const std::size_t relation_mark = impl_->relation_queue_.size();
+        const bool overflow_mark = impl_->relation_overflow_;
+        const bool hold_mark = impl_->hold_relation_observers_;
         ++impl_->defer_observer_drain_;
         impl_->hold_relation_observers_ = true;
         const auto discard_observers = [&]()
         {
-            impl_->events_.clear();
-            impl_->event_data_.clear();
-            impl_->modified_.clear();
-            impl_->relation_queue_.clear();
-            impl_->relation_overflow_ = false;
-            impl_->hold_relation_observers_ = false;
+            if (impl_->events_.size() > event_mark)
+            {
+                impl_->events_.resize(event_mark);
+            }
+
+            impl_->event_data_.size = event_bytes;
+
+            if (impl_->modified_.size() > modified_mark)
+            {
+                impl_->modified_.resize(modified_mark);
+            }
+
+            if (impl_->relation_queue_.size() > relation_mark)
+            {
+                impl_->relation_queue_.resize(relation_mark);
+            }
+
+            impl_->relation_overflow_ = overflow_mark;
+            impl_->hold_relation_observers_ = hold_mark;
 
             if (impl_->defer_observer_drain_ > 0)
             {

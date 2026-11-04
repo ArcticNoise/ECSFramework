@@ -245,6 +245,7 @@ namespace ecs::detail
             buckets.emplace_back();
             owners.push_back(index);
             id = static_cast<std::uint32_t>(buckets.size());
+            ++pages[page]->live;
         }
 
         return buckets[id - 1];
@@ -279,6 +280,23 @@ namespace ecs::detail
         buckets.pop_back();
         owners.pop_back();
         id = 0;
+
+        if (pages[page]->live > 0)
+        {
+            --pages[page]->live;
+        }
+
+        if (pages[page]->live == 0)
+        {
+            pages[page].reset();
+        }
+
+        if (buckets.empty())
+        {
+            std::vector<Bucket>().swap(buckets);
+            std::vector<EntityIndex>().swap(owners);
+            std::vector<std::unique_ptr<Page>>().swap(pages);
+        }
     }
 
     int RelationStore::find_out(const Type& type, Entity source, Entity target) const

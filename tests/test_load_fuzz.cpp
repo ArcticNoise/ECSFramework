@@ -511,6 +511,67 @@ TEST(LoadFuzz, SuccessfulLoadFiresRelationObserversAfterCommit)
     EXPECT_EQ(alive_rows, 1);
 }
 
+TEST(LoadFuzz, NestedFailedLoadKeepsOuterObserverEvents)
+{
+    ecs::WorldConfig wide{};
+    wide.thread_count = 1;
+    wide.max_entities = 64;
+    ecs::World source{wide};
+    ASSERT_EQ(source.register_component<P>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.build(), ecs::EStatus::Ok);
+    const ecs::Entity left = source.create();
+    const ecs::Entity right = source.create();
+    ASSERT_EQ(source.add<P>(left, {1, 1.f}), ecs::EStatus::Ok);
+    ASSERT_EQ(source.add<P>(right, {2, 1.f}), ecs::EStatus::Ok);
+    ASSERT_EQ(source.add_relation<L>(left, right), ecs::EStatus::Ok);
+    const auto saved = source.save();
+    ASSERT_TRUE(saved.has_value());
+
+    ecs::World extra{wide};
+    ASSERT_EQ(extra.register_component<P>(), ecs::EStatus::Ok);
+    ASSERT_EQ(extra.build(), ecs::EStatus::Ok);
+    ASSERT_EQ(extra.add<P>(extra.create(), {3, 1.f}), ecs::EStatus::Ok);
+    ASSERT_EQ(extra.add<P>(extra.create(), {4, 1.f}), ecs::EStatus::Ok);
+    const auto overflow = extra.save();
+    ASSERT_TRUE(overflow.has_value());
+
+    ecs::WorldConfig tight{};
+    tight.thread_count = 1;
+    tight.max_entities = 4;
+    ecs::World world{tight};
+    ASSERT_EQ(world.register_component<P>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_relation<L>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    int added = 0;
+    int relations = 0;
+    ASSERT_TRUE(world
+                    .observer<ecs::OnAdded<P>>(
+                        [&](ecs::Entity, const P&)
+                        {
+                            ++added;
+
+                            if (added == 1)
+                            {
+                                const ecs::EStatus nested =
+                                    world.load(overflow.value(), ecs::ELoadMode::Append);
+                                EXPECT_EQ(nested, ecs::EStatus::CapacityExceeded);
+                            }
+                        })
+                    .has_value());
+    ASSERT_TRUE(world
+                    .observer<ecs::OnRelationAdded<L>>(
+                        [&](ecs::Entity, ecs::Entity)
+                        {
+                            ++relations;
+                        })
+                    .has_value());
+    EXPECT_EQ(world.load(saved.value()), ecs::EStatus::Ok);
+    EXPECT_EQ(added, 2);
+    EXPECT_EQ(relations, 1);
+    EXPECT_EQ(world.living_count(), 2u);
+}
+
 TEST(LoadScale, IndexedLoadStaysNearLinear)
 {
     const int sizes[] = {10000, 100000, 1000000};

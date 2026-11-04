@@ -628,3 +628,37 @@ TEST(Relations, FanOutRemoveKeepsRemainingTargets)
         EXPECT_TRUE(world.has_relation<Likes>(source, targets[i]));
     }
 }
+
+TEST(Relations, QueuedCallbackRunsAfterEndpointDestroyed)
+{
+    ecs::World world = make_world();
+    const ecs::Entity source = world.create();
+    const ecs::Entity first = world.create();
+    const ecs::Entity second = world.create();
+    int calls = 0;
+    bool saw_dead_target = false;
+    ASSERT_TRUE(world
+                    .observer<ecs::OnRelationAdded<Likes>>(
+                        [&](ecs::Entity from, ecs::Entity target)
+                        {
+                            ++calls;
+
+                            if (calls == 1)
+                            {
+                                EXPECT_EQ(world.add_relation<Likes>(from, second),
+                                          ecs::EStatus::Ok);
+                                EXPECT_EQ(world.destroy(second), ecs::EStatus::Ok);
+                            }
+
+                            if (target == second)
+                            {
+                                saw_dead_target = !world.alive(target);
+                            }
+                        })
+                    .has_value());
+    EXPECT_EQ(world.add_relation<Likes>(source, first), ecs::EStatus::Ok);
+    EXPECT_EQ(calls, 2);
+    EXPECT_TRUE(saw_dead_target);
+    EXPECT_TRUE(world.alive(source));
+    EXPECT_FALSE(world.alive(second));
+}

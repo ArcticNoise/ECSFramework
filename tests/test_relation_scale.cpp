@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <malloc.h>
 #include <random>
 #include <vector>
 
@@ -223,4 +224,48 @@ TEST(RelationObs, ReaddDuringDestroyDoesNotKeepTarget)
     EXPECT_FALSE(world.alive(target));
     EXPECT_FALSE(world.has_relation<ScaleLink>(source, target));
     EXPECT_EQ(world.living_count(), 1u);
+}
+
+TEST(RelationScale, EmptyPagesAreReleased)
+{
+    constexpr int stride = 64;
+    constexpr int pages = 4096;
+    constexpr int count = stride * pages;
+    ecs::World world = make_world(static_cast<ecs::EntityIndex>(count) + 8);
+    std::vector<ecs::Entity> entities = fill(world, count);
+    const struct mallinfo2 before = mallinfo2();
+
+    for (int index = stride; index < count; index += stride)
+    {
+        ASSERT_EQ(world.add_relation<ScaleLink>(entities[static_cast<std::size_t>(index)],
+                                                entities[static_cast<std::size_t>(index)]),
+                  ecs::EStatus::Ok);
+    }
+
+    const struct mallinfo2 linked = mallinfo2();
+    const long grew = static_cast<long>(linked.uordblks - before.uordblks);
+
+    for (int index = stride; index < count; index += stride)
+    {
+        ASSERT_EQ(world.remove_relation<ScaleLink>(entities[static_cast<std::size_t>(index)],
+                                                   entities[static_cast<std::size_t>(index)]),
+                  ecs::EStatus::Ok);
+    }
+
+    const struct mallinfo2 after = mallinfo2();
+    const long kept = static_cast<long>(after.uordblks - before.uordblks);
+    int left = 0;
+    world.each_relation<ScaleLink>(
+        [&](ecs::Entity, ecs::Entity)
+        {
+            ++left;
+        });
+    EXPECT_EQ(left, 0);
+
+    if (grew > 0)
+    {
+        EXPECT_GT(grew, 1000000L);
+        EXPECT_LT(kept, grew / 10);
+        EXPECT_LT(kept, 200000L);
+    }
 }
