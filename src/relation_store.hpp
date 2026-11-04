@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -126,6 +127,8 @@ namespace ecs::detail
             std::vector<std::unique_ptr<Page>> pages;
             std::vector<Bucket> buckets;
             std::vector<EntityIndex> owners;
+            std::unique_ptr<Page> spare_page;
+            std::optional<Bucket> spare_bucket;
 
             [[nodiscard]] const Bucket* find(EntityIndex index) const;
             [[nodiscard]] Bucket* find_mut(EntityIndex index);

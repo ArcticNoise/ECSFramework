@@ -226,6 +226,41 @@ TEST(RelationObs, ReaddDuringDestroyDoesNotKeepTarget)
     EXPECT_EQ(world.living_count(), 1u);
 }
 
+TEST(RelationScale, CachedPageDoesNotReviveARemovedPair)
+{
+    ecs::World world = make_world(256);
+    const std::vector<ecs::Entity> entities = fill(world, 130);
+    const ecs::Entity low = entities[1];
+    const ecs::Entity high = entities[70];
+    ASSERT_EQ(world.add_relation<ScaleLink>(low, low), ecs::EStatus::Ok);
+    ASSERT_EQ(world.remove_relation<ScaleLink>(low, low), ecs::EStatus::Ok);
+    EXPECT_FALSE(world.has_relation<ScaleLink>(low, low));
+    ASSERT_EQ(world.add_relation<ScaleLink>(high, low), ecs::EStatus::Ok);
+    EXPECT_FALSE(world.has_relation<ScaleLink>(low, low));
+    EXPECT_TRUE(world.has_relation<ScaleLink>(high, low));
+    int left = 0;
+    world.each_relation<ScaleLink>(
+        [&](ecs::Entity, ecs::Entity)
+        {
+            ++left;
+        });
+    EXPECT_EQ(left, 1);
+    ASSERT_EQ(world.remove_relation<ScaleLink>(high, low), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add_relation<ScaleLink>(low, high), ecs::EStatus::Ok);
+    EXPECT_TRUE(world.has_relation<ScaleLink>(low, high));
+    EXPECT_FALSE(world.has_relation<ScaleLink>(high, low));
+    EXPECT_FALSE(world.has_relation<ScaleLink>(low, low));
+    left = 0;
+    world.each_relation<ScaleLink>(
+        [&](ecs::Entity source, ecs::Entity target)
+        {
+            ++left;
+            EXPECT_EQ(source, low);
+            EXPECT_EQ(target, high);
+        });
+    EXPECT_EQ(left, 1);
+}
+
 TEST(RelationScale, EmptyPagesAreReleased)
 {
     constexpr int stride = 64;
