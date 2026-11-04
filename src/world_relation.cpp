@@ -108,6 +108,23 @@ namespace ecs
         return EStatus::Ok;
     }
 
+    std::size_t World::relation_slot_capacity(const void* type_key, Entity source) const
+    {
+        if (impl_->relations_ == nullptr || !impl_->relations_->built() || source.is_null())
+        {
+            return 0;
+        }
+
+        std::uint16_t id = 0;
+
+        if (!impl_->relations_->find_id(type_key, id))
+        {
+            return 0;
+        }
+
+        return impl_->relations_->testing_outgoing_slot_capacity(id, source.index);
+    }
+
     EStatus World::add_relation_impl(const void* type_key, Entity source, Entity target)
     {
         if (foreign_running())

@@ -5,8 +5,10 @@
 #include <ecs/EStatus.hpp>
 #include <ecs/Entity.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -42,6 +44,8 @@ namespace ecs::detail
         [[nodiscard]] const char* name_at(std::uint16_t id) const;
         [[nodiscard]] ERelationCleanup cleanup_at(std::uint16_t id) const;
         [[nodiscard]] bool exclusive_at(std::uint16_t id) const;
+        [[nodiscard]] std::size_t testing_outgoing_slot_capacity(std::uint16_t id,
+                                                                 EntityIndex source) const;
 
         void set_track_added(std::uint16_t id);
         void set_track_changed(std::uint16_t id);
@@ -126,6 +130,8 @@ namespace ecs::detail
             std::vector<std::unique_ptr<Page>> pages;
             std::vector<Bucket> buckets;
             std::vector<EntityIndex> owners;
+            std::unique_ptr<Page> spare_page;
+            std::optional<Bucket> spare_bucket;
 
             [[nodiscard]] const Bucket* find(EntityIndex index) const;
             [[nodiscard]] Bucket* find_mut(EntityIndex index);

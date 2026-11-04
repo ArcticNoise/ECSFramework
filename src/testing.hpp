@@ -23,6 +23,12 @@ namespace ecs
         {
             return world.register_component_desc(desc.name, desc.size, desc.align, desc.flags);
         }
+
+        template <typename R>
+        static std::size_t relation_slot_capacity(const World& world, Entity source)
+        {
+            return world.relation_slot_capacity(World::component_type_key<R>(), source);
+        }
     };
 
     namespace testing
@@ -30,6 +36,12 @@ namespace ecs
         inline EStatus register_component_desc(World& world, ComponentDesc desc)
         {
             return World::TestAccess::register_component_desc(world, desc);
+        }
+
+        template <typename R>
+        std::size_t relation_slot_capacity(const World& world, Entity source)
+        {
+            return World::TestAccess::relation_slot_capacity<R>(world, source);
         }
     } // namespace testing
 } // namespace ecs

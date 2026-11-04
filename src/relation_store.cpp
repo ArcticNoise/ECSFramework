@@ -109,6 +109,29 @@ namespace ecs::detail
         return false;
     }
 
+    std::size_t RelationStore::testing_outgoing_slot_capacity(std::uint16_t id,
+                                                              EntityIndex source) const
+    {
+        if (id >= types_.size())
+        {
+            return 0;
+        }
+
+        const Bucket* bucket = types_[id].outgoing.find(source);
+
+        if (bucket != nullptr)
+        {
+            return bucket->map_index.capacity();
+        }
+
+        if (types_[id].outgoing.spare_bucket.has_value())
+        {
+            return types_[id].outgoing.spare_bucket->map_index.capacity();
+        }
+
+        return 0;
+    }
+
     bool RelationStore::find_name(const char* name, std::uint16_t& id) const
     {
         if (!built_ || name == nullptr)
@@ -235,14 +258,30 @@ namespace ecs::detail
 
         if (pages[page] == nullptr)
         {
-            pages[page] = std::make_unique<Page>();
+            if (spare_page != nullptr)
+            {
+                pages[page] = std::move(spare_page);
+            }
+            else
+            {
+                pages[page] = std::make_unique<Page>();
+            }
         }
 
         std::uint32_t& id = pages[page]->slot[index & kMask];
 
         if (id == 0)
         {
-            buckets.emplace_back();
+            if (spare_bucket.has_value())
+            {
+                buckets.push_back(std::move(*spare_bucket));
+                spare_bucket.reset();
+            }
+            else
+            {
+                buckets.emplace_back();
+            }
+
             owners.push_back(index);
             id = static_cast<std::uint32_t>(buckets.size());
             ++pages[page]->live;
@@ -269,6 +308,11 @@ namespace ecs::detail
 
         const std::uint32_t last = static_cast<std::uint32_t>(buckets.size());
 
+        if (!spare_bucket.has_value())
+        {
+            spare_bucket = std::move(buckets[id - 1]);
+        }
+
         if (id != last)
         {
             buckets[id - 1] = std::move(buckets[last - 1]);
@@ -288,10 +332,17 @@ namespace ecs::detail
 
         if (pages[page]->live == 0)
         {
-            pages[page].reset();
+            if (spare_page == nullptr)
+            {
+                spare_page = std::move(pages[page]);
+            }
+            else
+            {
+                pages[page].reset();
+            }
         }
 
-        if (buckets.empty())
+        if (buckets.empty() && buckets.capacity() > 1)
         {
             std::vector<Bucket>().swap(buckets);
             std::vector<EntityIndex>().swap(owners);
@@ -411,7 +462,7 @@ namespace ecs::detail
             cursor = (cursor + 1u) & mask;
         }
 
-        rehash(bucket, bucket.map_index.size() * 2);
+        rehash(bucket, bucket.map_index.size());
     }
 
     void RelationStore::retarget(Bucket& bucket, EntityIndex target, std::uint32_t slot)
