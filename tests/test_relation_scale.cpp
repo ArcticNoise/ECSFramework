@@ -378,3 +378,135 @@ TEST(RelationScale, HighIndexChurnDoesNotRebuildThePageIndex)
     EXPECT_LT(at_100k, std::max(at_1k, 50.0) * 8.0);
     EXPECT_LT(at_1m, std::max(at_1k, 50.0) * 8.0);
 }
+
+TEST(RelationScale, MassUnlinkReturnsToIdleBound)
+{
+    constexpr int count = 100000;
+    constexpr std::size_t idle_slack = 64 * 1024;
+
+    for (int shape = 0; shape < 2; ++shape)
+    {
+        const bool fan_out = shape == 0;
+        ecs::World world = make_world(static_cast<ecs::EntityIndex>(count) + 8);
+        const std::vector<ecs::Entity> entities = fill(world, count);
+        const std::size_t empty = ecs::testing::relation_retained_bytes(world);
+
+        for (int index = 1; index < count; ++index)
+        {
+            const ecs::Entity source =
+                fan_out ? entities[0] : entities[static_cast<std::size_t>(index)];
+            const ecs::Entity target =
+                fan_out ? entities[static_cast<std::size_t>(index)] : entities[0];
+            ASSERT_EQ(world.add_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+        }
+
+        const std::size_t linked = ecs::testing::relation_retained_bytes(world);
+        ASSERT_GT(linked, empty + 1000000);
+
+        for (int index = 1; index < count; ++index)
+        {
+            const ecs::Entity source =
+                fan_out ? entities[0] : entities[static_cast<std::size_t>(index)];
+            const ecs::Entity target =
+                fan_out ? entities[static_cast<std::size_t>(index)] : entities[0];
+            ASSERT_EQ(world.remove_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+        }
+
+        const std::size_t unlinked = ecs::testing::relation_retained_bytes(world);
+        EXPECT_LT(unlinked, empty + idle_slack);
+
+        for (int index = 1; index < count; ++index)
+        {
+            const ecs::Entity source =
+                fan_out ? entities[0] : entities[static_cast<std::size_t>(index)];
+            const ecs::Entity target =
+                fan_out ? entities[static_cast<std::size_t>(index)] : entities[0];
+            ASSERT_EQ(world.add_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+        }
+
+        int seen = 0;
+        world.each_relation<ScaleLink>(
+            [&](ecs::Entity, ecs::Entity)
+            {
+                ++seen;
+            });
+        EXPECT_EQ(seen, count - 1);
+
+        for (int index = 1; index < count; ++index)
+        {
+            const ecs::Entity source =
+                fan_out ? entities[0] : entities[static_cast<std::size_t>(index)];
+            const ecs::Entity target =
+                fan_out ? entities[static_cast<std::size_t>(index)] : entities[0];
+            ASSERT_EQ(world.remove_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+        }
+
+        EXPECT_LT(ecs::testing::relation_retained_bytes(world), empty + idle_slack);
+        EXPECT_FALSE(world.has_relation<ScaleLink>(entities[0], entities[1]));
+    }
+}
+
+TEST(RelationScale, WarmedDegreeEightDoesNotAllocate)
+{
+    constexpr int degree = 8;
+    ecs::World world = make_world(32);
+    const ecs::Entity source = world.create();
+    ASSERT_FALSE(source.is_null());
+    std::vector<ecs::Entity> targets;
+    targets.reserve(static_cast<std::size_t>(degree));
+
+    for (int i = 0; i < degree; ++i)
+    {
+        const ecs::Entity target = world.create();
+        ASSERT_FALSE(target.is_null());
+        targets.push_back(target);
+    }
+
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        for (ecs::Entity target : targets)
+        {
+            ASSERT_EQ(world.add_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+        }
+
+        for (ecs::Entity target : targets)
+        {
+            ASSERT_EQ(world.remove_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+        }
+    }
+
+    const std::size_t bytes = ecs::testing::relation_retained_bytes(world);
+    const std::size_t map = ecs::testing::relation_slot_capacity<ScaleLink>(world, source);
+    const std::size_t links = ecs::testing::relation_link_capacity<ScaleLink>(world, source);
+    EXPECT_GE(map, 16u);
+    EXPECT_GE(links, static_cast<std::size_t>(degree));
+
+    for (ecs::Entity target : targets)
+    {
+        ASSERT_EQ(world.add_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+        EXPECT_EQ(ecs::testing::relation_slot_capacity<ScaleLink>(world, source), map);
+        EXPECT_EQ(ecs::testing::relation_link_capacity<ScaleLink>(world, source), links);
+    }
+
+    for (ecs::Entity target : targets)
+    {
+        ASSERT_EQ(world.remove_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+        EXPECT_EQ(ecs::testing::relation_slot_capacity<ScaleLink>(world, source), map);
+        EXPECT_EQ(ecs::testing::relation_link_capacity<ScaleLink>(world, source), links);
+    }
+
+    EXPECT_EQ(ecs::testing::relation_retained_bytes(world), bytes);
+
+    for (ecs::Entity target : targets)
+    {
+        ASSERT_EQ(world.add_relation<ScaleLink>(source, target), ecs::EStatus::Ok);
+    }
+
+    int seen = 0;
+    world.each_relation<ScaleLink>(
+        [&](ecs::Entity, ecs::Entity)
+        {
+            ++seen;
+        });
+    EXPECT_EQ(seen, degree);
+}
