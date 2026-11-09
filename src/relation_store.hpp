@@ -47,6 +47,34 @@ namespace ecs::detail
         [[nodiscard]] std::size_t testing_outgoing_slot_capacity(std::uint16_t id,
                                                                  EntityIndex source) const;
 
+        struct Footprint
+        {
+            std::size_t page_index_bytes = 0;
+            std::size_t page_object_bytes = 0;
+            std::size_t spare_page_bytes = 0;
+            std::size_t bucket_vector_bytes = 0;
+            std::size_t owner_vector_bytes = 0;
+            std::size_t link_bytes = 0;
+            std::size_t map_index_bytes = 0;
+            std::size_t map_slot_bytes = 0;
+            std::size_t spare_link_bytes = 0;
+            std::size_t spare_map_index_bytes = 0;
+            std::size_t spare_map_slot_bytes = 0;
+            std::size_t added_bytes = 0;
+            std::size_t changed_bytes = 0;
+            std::size_t cascade_bytes = 0;
+            std::size_t type_vector_bytes = 0;
+            std::size_t live_buckets = 0;
+            std::size_t live_pages = 0;
+            std::size_t page_index_slots = 0;
+            std::size_t spare_buckets = 0;
+            std::size_t spare_link_capacity = 0;
+            std::size_t spare_map_capacity = 0;
+        };
+
+        [[nodiscard]] Footprint testing_footprint() const;
+        [[nodiscard]] std::size_t testing_retained_bytes() const;
+
         void set_track_added(std::uint16_t id);
         void set_track_changed(std::uint16_t id);
 
@@ -188,6 +216,7 @@ namespace ecs::detail
         [[nodiscard]] int find_out(const Type& type, Entity source, Entity target) const;
         void swap_pop(std::vector<Link>& bucket, std::uint32_t slot, Spine& mirror);
         void rehash(Bucket& bucket, std::size_t cap);
+        static void release_bulk_capacity(Bucket& bucket);
         void note_slot(Bucket& bucket, EntityIndex target, std::uint32_t slot);
         void retarget(Bucket& bucket, EntityIndex target, std::uint32_t slot);
         void clear_slot(Bucket& bucket, EntityIndex target);

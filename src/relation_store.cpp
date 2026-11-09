@@ -132,6 +132,82 @@ namespace ecs::detail
         return 0;
     }
 
+    RelationStore::Footprint RelationStore::testing_footprint() const
+    {
+        Footprint out;
+        out.type_vector_bytes = types_.capacity() * sizeof(Type);
+        out.cascade_bytes = cascade_.capacity() * sizeof(std::uint8_t);
+
+        auto add_bucket = [](const Bucket& bucket,
+                             std::size_t& links,
+                             std::size_t& map_index,
+                             std::size_t& map_slot)
+        {
+            links += bucket.links.capacity() * sizeof(Link);
+            map_index += bucket.map_index.capacity() * sizeof(std::uint32_t);
+            map_slot += bucket.map_slot.capacity() * sizeof(std::uint32_t);
+        };
+
+        auto add_spine = [&](const Spine& spine)
+        {
+            out.page_index_bytes += spine.pages.capacity() * sizeof(std::unique_ptr<Spine::Page>);
+            out.page_index_slots += spine.pages.size();
+            out.bucket_vector_bytes += spine.buckets.capacity() * sizeof(Bucket);
+            out.owner_vector_bytes += spine.owners.capacity() * sizeof(EntityIndex);
+
+            for (const std::unique_ptr<Spine::Page>& page : spine.pages)
+            {
+                if (page != nullptr)
+                {
+                    out.page_object_bytes += sizeof(Spine::Page);
+                    ++out.live_pages;
+                }
+            }
+
+            for (const Bucket& bucket : spine.buckets)
+            {
+                add_bucket(bucket, out.link_bytes, out.map_index_bytes, out.map_slot_bytes);
+                ++out.live_buckets;
+            }
+
+            if (spine.spare_page != nullptr)
+            {
+                out.spare_page_bytes += sizeof(Spine::Page);
+            }
+
+            if (spine.spare_bucket.has_value())
+            {
+                add_bucket(*spine.spare_bucket,
+                           out.spare_link_bytes,
+                           out.spare_map_index_bytes,
+                           out.spare_map_slot_bytes);
+                ++out.spare_buckets;
+                out.spare_link_capacity += spine.spare_bucket->links.capacity();
+                out.spare_map_capacity += spine.spare_bucket->map_index.capacity();
+            }
+        };
+
+        for (const Type& type : types_)
+        {
+            add_spine(type.outgoing);
+            add_spine(type.incoming);
+            out.added_bytes += type.added.capacity() * sizeof(Pair);
+            out.changed_bytes += type.changed.capacity() * sizeof(Pair);
+        }
+
+        return out;
+    }
+
+    std::size_t RelationStore::testing_retained_bytes() const
+    {
+        const Footprint foot = testing_footprint();
+        return foot.page_index_bytes + foot.page_object_bytes + foot.spare_page_bytes +
+               foot.bucket_vector_bytes + foot.owner_vector_bytes + foot.link_bytes +
+               foot.map_index_bytes + foot.map_slot_bytes + foot.spare_link_bytes +
+               foot.spare_map_index_bytes + foot.spare_map_slot_bytes + foot.added_bytes +
+               foot.changed_bytes + foot.cascade_bytes + foot.type_vector_bytes;
+    }
+
     bool RelationStore::find_name(const char* name, std::uint16_t& id) const
     {
         if (!built_ || name == nullptr)
@@ -290,6 +366,27 @@ namespace ecs::detail
         return buckets[id - 1];
     }
 
+    void RelationStore::release_bulk_capacity(Bucket& bucket)
+    {
+        constexpr std::size_t kKeepLinks = 1;
+        constexpr std::size_t kKeepMap = 8;
+
+        if (bucket.links.capacity() > kKeepLinks)
+        {
+            std::vector<Link> kept;
+            kept.reserve(kKeepLinks);
+            bucket.links.swap(kept);
+        }
+
+        if (bucket.map_index.capacity() > kKeepMap || bucket.map_slot.capacity() > kKeepMap)
+        {
+            std::vector<std::uint32_t> index(kKeepMap, Bucket::kEmpty);
+            std::vector<std::uint32_t> slots(kKeepMap, 0);
+            bucket.map_index.swap(index);
+            bucket.map_slot.swap(slots);
+        }
+    }
+
     void RelationStore::Spine::drop_if_empty(EntityIndex index)
     {
         const std::size_t page = static_cast<std::size_t>(index >> kShift);
@@ -310,6 +407,7 @@ namespace ecs::detail
 
         if (!spare_bucket.has_value())
         {
+            release_bulk_capacity(buckets[id - 1]);
             spare_bucket = std::move(buckets[id - 1]);
         }
 

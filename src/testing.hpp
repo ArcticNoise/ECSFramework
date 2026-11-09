@@ -29,6 +29,11 @@ namespace ecs
         {
             return world.relation_slot_capacity(World::component_type_key<R>(), source);
         }
+
+        static std::size_t relation_retained_bytes(const World& world)
+        {
+            return world.relation_retained_bytes();
+        }
     };
 
     namespace testing
@@ -42,6 +47,11 @@ namespace ecs
         std::size_t relation_slot_capacity(const World& world, Entity source)
         {
             return World::TestAccess::relation_slot_capacity<R>(world, source);
+        }
+
+        inline std::size_t relation_retained_bytes(const World& world)
+        {
+            return World::TestAccess::relation_retained_bytes(world);
         }
     } // namespace testing
 } // namespace ecs
