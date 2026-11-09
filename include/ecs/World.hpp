@@ -759,6 +759,7 @@ namespace ecs
                                              Entity source,
                                              Entity target) const;
         [[nodiscard]] std::size_t relation_slot_capacity(const void* type_key, Entity source) const;
+        [[nodiscard]] std::size_t relation_link_capacity(const void* type_key, Entity source) const;
         [[nodiscard]] std::size_t relation_retained_bytes() const;
         [[nodiscard]] Entity relation_target_impl(const void* type_key, Entity source) const;
         void each_relation_impl(const void* type_key,

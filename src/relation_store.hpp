@@ -46,6 +46,8 @@ namespace ecs::detail
         [[nodiscard]] bool exclusive_at(std::uint16_t id) const;
         [[nodiscard]] std::size_t testing_outgoing_slot_capacity(std::uint16_t id,
                                                                  EntityIndex source) const;
+        [[nodiscard]] std::size_t testing_outgoing_link_capacity(std::uint16_t id,
+                                                                 EntityIndex source) const;
 
         struct Footprint
         {

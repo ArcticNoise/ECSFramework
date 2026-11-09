@@ -132,6 +132,29 @@ namespace ecs::detail
         return 0;
     }
 
+    std::size_t RelationStore::testing_outgoing_link_capacity(std::uint16_t id,
+                                                              EntityIndex source) const
+    {
+        if (id >= types_.size())
+        {
+            return 0;
+        }
+
+        const Bucket* bucket = types_[id].outgoing.find(source);
+
+        if (bucket != nullptr)
+        {
+            return bucket->links.capacity();
+        }
+
+        if (types_[id].outgoing.spare_bucket.has_value())
+        {
+            return types_[id].outgoing.spare_bucket->links.capacity();
+        }
+
+        return 0;
+    }
+
     RelationStore::Footprint RelationStore::testing_footprint() const
     {
         Footprint out;
@@ -366,22 +389,27 @@ namespace ecs::detail
         return buckets[id - 1];
     }
 
-    void RelationStore::release_bulk_capacity(Bucket& bucket)
-    {
-        constexpr std::size_t kKeepLinks = 1;
-        constexpr std::size_t kKeepMap = 8;
+    constexpr std::size_t kParkedLimit = 64;
 
-        if (bucket.links.capacity() > kKeepLinks)
+#if defined(_MSC_VER)
+    __declspec(noinline)
+#else
+    [[gnu::noinline]] [[gnu::cold]]
+#endif
+    void
+    RelationStore::release_bulk_capacity(Bucket& bucket)
+    {
+        if (bucket.links.capacity() > kParkedLimit)
         {
             std::vector<Link> kept;
-            kept.reserve(kKeepLinks);
+            kept.reserve(kParkedLimit);
             bucket.links.swap(kept);
         }
 
-        if (bucket.map_index.capacity() > kKeepMap || bucket.map_slot.capacity() > kKeepMap)
+        if (bucket.map_index.capacity() > kParkedLimit || bucket.map_slot.capacity() > kParkedLimit)
         {
-            std::vector<std::uint32_t> index(kKeepMap, Bucket::kEmpty);
-            std::vector<std::uint32_t> slots(kKeepMap, 0);
+            std::vector<std::uint32_t> index(kParkedLimit, Bucket::kEmpty);
+            std::vector<std::uint32_t> slots(kParkedLimit, 0);
             bucket.map_index.swap(index);
             bucket.map_slot.swap(slots);
         }
@@ -407,8 +435,16 @@ namespace ecs::detail
 
         if (!spare_bucket.has_value())
         {
-            release_bulk_capacity(buckets[id - 1]);
-            spare_bucket = std::move(buckets[id - 1]);
+            Bucket& emptied = buckets[id - 1];
+
+            if (emptied.links.capacity() > kParkedLimit ||
+                emptied.map_index.capacity() > kParkedLimit ||
+                emptied.map_slot.capacity() > kParkedLimit) [[unlikely]]
+            {
+                release_bulk_capacity(emptied);
+            }
+
+            spare_bucket = std::move(emptied);
         }
 
         if (id != last)

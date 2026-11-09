@@ -125,6 +125,23 @@ namespace ecs
         return impl_->relations_->testing_outgoing_slot_capacity(id, source.index);
     }
 
+    std::size_t World::relation_link_capacity(const void* type_key, Entity source) const
+    {
+        if (impl_->relations_ == nullptr || !impl_->relations_->built() || source.is_null())
+        {
+            return 0;
+        }
+
+        std::uint16_t id = 0;
+
+        if (!impl_->relations_->find_id(type_key, id))
+        {
+            return 0;
+        }
+
+        return impl_->relations_->testing_outgoing_link_capacity(id, source.index);
+    }
+
     std::size_t World::relation_retained_bytes() const
     {
         if (impl_->relations_ == nullptr)
