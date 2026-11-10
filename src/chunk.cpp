@@ -444,6 +444,42 @@ namespace ecs::detail
         return local;
     }
 
+    std::uint32_t Chunk::append_repeated(const Entity* src_entities,
+                                         std::uint32_t n,
+                                         const void* const* values)
+    {
+        const std::uint32_t local = count_;
+
+        if (n == 0 || src_entities == nullptr)
+        {
+            return local;
+        }
+
+        std::memcpy(entities_ + local, src_entities, static_cast<std::size_t>(n) * sizeof(Entity));
+
+        for (std::size_t column = 0; column < columns_.size(); ++column)
+        {
+            const std::uint32_t size = column < sizes_.size() ? sizes_[column] : 0;
+
+            if (size == 0 || values == nullptr || values[column] == nullptr ||
+                columns_[column] == nullptr)
+            {
+                continue;
+            }
+
+            auto* dst =
+                static_cast<std::byte*>(columns_[column]) + static_cast<std::size_t>(local) * size;
+
+            for (std::uint32_t row = 0; row < n; ++row)
+            {
+                std::memcpy(dst + static_cast<std::size_t>(row) * size, values[column], size);
+            }
+        }
+
+        count_ += n;
+        return local;
+    }
+
     void Chunk::discard_suffix(std::uint32_t n)
     {
         if (n > count_)

@@ -115,6 +115,7 @@ namespace ecs::detail
         void cascade_unmark(EntityIndex index);
 
         void clear_marks();
+        void clear_pairs();
 
     private:
         struct End

@@ -44,7 +44,7 @@ namespace ecs
 }
 ```
 
-A further nested namespace block is indented another level. `namespace ecs::detail` is one namespace definition, so its body is indented once. Short functions, lambdas, blocks, `if`s, and loops put the brace on the next line. An anonymous namespace in a `.cpp` file is at file scope, never inside a named namespace. No blank line immediately after `{` or immediately before `}`, and never two blank lines in a row (`KeepEmptyLinesAtTheStartOfBlocks: false`, `MaxEmptyLinesToKeep: 1`). Put one blank line before and after each `if` / `else` chain, `for`, `while`, `do`, and `switch`, unless the block directly follows `{` or is directly followed by `}`. `else` stays with its `if`. `tools/check_style.py` enforces those three rules; clang-format does not express the control-block spacing. Do not run clang-format on Markdown. One public type per header. Private helpers under `src/` may stay grouped. Query access is `T` (write), `const T` (read), and `Exclude<T>`.
+A further nested namespace block is indented another level. `namespace ecs::detail` is one namespace definition, so its body is indented once. Short functions, lambdas, blocks, `if`s, and loops put the brace on the next line. An anonymous namespace in a `.cpp` file is at file scope, never inside a named namespace. No blank line immediately after `{` or immediately before `}`, and never two blank lines in a row (`KeepEmptyLinesAtTheStartOfBlocks: false`, `MaxEmptyLinesToKeep: 1`). Put one blank line before and after each `if` / `else` chain, `for`, `while`, `do`, and `switch`, unless the block directly follows `{` or is directly followed by `}`. `else` stays with its `if`. `tools/check_style.py` enforces those three rules; clang-format does not express the control-block spacing. Do not run clang-format on Markdown. One public type per header. Private helpers under `src/` may stay grouped. Query access is `T` (write), `const T` (read), and `Exclude<T>`. `Or<A, B, ...>` is a read-only presence filter, not a value passed to `each`.
 
 ## Components
 
@@ -60,7 +60,7 @@ ECS_COMPONENT_EX(Tag, ecs::EComponentFlags::None);
 ```
 
 - Regular: stored on entities (archetype SoA). Singleton: at most one per `World`; use `set_singleton` / `singleton` / `singleton_mut`, never `add<T>(entity)` (`IsSingleton`). OneFrame may combine with Singleton.
-- An empty component (`struct Tag {};`) is a tag. It stays in the archetype signature and stores no per-row bytes, so chunk capacity ignores it. `get`, `get_mut`, `singleton`, `singleton_mut`, and a query term `T` or `const T` all yield one shared empty value of that type. The pointer is null when the tag is absent. `add` and `set` copy nothing. `Exclude`, `Optional`, `Changed`, `Added`, observers, save/load, prefabs, OneFrame, and multi-component packs follow the same presence rule as a sized component.
+- An empty component (`struct Tag {};`) is a tag. It stays in the archetype signature and stores no per-row bytes, so chunk capacity ignores it. `get`, `get_mut`, `singleton`, `singleton_mut`, and a query term `T` or `const T` all yield one shared empty value of that type. The pointer is null when the tag is absent. `add` and `set` copy nothing. `Exclude`, `Or`, `Optional`, `Changed`, `Added`, observers, save/load, prefabs, OneFrame, and multi-component packs follow the same presence rule as a sized component.
 - Type identity is the registration **name string**, not `typeid`. Dense ids are assigned at `World::build()` by lexicographic name.
 - Register with codegen or `world.register_component<T>()`. Duplicate names → `DuplicateRegistration`.
 - Do not put domain types into the ECSFramework repo; test fixtures only.
@@ -157,6 +157,14 @@ world.query<Position, const Velocity>().each_chunk(
         }
     });
 ```
+
+`Or<A, B, ...>` matches an archetype that contains at least one of the listed components. It is not passed to `each` or `each_chunk`. It ANDs with `Exclude`, `Optional`, `Changed`, and `Added`. `Changed` / `Added` still require their own column and row mark; `Or` does not read or write those bits. Each member is a read: the system lists it in `Reads` or `Writes`. It is not a write and does not mark `Changed`. An undeclared member is `AccessConflict` (`"<System> read <Name>"`). A singleton member is `IsSingleton`. Wrappers do not nest inside `Or`.
+
+`clone(entity)` copies that live entity's components, tags, and outgoing relations into one new row of the same archetype. A self-target is retargeted to the clone. Incoming pairs, singletons, and prefab links are not copied. `OnAdded` fires as for an add. Inside `update` the call is one recorded command and returns a pending id. Every copied component and outgoing relation must be in `Writes`.
+
+`create_n(count, out)` and `create_n(count, out, values...)` insert `count` entities into one archetype and write the ids to the caller array. `count == 0` is `Ok`. A pack requires `build()` and `Writes` for each type. The call is all or nothing. Inside `update` it is one command.
+
+`reset()` drops rows, pairs, prefabs, and singleton values. It keeps component, system, observer, and relation registrations, enabled flags, and the baked schedule. The world stays usable without `register` or `build`. `state_hash()` matches a freshly built world. `frame()` returns to 0 and the next `create()` id matches that fresh world. During `update` or `each` it returns `AccessConflict` and drops nothing.
 
 `each_chunk` is the same query as `each`, one call per contiguous matching run (one non-empty chunk when the query has no `Changed` or `Added` term). The first argument is the row count. Each later argument is a `ColumnSpan` for a non-exclude term. `data()`, `size()`, and `stride()` are the column pointer, the row count, and the stored element size. An empty component has `stride()` 0 and `data()` equal to `get` for that tag. A mutable span marks `Changed` for every row in the run; a `ColumnSpan<const T>` does not. Access checks match `each`. A `ColumnSpan` and its `data()` / `operator[]` are valid only until `each_chunk` returns.
 

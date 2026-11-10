@@ -1,5 +1,7 @@
 #include "entity_pool.hpp"
 
+#include <algorithm>
+
 namespace ecs::detail
 {
     EntityPool::EntityPool(EntityIndex max_entities)
@@ -41,6 +43,15 @@ namespace ecs::detail
         occupied_[index] = 1;
         ++living_count_;
         return Entity{index, generations_[index]};
+    }
+
+    void EntityPool::reset()
+    {
+        next_index_ = 1;
+        living_count_ = 0;
+        std::fill(generations_.begin(), generations_.end(), static_cast<EntityGeneration>(0));
+        std::fill(occupied_.begin(), occupied_.end(), static_cast<std::uint8_t>(0));
+        free_list_.clear();
     }
 
     Entity EntityPool::reserve()

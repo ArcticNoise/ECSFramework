@@ -80,6 +80,16 @@ namespace ecs::detail
                                     const void* const* src_columns,
                                     const std::uint32_t* sizes,
                                     std::size_t map_count);
+        std::uint32_t append_repeated(ArchetypeId id,
+                                      const Entity* entities,
+                                      std::uint32_t n,
+                                      const void* const* values);
+        void fill_mark_span(ArchetypeId id,
+                            std::uint32_t row,
+                            std::uint32_t count,
+                            std::uint32_t component_index,
+                            EColumnMark mark);
+        void clear_rows();
         void discard_suffix(ArchetypeId id, std::uint32_t chunk, std::uint32_t n);
         void trim_empty_chunks(ArchetypeId id);
         void set_mark(ArchetypeId id,

@@ -41,6 +41,129 @@ namespace ecs::detail
         return pending;
     }
 
+    Entity CommandBuffer::clone_entity(World& world, Entity source)
+    {
+        const EntityIndex max_entities = world.config().max_entities;
+
+        if (max_entities < 2)
+        {
+            return kNullEntity;
+        }
+
+        const EntityIndex live_cap = max_entities - 1;
+        const EntityIndex living = world.living_count();
+
+        if (living >= live_cap || pending_creates_ >= live_cap - living)
+        {
+            return kNullEntity;
+        }
+
+        if (next_pending_ == 0 || next_pending_ >= kPendingFlag)
+        {
+            return kNullEntity;
+        }
+
+        Entity pending;
+        pending.index = kPendingFlag | next_pending_;
+        pending.generation = origin_;
+        ++next_pending_;
+        ++pending_creates_;
+        Command cmd;
+        cmd.kind = EKind::Clone;
+        cmd.entity = source;
+        cmd.size = static_cast<std::uint32_t>(sizeof(Entity));
+        cmd.data_offset = append_bytes(&pending, cmd.size);
+        commands_.push_back(cmd);
+        return pending;
+    }
+
+    EStatus CommandBuffer::create_n(World& world,
+                                    std::uint32_t count,
+                                    const ComponentTypeId* types,
+                                    const void* const* bytes,
+                                    const std::uint32_t* sizes,
+                                    std::uint32_t type_count,
+                                    Entity* out)
+    {
+        if (out == nullptr || count == 0)
+        {
+            return EStatus::InvalidEntity;
+        }
+
+        const EntityIndex max_entities = world.config().max_entities;
+
+        if (max_entities < 2)
+        {
+            return EStatus::CapacityExceeded;
+        }
+
+        const EntityIndex live_cap = max_entities - 1;
+        const EntityIndex living = world.living_count();
+
+        if (living >= live_cap || pending_creates_ > live_cap - living ||
+            count > live_cap - living - pending_creates_)
+        {
+            return EStatus::CapacityExceeded;
+        }
+
+        if (next_pending_ == 0 || next_pending_ + count >= kPendingFlag)
+        {
+            return EStatus::CapacityExceeded;
+        }
+
+        std::vector<Entity> pendings;
+        pendings.reserve(count);
+
+        for (std::uint32_t n = 0; n < count; ++n)
+        {
+            Entity pending;
+            pending.index = kPendingFlag | next_pending_;
+            pending.generation = origin_;
+            ++next_pending_;
+            ++pending_creates_;
+            pendings.push_back(pending);
+            out[n] = pending;
+        }
+
+        struct Header
+        {
+            std::uint32_t count = 0;
+            std::uint32_t type_count = 0;
+        };
+        Header header{count, type_count};
+        std::vector<std::byte> blob(sizeof(Header) + pendings.size() * sizeof(Entity));
+        std::memcpy(blob.data(), &header, sizeof(Header));
+        std::memcpy(blob.data() + sizeof(Header),
+                    pendings.data(),
+                    pendings.size() * sizeof(Entity));
+
+        for (std::uint32_t t = 0; t < type_count; ++t)
+        {
+            const std::uint32_t size = sizes != nullptr ? sizes[t] : 0;
+            const std::size_t at = blob.size();
+            blob.resize(at + sizeof(ComponentTypeId) + sizeof(std::uint32_t) + size);
+            std::byte* cursor = blob.data() + at;
+            const ComponentTypeId id = types != nullptr ? types[t] : 0;
+            std::memcpy(cursor, &id, sizeof(id));
+            std::memcpy(cursor + sizeof(ComponentTypeId), &size, sizeof(size));
+
+            if (size > 0 && bytes != nullptr && bytes[t] != nullptr)
+            {
+                std::memcpy(cursor + sizeof(ComponentTypeId) + sizeof(std::uint32_t),
+                            bytes[t],
+                            size);
+            }
+        }
+
+        Command cmd;
+        cmd.kind = EKind::CreateN;
+        cmd.entity = pendings.front();
+        cmd.size = static_cast<std::uint32_t>(blob.size());
+        cmd.data_offset = append_bytes(blob.data(), cmd.size);
+        commands_.push_back(cmd);
+        return EStatus::Ok;
+    }
+
     void CommandBuffer::destroy(Entity entity)
     {
         Command cmd;

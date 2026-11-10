@@ -1264,4 +1264,17 @@ namespace ecs::detail
             type.changed.clear();
         }
     }
+
+    void RelationStore::clear_pairs()
+    {
+        for (Type& type : types_)
+        {
+            type.outgoing = Spine{};
+            type.incoming = Spine{};
+            type.added.clear();
+            type.changed.clear();
+        }
+
+        cascade_.clear();
+    }
 } // namespace ecs::detail

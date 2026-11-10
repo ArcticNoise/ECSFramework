@@ -22,6 +22,7 @@ namespace ecs::detail
         ~EntityPool() = default;
 
         [[nodiscard]] Entity create();
+        void reset();
         [[nodiscard]] Entity reserve();
         EStatus commit(Entity entity);
         EStatus destroy(Entity entity);

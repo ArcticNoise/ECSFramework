@@ -553,6 +553,54 @@ namespace
             });
     }
 
+    ecs::World* g_bulk = nullptr;
+    std::vector<ecs::Entity>* g_bulk_ids = nullptr;
+    ecs::World* g_singles = nullptr;
+
+    void prepare_bulk()
+    {
+        if (g_bulk == nullptr)
+        {
+            static ecs::World world = make_world();
+            static_cast<void>(world.register_component<BenchPosition>());
+            static_cast<void>(world.build());
+            static std::vector<ecs::Entity> ids(static_cast<std::size_t>(kStructuralEntities));
+            g_bulk = &world;
+            g_bulk_ids = &ids;
+        }
+
+        static_cast<void>(g_bulk->reset());
+    }
+
+    void run_bulk()
+    {
+        static_cast<void>(g_bulk->create_n(static_cast<std::uint32_t>(kStructuralEntities),
+                                           g_bulk_ids->data(),
+                                           BenchPosition{1.f, 0.f, 0.f}));
+    }
+
+    void prepare_singles()
+    {
+        if (g_singles == nullptr)
+        {
+            static ecs::World world = make_world();
+            static_cast<void>(world.register_component<BenchPosition>());
+            static_cast<void>(world.build());
+            g_singles = &world;
+        }
+
+        static_cast<void>(g_singles->reset());
+    }
+
+    void run_singles()
+    {
+        for (int i = 0; i < kStructuralEntities; ++i)
+        {
+            const ecs::Entity entity = g_singles->create();
+            static_cast<void>(g_singles->add<BenchPosition>(entity, {1.f, 0.f, 0.f}));
+        }
+    }
+
 #if defined(ECS_BENCH_FEATURES)
     ecs::World* g_relation = nullptr;
     std::vector<ecs::Entity>* g_relation_entities = nullptr;
@@ -652,6 +700,8 @@ int main()
         {"changed", &prepare_plain, &run_changed},
         {"changed_sparse", &prepare_plain, &run_changed_sparse},
         {"optional", &prepare_plain, &run_optional},
+        {"bulk_create_100k", &prepare_bulk, &run_bulk},
+        {"bulk_singles_100k", &prepare_singles, &run_singles},
 #if defined(ECS_BENCH_FEATURES)
         {"relation_add_remove", &prepare_features, &run_relation},
         {"prefab_instantiate", &prepare_features, &run_prefab},

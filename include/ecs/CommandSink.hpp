@@ -29,6 +29,13 @@ namespace ecs
         EStatus add_relation(Entity source, Entity target, ComponentTypeId relation);
         EStatus remove_relation(Entity source, Entity target, ComponentTypeId relation);
         EStatus instantiate_prefab(std::uint32_t index, std::uint32_t generation, Entity& out);
+        EStatus clone_entity(Entity source, Entity& out);
+        EStatus create_n(std::uint32_t count,
+                         Entity* out,
+                         const ComponentTypeId* types,
+                         const void* const* bytes,
+                         const std::uint32_t* sizes,
+                         std::uint32_t type_count);
         void note_pending(Entity pending, Entity real);
 
     private:

@@ -472,6 +472,8 @@ namespace ecs
             std::vector<ComponentTypeId> writes;
             std::vector<ComponentTypeId> reads;
             std::vector<ComponentTypeId> excludes;
+            std::vector<ComponentTypeId> or_ids;
+            std::vector<std::uint32_t> or_groups;
             std::vector<detail::ArchetypeId> matches;
             std::size_t archetype_gen = 0;
         };
@@ -539,7 +541,128 @@ namespace ecs
                 }
             }
 
+            std::size_t cursor = 0;
+
+            for (const std::uint32_t group : entry.or_groups)
+            {
+                bool any = false;
+
+                for (std::uint32_t i = 0; i < group; ++i)
+                {
+                    if (store_.has_type(arch, entry.or_ids[cursor + i]))
+                    {
+                        any = true;
+                        break;
+                    }
+                }
+
+                if (!any)
+                {
+                    return false;
+                }
+
+                cursor += group;
+            }
+
             return true;
+        }
+
+        static void assign_or(const ComponentTypeId* ids,
+                              std::size_t id_count,
+                              const std::uint32_t* groups,
+                              std::size_t group_count,
+                              std::vector<ComponentTypeId>& out_ids,
+                              std::vector<std::uint32_t>& out_groups)
+        {
+            out_ids.clear();
+            out_groups.clear();
+
+            if (ids == nullptr || groups == nullptr || group_count == 0)
+            {
+                return;
+            }
+
+            std::size_t cursor = 0;
+            std::vector<ComponentTypeId> scratch;
+
+            for (std::size_t g = 0; g < group_count; ++g)
+            {
+                const std::uint32_t n = groups[g];
+                scratch.clear();
+
+                if (cursor + n <= id_count)
+                {
+                    scratch.assign(ids + cursor, ids + cursor + n);
+                }
+
+                sort_unique(scratch);
+                out_groups.push_back(static_cast<std::uint32_t>(scratch.size()));
+                out_ids.insert(out_ids.end(), scratch.begin(), scratch.end());
+                cursor += n;
+            }
+        }
+
+        static bool same_or(const std::vector<ComponentTypeId>& cached_ids,
+                            const std::vector<std::uint32_t>& cached_groups,
+                            const ComponentTypeId* ids,
+                            std::size_t id_count,
+                            const std::uint32_t* groups,
+                            std::size_t group_count,
+                            std::vector<ComponentTypeId>& scratch)
+        {
+            if (cached_groups.size() != group_count)
+            {
+                return false;
+            }
+
+            if (group_count == 0)
+            {
+                return cached_ids.empty();
+            }
+
+            if (ids == nullptr || groups == nullptr)
+            {
+                return false;
+            }
+
+            std::size_t cursor = 0;
+            std::size_t cached_cursor = 0;
+
+            for (std::size_t g = 0; g < group_count; ++g)
+            {
+                const std::uint32_t n = groups[g];
+                scratch.clear();
+
+                if (cursor + n <= id_count)
+                {
+                    scratch.assign(ids + cursor, ids + cursor + n);
+                }
+
+                sort_unique(scratch);
+
+                if (scratch.size() != cached_groups[g])
+                {
+                    return false;
+                }
+
+                if (cached_cursor + scratch.size() > cached_ids.size())
+                {
+                    return false;
+                }
+
+                for (std::size_t i = 0; i < scratch.size(); ++i)
+                {
+                    if (cached_ids[cached_cursor + i] != scratch[i])
+                    {
+                        return false;
+                    }
+                }
+
+                cursor += n;
+                cached_cursor += scratch.size();
+            }
+
+            return cached_cursor == cached_ids.size() && cursor == id_count;
         }
 
         void extend_query(QueryCacheEntry& entry) const

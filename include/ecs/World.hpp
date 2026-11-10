@@ -164,6 +164,21 @@ namespace ecs
         }
 
         [[nodiscard]] Entity create();
+        EStatus create_n(std::uint32_t count, Entity* out);
+
+        template <typename T, typename... Rest>
+        EStatus create_n(std::uint32_t count, Entity* out, const T& first, const Rest&... rest)
+        {
+            constexpr std::uint32_t n = 1 + static_cast<std::uint32_t>(sizeof...(Rest));
+            const void* keys[] = {component_type_key<T>(), component_type_key<Rest>()...};
+            const void* bytes[] = {&first, &rest...};
+            const std::uint32_t sizes[] = {component_stored_size<T>(),
+                                           component_stored_size<Rest>()...};
+            return create_n_impl(count, out, keys, bytes, sizes, n);
+        }
+
+        [[nodiscard]] Entity clone(Entity source);
+        EStatus reset();
         EStatus destroy(Entity entity);
         [[nodiscard]] bool alive(Entity entity) const;
         [[nodiscard]] const WorldConfig& config() const;
@@ -596,6 +611,10 @@ namespace ecs
             std::size_t changed_count = 0;
             const ComponentTypeId* added = nullptr;
             std::size_t added_count = 0;
+            const ComponentTypeId* or_ids = nullptr;
+            std::size_t or_id_count = 0;
+            const std::uint32_t* or_groups = nullptr;
+            std::size_t or_group_count = 0;
         };
 
         [[nodiscard]] EStatus query_resolve_type(const void* type_key, ComponentTypeId& id) const;
@@ -654,7 +673,19 @@ namespace ecs
                                              ComponentTypeId* changed,
                                              std::size_t& changed_count,
                                              ComponentTypeId* added,
-                                             std::size_t& added_count) const;
+                                             std::size_t& added_count,
+                                             ComponentTypeId* or_ids,
+                                             std::size_t& or_id_count,
+                                             std::uint32_t* or_groups,
+                                             std::size_t& or_group_count) const;
+
+        template <typename... Ts>
+        void collect_or_pack(std::type_identity<Or<Ts...>>,
+                             bool& resolved,
+                             ComponentTypeId* or_ids,
+                             std::size_t& or_id_count,
+                             std::uint32_t* or_groups,
+                             std::size_t& or_group_count) const;
 
         template <typename T>
         static const void* component_type_key()
@@ -701,16 +732,20 @@ namespace ecs
         static void touch_mark_interest()
         {
             using Traits = QueryTerm<Term>;
-            using C = typename Traits::component;
 
-            if constexpr (Traits::is_changed)
+            if constexpr (Traits::is_changed || Traits::is_added)
             {
-                static_cast<void>(kInterestChanged<C>);
-            }
+                using C = typename Traits::component;
 
-            if constexpr (Traits::is_added)
-            {
-                static_cast<void>(kInterestAdded<C>);
+                if constexpr (Traits::is_changed)
+                {
+                    static_cast<void>(kInterestChanged<C>);
+                }
+
+                if constexpr (Traits::is_added)
+                {
+                    static_cast<void>(kInterestAdded<C>);
+                }
             }
         }
 
@@ -919,6 +954,20 @@ namespace ecs
         EStatus prefab_remove_impl(PrefabId id, const void* type_key);
         EStatus prefab_relate_impl(PrefabId source, PrefabId target, const void* type_key);
         Entity instantiate_now(PrefabId id, EStatus& status);
+        Entity clone_now(Entity source, EStatus& status);
+        EStatus create_n_impl(std::uint32_t count,
+                              Entity* out,
+                              const void* const* type_keys,
+                              const void* const* bytes,
+                              const std::uint32_t* sizes,
+                              std::uint32_t type_count);
+        EStatus create_n_now(std::uint32_t count,
+                             Entity* out,
+                             const ComponentTypeId* types,
+                             const void* const* bytes,
+                             const std::uint32_t* sizes,
+                             std::uint32_t type_count);
+        EStatus reset_now();
         const void* singleton_impl(const void* type_key) const;
         void* singleton_mut_impl(const void* type_key);
 
@@ -1005,7 +1054,7 @@ namespace ecs
     {
         using Traits = QueryTerm<Term>;
 
-        if constexpr (Traits::is_exclude)
+        if constexpr (Traits::is_exclude || Traits::is_or)
         {
             if constexpr (sizeof...(Rest) == 0)
             {
@@ -1148,6 +1197,63 @@ namespace ecs
         }
     }
 
+    template <typename... Ts>
+    void World::collect_or_pack(std::type_identity<Or<Ts...>>,
+                                bool& resolved,
+                                ComponentTypeId* or_ids,
+                                std::size_t& or_id_count,
+                                std::uint32_t* or_groups,
+                                std::size_t& or_group_count) const
+    {
+        constexpr std::size_t kPack = sizeof...(Ts);
+        ComponentTypeId raw[kPack == 0 ? 1 : kPack]{};
+        std::size_t raw_count = 0;
+        bool group_ok = true;
+        auto one = [&](auto tag)
+        {
+            using C = std::remove_cv_t<typename decltype(tag)::type>;
+            ComponentTypeId id = 0;
+            const EStatus status = query_resolve_type(component_type_key<C>(), id);
+
+            if (status == EStatus::IsSingleton)
+            {
+                note_status(EStatus::IsSingleton, "IsSingleton");
+                resolved = false;
+                group_ok = false;
+                return;
+            }
+
+            if (status != EStatus::Ok)
+            {
+                resolved = false;
+                group_ok = false;
+                return;
+            }
+
+            if (check_declared_access(component_type_key<C>(), false) != EStatus::Ok)
+            {
+                resolved = false;
+                group_ok = false;
+                return;
+            }
+
+            raw[raw_count++] = id;
+        };
+        (one(std::type_identity<Ts>{}), ...);
+
+        if (!group_ok || raw_count == 0)
+        {
+            return;
+        }
+
+        or_groups[or_group_count++] = static_cast<std::uint32_t>(raw_count);
+
+        for (std::size_t i = 0; i < raw_count; ++i)
+        {
+            or_ids[or_id_count++] = raw[i];
+        }
+    }
+
     template <typename... Cs>
     bool World::collect_query_ids(ComponentTypeId* writes,
                                   std::size_t& write_count,
@@ -1158,7 +1264,11 @@ namespace ecs
                                   ComponentTypeId* changed,
                                   std::size_t& changed_count,
                                   ComponentTypeId* added,
-                                  std::size_t& added_count) const
+                                  std::size_t& added_count,
+                                  ComponentTypeId* or_ids,
+                                  std::size_t& or_id_count,
+                                  std::uint32_t* or_groups,
+                                  std::size_t& or_group_count) const
     {
         (touch_mark_interest<Cs>(), ...);
         bool resolved = true;
@@ -1166,68 +1276,81 @@ namespace ecs
         {
             using Term = typename decltype(tag)::type;
             using Traits = QueryTerm<Term>;
-            using C = typename Traits::component;
-            ComponentTypeId id = 0;
 
-            const EStatus resolved_status = query_resolve_type(component_type_key<C>(), id);
-
-            if (resolved_status == EStatus::IsSingleton)
+            if constexpr (Traits::is_or)
             {
-                note_status(EStatus::IsSingleton, "IsSingleton");
-                resolved = false;
-                return;
+                collect_or_pack(std::type_identity<Term>{},
+                                resolved,
+                                or_ids,
+                                or_id_count,
+                                or_groups,
+                                or_group_count);
             }
-
-            if constexpr (Traits::is_optional)
+            else
             {
-                if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
-                    EStatus::Ok)
+                using C = typename Traits::component;
+                ComponentTypeId id = 0;
+
+                const EStatus resolved_status = query_resolve_type(component_type_key<C>(), id);
+
+                if (resolved_status == EStatus::IsSingleton)
                 {
+                    note_status(EStatus::IsSingleton, "IsSingleton");
                     resolved = false;
+                    return;
                 }
 
-                return;
-            }
+                if constexpr (Traits::is_optional)
+                {
+                    if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
+                        EStatus::Ok)
+                    {
+                        resolved = false;
+                    }
 
-            if (resolved_status != EStatus::Ok)
-            {
-                resolved = false;
-                return;
-            }
+                    return;
+                }
 
-            if constexpr (!Traits::is_exclude)
-            {
-                if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
-                    EStatus::Ok)
+                if (resolved_status != EStatus::Ok)
                 {
                     resolved = false;
                     return;
                 }
-            }
 
-            if constexpr (Traits::is_exclude)
-            {
-                excludes[exclude_count++] = id;
-            }
-            else if constexpr (Traits::is_const)
-            {
-                reads[read_count++] = id;
-            }
-            else
-            {
-                writes[write_count++] = id;
-            }
+                if constexpr (!Traits::is_exclude)
+                {
+                    if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
+                        EStatus::Ok)
+                    {
+                        resolved = false;
+                        return;
+                    }
+                }
 
-            if constexpr (Traits::is_changed)
-            {
-                changed[changed_count++] = id;
-                note_resolved_changed(id);
-            }
+                if constexpr (Traits::is_exclude)
+                {
+                    excludes[exclude_count++] = id;
+                }
+                else if constexpr (Traits::is_const)
+                {
+                    reads[read_count++] = id;
+                }
+                else
+                {
+                    writes[write_count++] = id;
+                }
 
-            if constexpr (Traits::is_added)
-            {
-                added[added_count++] = id;
-                note_resolved_added(id);
+                if constexpr (Traits::is_changed)
+                {
+                    changed[changed_count++] = id;
+                    note_resolved_changed(id);
+                }
+
+                if constexpr (Traits::is_added)
+                {
+                    added[added_count++] = id;
+                    note_resolved_added(id);
+                }
             }
         };
         (collect(std::type_identity<Cs>{}), ...);
@@ -1237,19 +1360,37 @@ namespace ecs
     template <typename... Cs>
     std::size_t World::query_count() const
     {
+        constexpr std::size_t kOrIds = (or_term_count_v<Cs> + ... + 0);
+        constexpr std::size_t kOrGroups = (or_group_count_v<Cs> + ... + 0);
         ComponentTypeId writes[sizeof...(Cs) + 1]{};
         ComponentTypeId reads[sizeof...(Cs) + 1]{};
         ComponentTypeId excludes[sizeof...(Cs) + 1]{};
         ComponentTypeId changed[sizeof...(Cs) + 1]{};
         ComponentTypeId added[sizeof...(Cs) + 1]{};
+        ComponentTypeId or_ids[kOrIds + 1]{};
+        std::uint32_t or_groups[kOrGroups + 1]{};
         std::size_t nw = 0;
         std::size_t nr = 0;
         std::size_t ne = 0;
         std::size_t nchanged = 0;
         std::size_t nadded = 0;
+        std::size_t nor = 0;
+        std::size_t ngroups = 0;
 
-        if (!collect_query_ids<
-                Cs...>(writes, nw, reads, nr, excludes, ne, changed, nchanged, added, nadded))
+        if (!collect_query_ids<Cs...>(writes,
+                                      nw,
+                                      reads,
+                                      nr,
+                                      excludes,
+                                      ne,
+                                      changed,
+                                      nchanged,
+                                      added,
+                                      nadded,
+                                      or_ids,
+                                      nor,
+                                      or_groups,
+                                      ngroups))
         {
             return 0;
         }
@@ -1267,6 +1408,10 @@ namespace ecs
         ids.changed_count = nchanged;
         ids.added = added;
         ids.added_count = nadded;
+        ids.or_ids = or_ids;
+        ids.or_id_count = nor;
+        ids.or_groups = or_groups;
+        ids.or_group_count = ngroups;
         std::size_t total = 0;
         for_query_archetypes(
             ids,
@@ -1348,19 +1493,37 @@ namespace ecs
     void World::query_visit_runs(Fn&& on_run)
     {
         constexpr std::size_t kPack = sizeof...(Cs);
+        constexpr std::size_t kOrIds = (or_term_count_v<Cs> + ... + 0);
+        constexpr std::size_t kOrGroups = (or_group_count_v<Cs> + ... + 0);
         ComponentTypeId writes[kPack + 1]{};
         ComponentTypeId reads[kPack + 1]{};
         ComponentTypeId excludes[kPack + 1]{};
         ComponentTypeId changed[kPack + 1]{};
         ComponentTypeId added[kPack + 1]{};
+        ComponentTypeId or_ids[kOrIds + 1]{};
+        std::uint32_t or_groups[kOrGroups + 1]{};
         std::size_t nw = 0;
         std::size_t nr = 0;
         std::size_t ne = 0;
         std::size_t nchanged = 0;
         std::size_t nadded = 0;
+        std::size_t nor = 0;
+        std::size_t ngroups = 0;
 
-        if (!collect_query_ids<
-                Cs...>(writes, nw, reads, nr, excludes, ne, changed, nchanged, added, nadded))
+        if (!collect_query_ids<Cs...>(writes,
+                                      nw,
+                                      reads,
+                                      nr,
+                                      excludes,
+                                      ne,
+                                      changed,
+                                      nchanged,
+                                      added,
+                                      nadded,
+                                      or_ids,
+                                      nor,
+                                      or_groups,
+                                      ngroups))
         {
             return;
         }
@@ -1384,6 +1547,10 @@ namespace ecs
         ids.changed_count = nchanged;
         ids.added = added;
         ids.added_count = nadded;
+        ids.or_ids = or_ids;
+        ids.or_id_count = nor;
+        ids.or_groups = or_groups;
+        ids.or_group_count = ngroups;
         ComponentTypeId term_types[kPack + 1]{};
         std::uint8_t term_skip[kPack + 1]{};
         std::uint8_t term_optional[kPack + 1]{};
@@ -1393,14 +1560,16 @@ namespace ecs
         {
             using Term = typename decltype(tag)::type;
             using Traits = QueryTerm<Term>;
-            using C = typename Traits::component;
-            term_skip[term_i] = Traits::is_exclude ? static_cast<std::uint8_t>(1) : 0;
+            term_skip[term_i] =
+                (Traits::is_exclude || Traits::is_or) ? static_cast<std::uint8_t>(1) : 0;
             term_optional[term_i] = Traits::is_optional ? static_cast<std::uint8_t>(1) : 0;
-            term_mutable[term_i] =
-                (!Traits::is_const && !Traits::is_exclude) ? static_cast<std::uint8_t>(1) : 0;
+            term_mutable[term_i] = (!Traits::is_const && !Traits::is_exclude && !Traits::is_or)
+                                       ? static_cast<std::uint8_t>(1)
+                                       : 0;
 
-            if constexpr (!Traits::is_exclude)
+            if constexpr (!Traits::is_exclude && !Traits::is_or)
             {
+                using C = typename Traits::component;
                 ComponentTypeId id = 0;
                 const EStatus resolved = query_resolve_type(component_type_key<C>(), id);
 
@@ -1638,7 +1807,7 @@ namespace ecs
     {
         using Traits = QueryTerm<Term>;
 
-        if constexpr (Traits::is_exclude)
+        if constexpr (Traits::is_exclude || Traits::is_or)
         {
             if constexpr (sizeof...(Rest) == 0)
             {
@@ -1887,5 +2056,34 @@ namespace ecs
         }
 
         return world_->instantiate_n(id, count, out);
+    }
+
+    inline Entity SystemContext::clone(Entity source)
+    {
+        return world_ != nullptr ? world_->clone(source) : kNullEntity;
+    }
+
+    inline EStatus SystemContext::create_n(std::uint32_t count, Entity* out)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->create_n(count, out);
+    }
+
+    template <typename T, typename... Rest>
+    EStatus SystemContext::create_n(std::uint32_t count,
+                                    Entity* out,
+                                    const T& first,
+                                    const Rest&... rest)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->create_n<T, Rest...>(count, out, first, rest...);
     }
 } // namespace ecs

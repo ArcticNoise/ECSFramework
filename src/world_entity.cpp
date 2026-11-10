@@ -2,6 +2,8 @@
 
 #include <ecs/CommandSink.hpp>
 
+#include <algorithm>
+#include <cstring>
 #include <vector>
 
 namespace
@@ -18,6 +20,11 @@ namespace
             hash ^= bytes[i];
             hash *= kFnvPrime;
         }
+    }
+
+    void note_target(void* user, ecs::Entity target)
+    {
+        static_cast<std::vector<ecs::Entity>*>(user)->push_back(target);
     }
 } // namespace
 
@@ -573,5 +580,545 @@ namespace ecs
         }
 
         return hash;
+    }
+
+    EStatus World::create_n(std::uint32_t count, Entity* out)
+    {
+        return create_n_impl(count, out, nullptr, nullptr, nullptr, 0);
+    }
+
+    EStatus World::create_n_impl(std::uint32_t count,
+                                 Entity* out,
+                                 const void* const* type_keys,
+                                 const void* const* bytes,
+                                 const std::uint32_t* sizes,
+                                 std::uint32_t type_count)
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
+        if (count == 0)
+        {
+            return EStatus::Ok;
+        }
+
+        if (out == nullptr)
+        {
+            return EStatus::InvalidEntity;
+        }
+
+        if (type_count > 0)
+        {
+            if (type_keys == nullptr)
+            {
+                return EStatus::InvalidComponent;
+            }
+
+            for (std::uint32_t i = 0; i < type_count; ++i)
+            {
+                if (check_declared_access(type_keys[i], true) != EStatus::Ok)
+                {
+                    return EStatus::AccessConflict;
+                }
+            }
+
+            if (!impl_->built_)
+            {
+                return EStatus::WorldNotBuilt;
+            }
+        }
+
+        std::vector<ComponentTypeId> ids(type_count);
+        std::vector<const void*> kept_bytes(type_count);
+        std::vector<std::uint32_t> kept_sizes(type_count);
+
+        for (std::uint32_t i = 0; i < type_count; ++i)
+        {
+            ComponentTypeId id = 0;
+            EStatus status = EStatus::Ok;
+
+            if (!impl_->resolve_regular(type_keys[i], id, status))
+            {
+                return status;
+            }
+
+            for (std::uint32_t k = 0; k < i; ++k)
+            {
+                if (ids[k] == id)
+                {
+                    return EStatus::AlreadyExists;
+                }
+            }
+
+            ids[i] = id;
+            kept_bytes[i] = bytes != nullptr ? bytes[i] : nullptr;
+            kept_sizes[i] = sizes != nullptr ? sizes[i] : 0;
+        }
+
+        if (Commands* buf = impl_->active_commands(impl_->current_commands_))
+        {
+            return buf->create_n(*this,
+                                 count,
+                                 type_count == 0 ? nullptr : ids.data(),
+                                 type_count == 0 ? nullptr : kept_bytes.data(),
+                                 type_count == 0 ? nullptr : kept_sizes.data(),
+                                 type_count,
+                                 out);
+        }
+
+        return create_n_now(count,
+                            out,
+                            type_count == 0 ? nullptr : ids.data(),
+                            type_count == 0 ? nullptr : kept_bytes.data(),
+                            type_count == 0 ? nullptr : kept_sizes.data(),
+                            type_count);
+    }
+
+    EStatus World::create_n_now(std::uint32_t count,
+                                Entity* out,
+                                const ComponentTypeId* types,
+                                const void* const* bytes,
+                                const std::uint32_t* sizes,
+                                std::uint32_t type_count)
+    {
+        if (count == 0)
+        {
+            return EStatus::Ok;
+        }
+
+        if (out == nullptr)
+        {
+            return EStatus::InvalidEntity;
+        }
+
+        const EntityIndex cap =
+            impl_->config_.max_entities < 1 ? 0 : impl_->config_.max_entities - 1;
+
+        if (impl_->pool_.living_count() + count > cap)
+        {
+            return EStatus::CapacityExceeded;
+        }
+
+        std::vector<Entity> made;
+        made.reserve(count);
+
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const Entity entity = impl_->pool_.create();
+
+            if (entity.is_null())
+            {
+                for (Entity doomed : made)
+                {
+                    static_cast<void>(impl_->pool_.destroy(doomed));
+                }
+
+                return EStatus::CapacityExceeded;
+            }
+
+            made.push_back(entity);
+        }
+
+        std::vector<ComponentTypeId> signature;
+
+        if (type_count > 0 && types != nullptr)
+        {
+            signature.assign(types, types + type_count);
+            std::sort(signature.begin(), signature.end());
+        }
+
+        const detail::ArchetypeId arch =
+            impl_->store_.create_or_get(signature.empty() ? nullptr : signature.data(),
+                                        signature.size());
+        const std::vector<ComponentTypeId>& columns = impl_->store_.signature(arch);
+        std::vector<const void*> values(columns.size(), nullptr);
+
+        for (std::uint32_t i = 0; i < type_count; ++i)
+        {
+            const std::uint32_t column = impl_->store_.component_index(arch, types[i]);
+            const std::uint32_t size = sizes != nullptr ? sizes[i] : 0;
+
+            if (column != 0xffffffffu && column < values.size() && size != 0 && bytes != nullptr)
+            {
+                values[column] = bytes[i];
+            }
+        }
+
+        auto rollback = [&](std::uint32_t placed_count)
+        {
+            for (std::uint32_t i = placed_count; i > 0; --i)
+            {
+                impl_->detach(made[i - 1]);
+            }
+
+            for (Entity entity : made)
+            {
+                static_cast<void>(impl_->pool_.destroy(entity));
+            }
+        };
+
+        std::uint32_t placed = 0;
+
+        while (placed < count)
+        {
+            const std::uint32_t space = impl_->store_.prepare_append_space(arch);
+
+            if (space == 0)
+            {
+                rollback(placed);
+                return EStatus::Internal;
+            }
+
+            const std::uint32_t n = space < count - placed ? space : count - placed;
+            const std::uint32_t row =
+                impl_->store_.append_repeated(arch,
+                                              made.data() + placed,
+                                              n,
+                                              values.empty() ? nullptr : values.data());
+
+            for (std::uint32_t i = 0; i < n; ++i)
+            {
+                impl_->locations_[made[placed + i].index] = Impl::Location{arch, row + i};
+            }
+
+            if (impl_->any_track())
+            {
+                for (ComponentTypeId type : signature)
+                {
+                    if (!impl_->tracks_added(type))
+                    {
+                        continue;
+                    }
+
+                    const std::uint32_t column = impl_->store_.component_index(arch, type);
+                    impl_->store_.fill_mark_span(arch, row, n, column, detail::EColumnMark::Added);
+                }
+            }
+
+            placed += n;
+        }
+
+        if (type_count > 0 && impl_->has_kind(EObserverKind::Added))
+        {
+            const bool immediate =
+                !impl_->in_update_ && impl_->defer_observer_drain_ == 0 && !impl_->draining_;
+            EStatus drained = EStatus::Ok;
+
+            for (Entity entity : made)
+            {
+                const Impl::Location loc = impl_->locations_[entity.index];
+
+                for (std::uint32_t i = 0; i < type_count; ++i)
+                {
+                    const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, types[i]);
+                    const void* src = bytes != nullptr ? bytes[i] : nullptr;
+                    impl_->queue_event(EObserverKind::Added,
+                                       entity,
+                                       types[i],
+                                       ptr != nullptr ? ptr : src);
+
+                    if (immediate)
+                    {
+                        const EStatus step = drain_observers();
+
+                        if (step != EStatus::Ok && drained == EStatus::Ok)
+                        {
+                            drained = step;
+                        }
+                    }
+                }
+            }
+
+            if (drained != EStatus::Ok)
+            {
+                for (std::uint32_t i = 0; i < count; ++i)
+                {
+                    out[i] = made[i];
+                }
+
+                return drained;
+            }
+        }
+
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            out[i] = made[i];
+        }
+
+        return EStatus::Ok;
+    }
+
+    Entity World::clone(Entity source)
+    {
+        const auto report = [&](EStatus status, const char* name)
+        {
+            if (Impl::current_thread_frame() == nullptr)
+            {
+                note_status(status, name);
+            }
+        };
+
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return kNullEntity;
+        }
+
+        if (source.is_null())
+        {
+            report(EStatus::InvalidEntity, "InvalidEntity");
+            return kNullEntity;
+        }
+
+        const Entity visible = detail::is_pending(source) ? source : resolve_pending(source);
+
+        if (!detail::is_pending(visible))
+        {
+            if (!impl_->pool_.alive(visible) || impl_->doomed(visible) ||
+                visible.index >= impl_->locations_.size())
+            {
+                report(EStatus::InvalidEntity, "InvalidEntity");
+                return kNullEntity;
+            }
+
+            const Impl::Location loc = impl_->locations_[visible.index];
+            const std::vector<ComponentTypeId>& signature = impl_->store_.signature(loc.archetype);
+
+            for (ComponentTypeId type : signature)
+            {
+                const void* key = impl_->components_.key_at(type);
+
+                if (check_declared_access(key, true) != EStatus::Ok)
+                {
+                    return kNullEntity;
+                }
+            }
+
+            if (impl_->relations_ != nullptr)
+            {
+                const std::uint16_t relations = impl_->relations_->type_count();
+
+                for (std::uint16_t id = 0; id < relations; ++id)
+                {
+                    std::vector<Entity> targets;
+                    impl_->relations_->each_from(id, visible, &targets, note_target);
+
+                    if (targets.empty())
+                    {
+                        continue;
+                    }
+
+                    if (check_declared_access(impl_->relations_->key_at(id), true) != EStatus::Ok)
+                    {
+                        return kNullEntity;
+                    }
+                }
+            }
+        }
+
+        if (Commands* buf = impl_->active_commands(impl_->current_commands_))
+        {
+            const Entity pending = buf->clone_entity(*this, source);
+
+            if (pending.is_null())
+            {
+                report(EStatus::CapacityExceeded, "CapacityExceeded");
+            }
+
+            return pending;
+        }
+
+        EStatus status = EStatus::Ok;
+        const Entity cloned = clone_now(source, status);
+
+        if (status != EStatus::Ok)
+        {
+            const char* name =
+                status == EStatus::CapacityExceeded ? "CapacityExceeded" : "InvalidEntity";
+            report(status, name);
+        }
+
+        return cloned;
+    }
+
+    Entity World::clone_now(Entity source, EStatus& status)
+    {
+        status = EStatus::Ok;
+        source = resolve_pending(source);
+
+        if (!impl_->pool_.alive(source) || impl_->doomed(source) ||
+            source.index >= impl_->locations_.size())
+        {
+            status = EStatus::InvalidEntity;
+            return kNullEntity;
+        }
+
+        const Entity created = impl_->pool_.create();
+
+        if (created.is_null())
+        {
+            status = EStatus::CapacityExceeded;
+            return kNullEntity;
+        }
+
+        const Impl::Location src = impl_->locations_[source.index];
+        const std::uint32_t row = impl_->store_.insert(src.archetype, created);
+        impl_->locations_[created.index] = Impl::Location{src.archetype, row};
+        impl_->store_.copy_row(src.archetype, src.row, src.archetype, row);
+        const std::vector<ComponentTypeId> signature = impl_->store_.signature(src.archetype);
+
+        if (impl_->any_track())
+        {
+            for (ComponentTypeId type : signature)
+            {
+                if (!impl_->tracks_added(type))
+                {
+                    continue;
+                }
+
+                impl_->store_.set_mark(src.archetype, row, type, detail::EColumnMark::Added, true);
+            }
+        }
+
+        const bool immediate =
+            !impl_->in_update_ && impl_->defer_observer_drain_ == 0 && !impl_->draining_;
+        EStatus drained = EStatus::Ok;
+
+        for (ComponentTypeId type : signature)
+        {
+            const void* ptr = impl_->store_.component_ptr(src.archetype, row, type);
+            impl_->queue_event(EObserverKind::Added, created, type, ptr);
+
+            if (immediate)
+            {
+                const EStatus step = drain_observers();
+
+                if (step != EStatus::Ok && drained == EStatus::Ok)
+                {
+                    drained = step;
+                }
+            }
+        }
+
+        if (impl_->relations_ != nullptr)
+        {
+            const std::uint16_t relations = impl_->relations_->type_count();
+
+            for (std::uint16_t id = 0; id < relations; ++id)
+            {
+                std::vector<Entity> targets;
+                impl_->relations_->each_from(id, source, &targets, note_target);
+
+                for (Entity target : targets)
+                {
+                    if (target == source)
+                    {
+                        target = created;
+                    }
+
+                    const EStatus linked = apply_add_relation(id, created, target);
+
+                    if (linked != EStatus::Ok && status == EStatus::Ok)
+                    {
+                        status = linked;
+                    }
+                }
+            }
+        }
+
+        if (status == EStatus::Ok && drained != EStatus::Ok)
+        {
+            status = drained;
+        }
+
+        return created;
+    }
+
+    EStatus World::CommandSink::clone_entity(Entity source, Entity& out)
+    {
+        EStatus status = EStatus::Ok;
+        out = world_->clone_now(source, status);
+        return status;
+    }
+
+    EStatus World::CommandSink::create_n(std::uint32_t count,
+                                         Entity* out,
+                                         const ComponentTypeId* types,
+                                         const void* const* bytes,
+                                         const std::uint32_t* sizes,
+                                         std::uint32_t type_count)
+    {
+        return world_->create_n_now(count, out, types, bytes, sizes, type_count);
+    }
+
+    EStatus World::reset()
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
+        if (impl_->in_update_ || impl_->query_depth_ > 0 || impl_->current_commands_ != nullptr ||
+            impl_->draining_ || impl_->stripping_)
+        {
+            note_status(EStatus::AccessConflict, "reset");
+            return EStatus::AccessConflict;
+        }
+
+        return reset_now();
+    }
+
+    EStatus World::reset_now()
+    {
+        impl_->pool_.reset();
+        impl_->store_.clear_rows();
+        std::fill(impl_->locations_.begin(), impl_->locations_.end(), Impl::Location{});
+
+        for (Impl::SingletonSlot& slot : impl_->singletons_)
+        {
+            slot.present = false;
+        }
+
+        if (impl_->relations_ != nullptr)
+        {
+            impl_->relations_->clear_pairs();
+        }
+
+        impl_->prefabs_.reset();
+        impl_->frame_ = 0;
+        impl_->events_.clear();
+        impl_->event_data_.clear();
+        impl_->modified_.clear();
+        impl_->pending_destroy_.clear();
+        impl_->destroy_batch_.clear();
+        impl_->pending_realized_.clear();
+        impl_->iteration_commands_.clear();
+        impl_->commands_.clear();
+        impl_->observer_commands_.clear();
+        impl_->relation_queue_.clear();
+        impl_->relation_overflow_ = false;
+        impl_->relation_fired_ = 0;
+        impl_->current_commands_ = nullptr;
+        impl_->query_depth_ = 0;
+        impl_->last_status_ = EStatus::Ok;
+        impl_->last_error_.clear();
+
+        for (Impl::SystemRecord& record : impl_->systems_)
+        {
+            record.commands.clear();
+            record.modified.clear();
+            record.pending_removes.clear();
+            record.pending_enables.clear();
+            record.pending_track_changed.clear();
+            record.pending_track_added.clear();
+            record.access_status = EStatus::Ok;
+            record.access_error.clear();
+        }
+
+        return EStatus::Ok;
     }
 } // namespace ecs
