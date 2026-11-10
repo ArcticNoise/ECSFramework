@@ -44,6 +44,7 @@ add_executable(ecs_tests
     test_serialize.cpp
     test_serialize_model.cpp
     test_prefab.cpp
+    test_world_move.cpp
     test_relation_scale.cpp
     test_load_fuzz.cpp
 )
@@ -57,14 +58,15 @@ target_link_libraries(ecs_tests
 target_include_directories(ecs_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 if(NOT MSVC)
-    target_sources(ecs_tests PRIVATE test_mark_late.cpp)
+    target_sources(ecs_tests PRIVATE test_mark_late.cpp test_cross_world_track.cpp)
     # TSAN's runtime needs ~258KB static TLS, so a sanitized plugin fails dlopen.
     add_subdirectory(late_plugin)
-    add_dependencies(ecs_tests ecs_mark_late_plugin ecs_relation_track_plugin)
+    add_dependencies(ecs_tests ecs_mark_late_plugin ecs_relation_track_plugin ecs_cold_pos_plugin)
     target_link_options(ecs_tests PRIVATE -rdynamic)
     target_compile_definitions(ecs_tests PRIVATE
         ECS_MARK_LATE_PLUGIN="$<TARGET_FILE:ecs_mark_late_plugin>"
-        ECS_RELATION_TRACK_PLUGIN="$<TARGET_FILE:ecs_relation_track_plugin>")
+        ECS_RELATION_TRACK_PLUGIN="$<TARGET_FILE:ecs_relation_track_plugin>"
+        ECS_COLD_POS_PLUGIN="$<TARGET_FILE:ecs_cold_pos_plugin>")
 endif()
 
 if(MSVC)

@@ -182,7 +182,7 @@ git commit -m "build: CMake library skeleton and Google Test smoke"
 
 **Files:**
 - Create: `include/ecs/EStatus.hpp`, `include/ecs/Result.hpp`
-- Create: `include/ecs/Entity.hpp`, `include/ecs/EntityIndex.hpp`, `include/ecs/EntityGeneration.hpp`, `include/ecs/ComponentTypeId.hpp`, `include/ecs/SystemId.hpp`, `include/ecs/FrameIndex.hpp`, `include/ecs/TickIndex.hpp`
+- Create: `include/ecs/Entity.hpp`, `include/ecs/EntityIndex.hpp`, `include/ecs/EntityGeneration.hpp`, `include/ecs/ComponentTypeId.hpp`, `include/ecs/SystemId.hpp`, `include/ecs/FrameIndex.hpp`
 - Create: `include/ecs/EPhase.hpp`, `include/ecs/WorldConfig.hpp`
 - Create: `tests/test_entity.cpp`
 - Modify: `include/ecs/ecs.hpp` (include the new headers)
