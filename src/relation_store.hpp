@@ -19,13 +19,6 @@ namespace ecs::detail
     public:
         static constexpr std::uint32_t kObserverCeiling = 1000000;
 
-        RelationStore();
-        ~RelationStore();
-        RelationStore(RelationStore&&) noexcept;
-        RelationStore& operator=(RelationStore&&) noexcept;
-        RelationStore(const RelationStore&) = delete;
-        RelationStore& operator=(const RelationStore&) = delete;
-
         struct Desc
         {
             const void* key = nullptr;
@@ -252,6 +245,7 @@ namespace ecs::detail
         bool ids_assigned_ = false;
 
         struct PayloadTables;
-        std::unique_ptr<PayloadTables> payloads_;
+        // shared_ptr keeps this type incomplete without a payload destructor symbol.
+        std::shared_ptr<PayloadTables> payloads_;
     };
 } // namespace ecs::detail

@@ -1077,6 +1077,17 @@ namespace ecs
                                    const void* payload = nullptr,
                                    std::uint32_t payload_size = 0);
         EStatus apply_remove_relation(ComponentTypeId relation, Entity source, Entity target);
+        EStatus clone_outgoing_relation(ComponentTypeId relation,
+                                        Entity source,
+                                        Entity original_target,
+                                        Entity created,
+                                        Entity target);
+        void read_relation_payload(std::uint16_t id,
+                                   Entity source,
+                                   Entity target,
+                                   const void*& bytes,
+                                   std::uint32_t& size) const;
+        void reset_relation_pairs();
         [[nodiscard]] bool relation_mark_interested(const void* key,
                                                     bool changed,
                                                     bool added) const;

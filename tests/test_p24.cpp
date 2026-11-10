@@ -274,6 +274,89 @@ namespace
 
     ecs::Entity UndeclaredWriter::source{};
     ecs::Entity UndeclaredWriter::target{};
+
+    std::size_t first_relation_payload_size_at(const std::vector<std::byte>& in)
+    {
+        if (in.size() < 40)
+        {
+            return static_cast<std::size_t>(-1);
+        }
+
+        const std::uint32_t flags = read_u32(in, 8);
+        const std::uint32_t component_count = read_u32(in, 12);
+        const std::uint32_t slot_count = read_u32(in, 16);
+        const std::uint32_t free_count = read_u32(in, 20);
+        const std::uint32_t alive_count = read_u32(in, 24);
+        const std::uint32_t singleton_count = read_u32(in, 28);
+        std::size_t at = 40;
+
+        for (std::uint32_t i = 0; i < component_count; ++i)
+        {
+            if (!skip_u16_name(in, at) || at + 9 > in.size())
+            {
+                return static_cast<std::size_t>(-1);
+            }
+
+            at += 9;
+        }
+
+        if ((flags & 1u) != 0)
+        {
+            if (at + 4 > in.size())
+            {
+                return static_cast<std::size_t>(-1);
+            }
+
+            at += 4;
+            at += static_cast<std::size_t>(slot_count) * 9u;
+            at += static_cast<std::size_t>(free_count) * 4u;
+        }
+
+        for (std::uint32_t i = 0; i < alive_count; ++i)
+        {
+            if (at + 10 > in.size())
+            {
+                return static_cast<std::size_t>(-1);
+            }
+
+            at += 8;
+            std::uint16_t fields = 0;
+            std::memcpy(&fields, in.data() + at, sizeof(fields));
+            at += 2;
+
+            for (std::uint16_t f = 0; f < fields; ++f)
+            {
+                if (at + 6 > in.size())
+                {
+                    return static_cast<std::size_t>(-1);
+                }
+
+                at += 2;
+                const std::uint32_t nbytes = read_u32(in, at);
+                at += 4 + nbytes;
+            }
+        }
+
+        for (std::uint32_t i = 0; i < singleton_count; ++i)
+        {
+            if (at + 6 > in.size())
+            {
+                return static_cast<std::size_t>(-1);
+            }
+
+            at += 2;
+            const std::uint32_t nbytes = read_u32(in, at);
+            at += 4 + nbytes;
+        }
+
+        if (!skip_u16_name(in, at) || at + 16 > in.size())
+        {
+            return static_cast<std::size_t>(-1);
+        }
+
+        at += 16;
+        return at;
+    }
 } // namespace
 
 TEST(P24Payload, AddGetSet)
@@ -663,4 +746,74 @@ TEST(P24Payload, SystemAccessAndTiming)
     payload = denied_write.get_relation<P24Weight>(ws, wt);
     ASSERT_NE(payload, nullptr);
     EXPECT_EQ(payload->value, 5);
+}
+
+TEST(P24Payload, RemoveAndDestroyDropPayload)
+{
+    ecs::World world = make_weight_world();
+    const ecs::Entity source = world.create();
+    const ecs::Entity target = world.create();
+    ASSERT_EQ(world.add_relation<P24Weight>(source, target, P24Weight{8}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.remove_relation<P24Weight>(source, target), ecs::EStatus::Ok);
+    EXPECT_EQ(world.get_relation<P24Weight>(source, target), nullptr);
+    ASSERT_EQ(world.add_relation<P24Weight>(source, target), ecs::EStatus::Ok);
+    ASSERT_NE(world.get_relation<P24Weight>(source, target), nullptr);
+    EXPECT_EQ(world.get_relation<P24Weight>(source, target)->value, 0);
+    ASSERT_EQ(world.set_relation<P24Weight>(source, target, P24Weight{8}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.destroy(source), ecs::EStatus::Ok);
+    EXPECT_EQ(world.get_relation<P24Weight>(source, target), nullptr);
+    const ecs::Entity source2 = world.create();
+    ASSERT_EQ(world.add_relation<P24Weight>(source2, target, P24Weight{5}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.destroy(target), ecs::EStatus::Ok);
+    EXPECT_FALSE(world.has_relation<P24Weight>(source2, target));
+    EXPECT_EQ(world.get_relation<P24Weight>(source2, target), nullptr);
+}
+
+TEST(P24Payload, MalformedV2PayloadIsCorrupt)
+{
+    ecs::World world = make_weight_world();
+    const ecs::Entity source = world.create();
+    const ecs::Entity target = world.create();
+    ASSERT_EQ(world.add_relation<P24Weight>(source, target, P24Weight{15}), ecs::EStatus::Ok);
+    const auto saved = world.save();
+    ASSERT_TRUE(saved.has_value());
+    EXPECT_EQ(read_u32(saved.value(), 4), 2u);
+    const std::size_t size_at = first_relation_payload_size_at(saved.value());
+    ASSERT_NE(size_at, static_cast<std::size_t>(-1));
+    ASSERT_EQ(read_u32(saved.value(), size_at), static_cast<std::uint32_t>(sizeof(P24Weight)));
+
+    std::vector<std::byte> mismatched = saved.value();
+    write_u32(mismatched, size_at, static_cast<std::uint32_t>(sizeof(P24Weight) + 1));
+    ecs::World bad_size = make_weight_world();
+    const std::uint64_t before = bad_size.state_hash();
+    EXPECT_EQ(bad_size.load(mismatched), ecs::EStatus::CorruptData);
+    EXPECT_EQ(bad_size.state_hash(), before);
+
+    std::vector<std::byte> truncated = saved.value();
+    truncated.pop_back();
+    ecs::World short_blob = make_weight_world();
+    const std::uint64_t short_before = short_blob.state_hash();
+    EXPECT_EQ(short_blob.load(truncated), ecs::EStatus::CorruptData);
+    EXPECT_EQ(short_blob.state_hash(), short_before);
+}
+
+TEST(P24Payload, PrefabInstantiateZeroInitializesPayload)
+{
+    ecs::World world = make_weight_world();
+    const ecs::PrefabId root = world.create_prefab();
+    const ecs::Result<ecs::PrefabId> child = world.prefab_add_node(root);
+    ASSERT_TRUE(child.has_value());
+    ASSERT_EQ(world.prefab_relate<P24Weight>(child.value(), root), ecs::EStatus::Ok);
+    const ecs::Entity entity = world.instantiate(root);
+    ASSERT_FALSE(entity.is_null());
+    ecs::Entity spawned{};
+    world.each_relation_to<P24Weight>(entity,
+                                      [&](ecs::Entity source)
+                                      {
+                                          spawned = source;
+                                      });
+    ASSERT_FALSE(spawned.is_null());
+    const P24Weight* payload = world.get_relation<P24Weight>(spawned, entity);
+    ASSERT_NE(payload, nullptr);
+    EXPECT_EQ(payload->value, 0);
 }

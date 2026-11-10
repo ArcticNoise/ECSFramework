@@ -103,11 +103,6 @@ namespace ecs::detail
         }
     };
 
-    RelationStore::RelationStore() = default;
-    RelationStore::~RelationStore() = default;
-    RelationStore::RelationStore(RelationStore&&) noexcept = default;
-    RelationStore& RelationStore::operator=(RelationStore&&) noexcept = default;
-
     EStatus RelationStore::set_payload_layout(const void* key,
                                               std::uint32_t size,
                                               std::uint32_t align)
@@ -119,7 +114,7 @@ namespace ecs::detail
 
         if (!payloads_)
         {
-            payloads_ = std::make_unique<PayloadTables>();
+            payloads_ = std::make_shared<PayloadTables>();
         }
 
         PayloadTables::Inner& inner = payloads_->by_key[key];

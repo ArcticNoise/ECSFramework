@@ -568,9 +568,9 @@ namespace ecs
             struct Feed
             {
                 std::uint64_t* hash = nullptr;
-                const detail::RelationStore* store = nullptr;
+                const World* world = nullptr;
             };
-            Feed feed{&hash, impl_->relations_.get()};
+            Feed feed{&hash, this};
             impl_->relations_->visit_pairs(
                 &feed,
                 [](void* user, std::uint16_t id, Entity source, Entity target)
@@ -581,8 +581,9 @@ namespace ecs
                     fnv1a_feed(*state->hash, &source.generation, sizeof(source.generation));
                     fnv1a_feed(*state->hash, &target.index, sizeof(target.index));
                     fnv1a_feed(*state->hash, &target.generation, sizeof(target.generation));
-                    const std::uint32_t size = state->store->payload_size_at(id);
-                    const void* bytes = state->store->payload_ptr(id, source, target);
+                    const void* bytes = nullptr;
+                    std::uint32_t size = 0;
+                    state->world->read_relation_payload(id, source, target, bytes, size);
 
                     if (bytes != nullptr && size != 0)
                     {
@@ -1123,9 +1124,8 @@ namespace ecs
                         target = created;
                     }
 
-                    const void* bytes = impl_->relations_->payload_ptr(id, source, original_target);
-                    const std::uint32_t size = impl_->relations_->payload_size_at(id);
-                    const EStatus linked = apply_add_relation(id, created, target, bytes, size);
+                    const EStatus linked =
+                        clone_outgoing_relation(id, source, original_target, created, target);
 
                     if (linked != EStatus::Ok && status == EStatus::Ok)
                     {
@@ -1192,8 +1192,7 @@ namespace ecs
 
         if (impl_->relations_ != nullptr)
         {
-            impl_->relations_->clear_pairs();
-            impl_->relations_->clear_payloads();
+            reset_relation_pairs();
         }
 
         if (impl_->messages_ != nullptr)
