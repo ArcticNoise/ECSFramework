@@ -476,6 +476,8 @@ namespace ecs
         frame->pending_enables = job->pending_enables;
         frame->pending_track_changed = job->pending_track_changed;
         frame->pending_track_added = job->pending_track_added;
+        frame->pending_relation_track_changed = job->pending_relation_track_changed;
+        frame->pending_relation_track_added = job->pending_relation_track_added;
         frame->enforce_access = true;
 
         if (job->modified != nullptr)
@@ -541,6 +543,8 @@ namespace ecs
                 rec.pending_enables.clear();
                 rec.pending_track_changed.clear();
                 rec.pending_track_added.clear();
+                rec.pending_relation_track_changed.clear();
+                rec.pending_relation_track_added.clear();
                 rec.access_status = EStatus::Ok;
                 rec.access_error.clear();
 
@@ -568,6 +572,8 @@ namespace ecs
                 job.pending_enables = &rec.pending_enables;
                 job.pending_track_changed = &rec.pending_track_changed;
                 job.pending_track_added = &rec.pending_track_added;
+                job.pending_relation_track_changed = &rec.pending_relation_track_changed;
+                job.pending_relation_track_added = &rec.pending_relation_track_added;
                 job.dt = dt;
                 jobs.push_back(job);
             }
@@ -626,8 +632,23 @@ namespace ecs
                     impl_->note_track_added(id);
                 }
 
+                if (impl_->relations_ != nullptr)
+                {
+                    for (const std::uint16_t id : rec.pending_relation_track_changed)
+                    {
+                        impl_->relations_->set_track_changed(id);
+                    }
+
+                    for (const std::uint16_t id : rec.pending_relation_track_added)
+                    {
+                        impl_->relations_->set_track_added(id);
+                    }
+                }
+
                 rec.pending_track_changed.clear();
                 rec.pending_track_added.clear();
+                rec.pending_relation_track_changed.clear();
+                rec.pending_relation_track_added.clear();
             }
 
             ++impl_->defer_observer_drain_;

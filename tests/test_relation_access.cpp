@@ -331,6 +331,82 @@ namespace
         }
     };
 
+    struct TrackReadA
+    {
+        static constexpr const char* ecs_name = "ATrackRead";
+        using Reads = ecs::Reads<RelSchedLink>;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            wait_for_peer();
+            ctx.world().each_relation_added<RelSchedLink>(
+                [](ecs::Entity, ecs::Entity)
+                {
+                });
+            ctx.world().each_relation_changed<RelSchedLink>(
+                [](ecs::Entity, ecs::Entity)
+                {
+                });
+        }
+    };
+
+    struct TrackReadB
+    {
+        static constexpr const char* ecs_name = "BTrackRead";
+        using Reads = ecs::Reads<RelSchedLink>;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            wait_for_peer();
+            ctx.world().each_relation_added<RelSchedLink>(
+                [](ecs::Entity, ecs::Entity)
+                {
+                });
+            ctx.world().each_relation_changed<RelSchedLink>(
+                [](ecs::Entity, ecs::Entity)
+                {
+                });
+        }
+    };
+
+    struct TrackWrite
+    {
+        static constexpr const char* ecs_name = "CTrackWrite";
+        using Writes = ecs::Writes<RelSchedLink>;
+        static ecs::Entity source;
+        static ecs::Entity target;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            static_cast<void>(ctx.add_relation<RelSchedLink>(source, target));
+        }
+    };
+
+    struct TrackSee
+    {
+        static constexpr const char* ecs_name = "DTrackSee";
+        static constexpr ecs::EPhase phase = ecs::EPhase::Late;
+        using Reads = ecs::Reads<RelSchedLink>;
+        static int added;
+        static int changed;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            added = 0;
+            changed = 0;
+            ctx.world().each_relation_added<RelSchedLink>(
+                [](ecs::Entity, ecs::Entity)
+                {
+                    ++added;
+                });
+            ctx.world().each_relation_changed<RelSchedLink>(
+                [](ecs::Entity, ecs::Entity)
+                {
+                    ++changed;
+                });
+        }
+    };
+
     struct HashOther
     {
         static constexpr const char* ecs_name = "CHashOther";
@@ -390,6 +466,10 @@ namespace
     ecs::Entity HashSecond::parent{};
     ecs::Entity HashOther::source{};
     ecs::Entity HashOther::target{};
+    ecs::Entity TrackWrite::source{};
+    ecs::Entity TrackWrite::target{};
+    int TrackSee::added = 0;
+    int TrackSee::changed = 0;
 
     std::uint64_t hash_ordered(std::uint32_t threads)
     {
@@ -634,6 +714,32 @@ TEST(RelationAccess, RelationOnlySystemsRunTogether)
     EXPECT_EQ(g_arrived.load(), 2);
     EXPECT_TRUE(world.has_relation<RelSchedLink>(PoolLikes::source, PoolLikes::target));
     EXPECT_TRUE(world.has_relation<RelSchedOther>(PoolFollows::source, PoolFollows::target));
+}
+
+TEST(RelationAccess, ParallelReadersTurnOnRelationMarksWithoutARace)
+{
+    g_arrived.store(0);
+    g_timed_out.store(0);
+    TrackSee::added = 0;
+    TrackSee::changed = -1;
+    ecs::World world = make_world(4);
+    ASSERT_EQ(world.register_relation<RelSchedLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<TrackReadB>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<TrackWrite>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<TrackSee>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<TrackReadA>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    ASSERT_LT(world.system_id<TrackReadA>().value(), world.system_id<TrackWrite>().value());
+    ASSERT_LT(world.system_id<TrackReadB>().value(), world.system_id<TrackWrite>().value());
+    TrackWrite::source = world.create();
+    TrackWrite::target = world.create();
+
+    ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
+    EXPECT_EQ(g_timed_out.load(), 0);
+    EXPECT_EQ(g_arrived.load(), 2);
+    EXPECT_TRUE(world.has_relation<RelSchedLink>(TrackWrite::source, TrackWrite::target));
+    EXPECT_EQ(TrackSee::added, 1);
+    EXPECT_EQ(TrackSee::changed, 0);
 }
 
 TEST(RelationAccess, ThreadCountDoesNotChangeHash)

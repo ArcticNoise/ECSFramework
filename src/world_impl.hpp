@@ -341,6 +341,8 @@ namespace ecs
             std::vector<std::pair<const void*, bool>> pending_enables;
             std::vector<ComponentTypeId> pending_track_changed;
             std::vector<ComponentTypeId> pending_track_added;
+            std::vector<std::uint16_t> pending_relation_track_changed;
+            std::vector<std::uint16_t> pending_relation_track_added;
             EStatus access_status = EStatus::Ok;
             std::string access_error;
             bool enabled = true;
@@ -366,6 +368,8 @@ namespace ecs
             std::vector<std::pair<const void*, bool>>* pending_enables = nullptr;
             std::vector<ComponentTypeId>* pending_track_changed = nullptr;
             std::vector<ComponentTypeId>* pending_track_added = nullptr;
+            std::vector<std::uint16_t>* pending_relation_track_changed = nullptr;
+            std::vector<std::uint16_t>* pending_relation_track_added = nullptr;
             float dt = 0.f;
         };
 
@@ -386,6 +390,8 @@ namespace ecs
             std::vector<std::pair<const void*, bool>>* pending_enables = nullptr;
             std::vector<ComponentTypeId>* pending_track_changed = nullptr;
             std::vector<ComponentTypeId>* pending_track_added = nullptr;
+            std::vector<std::uint16_t>* pending_relation_track_changed = nullptr;
+            std::vector<std::uint16_t>* pending_relation_track_added = nullptr;
             bool enforce_access = false;
         };
 
@@ -853,6 +859,38 @@ namespace ecs
         mutable std::vector<std::uint8_t> track_added_;
         mutable bool any_track_changed_ = false;
         mutable bool any_track_added_ = false;
+
+        void queue_relation_track(std::uint16_t id, bool changed)
+        {
+            ThreadFrame* frame = thread_frame();
+
+            if (frame != nullptr)
+            {
+                std::vector<std::uint16_t>* pending = changed
+                                                          ? frame->pending_relation_track_changed
+                                                          : frame->pending_relation_track_added;
+
+                if (pending != nullptr)
+                {
+                    pending->push_back(id);
+                    return;
+                }
+            }
+
+            if (relations_ == nullptr)
+            {
+                return;
+            }
+
+            if (changed)
+            {
+                relations_->set_track_changed(id);
+            }
+            else
+            {
+                relations_->set_track_added(id);
+            }
+        }
 
         void note_track_changed(ComponentTypeId id) const
         {

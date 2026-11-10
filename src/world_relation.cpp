@@ -418,7 +418,7 @@ namespace ecs
             return;
         }
 
-        impl_->relations_->set_track_added(relation);
+        impl_->queue_relation_track(relation, false);
         impl_->relations_->each_added(relation, user, fn);
     }
 
@@ -443,7 +443,7 @@ namespace ecs
             return;
         }
 
-        impl_->relations_->set_track_changed(relation);
+        impl_->queue_relation_track(relation, true);
         impl_->relations_->each_changed(relation, user, fn);
     }
 
