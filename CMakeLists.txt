@@ -44,6 +44,8 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/world_observer.cpp
     src/world_query.cpp
     src/world_registry.cpp
+    src/message_store.cpp
+    src/world_message.cpp
 )
 add_library(ECSFramework::ECSFramework ALIAS ECSFramework)
 

@@ -164,13 +164,18 @@ namespace ecs
                 {
                     component_name = impl_->components_.name_at(info.value().id);
                 }
-                else if (impl_->relations_ != nullptr)
+                else
                 {
-                    std::uint16_t relation = 0;
+                    std::uint16_t extra = 0;
 
-                    if (impl_->relations_->find_id(type_key, relation))
+                    if (impl_->relations_ != nullptr && impl_->relations_->find_id(type_key, extra))
                     {
-                        component_name = impl_->relations_->name_at(relation);
+                        component_name = impl_->relations_->name_at(extra);
+                    }
+                    else if (impl_->messages_ != nullptr &&
+                             impl_->messages_->find_id(type_key, extra))
+                    {
+                        component_name = impl_->messages_->name_at(extra);
                     }
                 }
 

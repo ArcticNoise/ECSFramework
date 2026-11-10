@@ -39,6 +39,12 @@ struct BenchHit
 };
 ECS_COMPONENT_ONEFRAME(BenchHit);
 
+struct BenchNote
+{
+    int value;
+};
+ECS_MESSAGE(BenchNote);
+
 #if defined(ECS_BENCH_FEATURES)
 struct BenchLink
 {
@@ -91,6 +97,7 @@ namespace
     constexpr int kQueryEntities = 1000000;
     constexpr int kStructuralEntities = 100000;
     constexpr int kOneFrameEntities = 250000;
+    constexpr int kMessageCount = 250000;
     constexpr int kPlainEntities = 100000;
 
     struct Sample
@@ -135,6 +142,7 @@ namespace
     std::vector<ecs::Entity>* g_span_entities = nullptr;
     ecs::World* g_oneframe = nullptr;
     std::vector<ecs::Entity>* g_oneframe_entities = nullptr;
+    ecs::World* g_messages = nullptr;
     ecs::World* g_plain = nullptr;
     ecs::World* g_pair = nullptr;
     ecs::World* g_changed = nullptr;
@@ -255,6 +263,27 @@ namespace
         static_cast<void>(g_oneframe->update(0.016f));
     }
 
+    void prepare_messages()
+    {
+        static_cast<void>(g_messages->update(0.016f));
+    }
+
+    void run_messages()
+    {
+        for (int i = 0; i < kMessageCount; ++i)
+        {
+            static_cast<void>(g_messages->emit<BenchNote>({i}));
+        }
+
+        volatile int sink = 0;
+        g_messages->each_message<BenchNote>(
+            [&](const BenchNote& note)
+            {
+                sink = sink + note.value;
+            });
+        static_cast<void>(sink);
+    }
+
     void setup()
     {
         static ecs::World query = make_world();
@@ -343,6 +372,11 @@ namespace
 
         g_oneframe = &oneframe;
         g_oneframe_entities = &oneframe_entities;
+
+        static ecs::World messages = make_world();
+        static_cast<void>(messages.register_message<BenchNote>());
+        static_cast<void>(messages.build());
+        g_messages = &messages;
 
         static ecs::World plain = make_world();
         static_cast<void>(plain.register_component<BenchPosition>());
@@ -694,6 +728,7 @@ int main()
         {"span_batch_100k", &prepare_span, &run_span_batch},
         {"span_singles_100k", &prepare_span, &run_span_singles},
         {"oneframe_250k", &prepare_oneframe, &run_oneframe},
+        {"message_250k", &prepare_messages, &run_messages},
         {"plain_write", &prepare_plain, &run_plain_write},
         {"plain_read", &prepare_plain, &run_plain_read},
         {"pair_rw", &prepare_plain, &run_pair},

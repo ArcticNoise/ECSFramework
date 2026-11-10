@@ -12,6 +12,7 @@ void ecs_register_all(ecs::World& world)
     world.register_component<OneFrameNote>();
     world.register_component<Position>();
     world.register_component<WorldClock>();
+    world.register_message<HitNote>();
     world.register_system<AlphaSys>();
     world.register_system<MidSys>();
     world.register_system<ZebraSys>();

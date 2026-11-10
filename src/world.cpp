@@ -309,6 +309,18 @@ namespace ecs
             impl_->relations_->assign_ids();
         }
 
+        if (impl_->messages_ != nullptr)
+        {
+            const EStatus messages = impl_->messages_->build();
+
+            if (messages != EStatus::Ok)
+            {
+                return messages;
+            }
+
+            impl_->messages_->set_system_count(impl_->systems_.size());
+        }
+
         auto resolve_access =
             [&](const std::vector<const void*>& keys, std::vector<detail::AccessId>& out)
         {
@@ -331,6 +343,16 @@ namespace ecs
                     if (impl_->relations_->find_id(key, relation))
                     {
                         out.push_back(detail::relation_access_id(relation));
+                    }
+                }
+
+                if (impl_->messages_ != nullptr)
+                {
+                    std::uint16_t message = 0;
+
+                    if (impl_->messages_->find_id(key, message))
+                    {
+                        out.push_back(detail::message_access_id(message));
                     }
                 }
             }
@@ -405,10 +427,23 @@ namespace ecs
             }
         }
 
+        std::vector<const char*> message_names;
+
+        if (impl_->messages_ != nullptr)
+        {
+            message_names.resize(impl_->messages_->type_count(), "");
+
+            for (std::size_t i = 0; i < message_names.size(); ++i)
+            {
+                message_names[i] = impl_->messages_->name_at(static_cast<std::uint16_t>(i));
+            }
+        }
+
         const EStatus baked = impl_->scheduler_.bake(std::move(entries),
                                                      impl_->config_.strict_unspecified_conflicts,
                                                      component_names,
-                                                     relation_names);
+                                                     relation_names,
+                                                     message_names);
 
         if (baked != EStatus::Ok)
         {
@@ -461,6 +496,7 @@ namespace ecs
         const World* previous_world = t_running_world;
         t_running_world = job->world;
         Impl::ThreadFrame* frame = job->world->impl_->push_thread_frame();
+        frame->system_index = job->system_index;
         frame->commands = job->commands;
         frame->modified = job->modified;
         frame->excludes = job->excludes;
@@ -551,6 +587,7 @@ namespace ecs
 
                 Impl::SystemJob job;
                 job.world = this;
+                job.system_index = entry.index;
                 job.update = rec.update;
                 job.instance = rec.instance ? rec.instance.get() : nullptr;
                 job.commands = &rec.commands;
@@ -641,6 +678,11 @@ namespace ecs
                 impl_->playback_record_ = nullptr;
                 rec.commands.clear();
 
+                if (impl_->messages_ != nullptr)
+                {
+                    impl_->messages_->commit_pending(entry.index);
+                }
+
                 for (const ModifiedMark& m : rec.modified)
                 {
                     impl_->modified_.push_back(m);
@@ -697,6 +739,11 @@ namespace ecs
         if (impl_->relations_ != nullptr)
         {
             impl_->relations_->clear_marks();
+        }
+
+        if (impl_->messages_ != nullptr)
+        {
+            impl_->messages_->clear_committed();
         }
 
         ++impl_->frame_;

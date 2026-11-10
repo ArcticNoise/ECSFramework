@@ -210,6 +210,29 @@ Exists from the moment it is added until the end of the **current** `update()` (
 
 OneFrame components added **during** OneFrame cleanup are illegal (`EStatus::Internal` / assert): cleanup is not a user phase. Systems in Late may still add OneFrame components; they live until the end of **this** `update()`, not the next.
 
+### Messages
+
+Typed messages sit beside the archetype store. They are not components: `emit` does not create an entity and does not move a row. Use a message when a system should publish a burst of events for later systems to read. Use a OneFrame component when the event is per-entity state that queries, `Changed` / `Added`, observers, prefabs, or save/load should see.
+
+```cpp
+struct Hit { int damage; };
+ECS_MESSAGE(Hit);
+world.register_message<Hit>();
+world.emit<Hit>({3});
+world.each_message<Hit>([](const Hit& hit) { /* ... */ });
+world.message_count<Hit>();
+```
+
+`T` is trivially copyable and trivially destructible (`static_assert` on the macro and on `register_message<T>`). Type identity is the registration name string. Dense ids are assigned at `build()` by lexicographic name. Duplicate names → `DuplicateRegistration`. `register_message` after the first successful `build()` is `WorldNotBuilt`. `emit` of an unregistered type is `InvalidComponent`. `emit` before `build()` is `WorldNotBuilt`. `each_message` and `message_count` of an unregistered type see nothing.
+
+A system lists the type in `Writes` to emit and in `Reads` or `Writes` to iterate or count. `const T` access is allowed when the type is in `Writes`. An undeclared emit or read is `AccessConflict` and does not change the queue; `last_error()` is `"<SystemName> write <Name>"` or `"<SystemName> read <Name>"`. A running system that emits into another world is `"<SystemName> cross-world"`. A read of another world's messages is allowed.
+
+Emitters of the same message type do not write-write conflict, so they may share a wave. An emitter conflicts with a reader of that type. The default unspecified-conflict edge is still lower `SystemId` → higher `SystemId`. In strict mode, two emitters of the same type do not fail `build()`; an emitter and a reader without `DependsOn` do.
+
+During `update`, `emit` appends to that system's pending lane. After the wave joins, pending lanes are merged into the committed queue in `SystemId` order, with each system's own emit order preserved. `each_message` and `message_count` see only the committed queue, so a system does not see its own pending emits or a sibling's. An emit outside a system, including from an observer after the wave, appends to the committed queue immediately. `each_message` snapshots the committed count when the call starts and reloads the payload pointer each step, so an emit from the callback is not visited and does not invalidate the walk.
+
+Messages exist until the end of the current successful `update()`: after all Late systems, their observers, and the OneFrame strip, before `frame++`. They then clear. A failed `update()` that skips the strip (for example `AccessConflict`) leaves the committed queue in place. `emit` during OneFrame cleanup is `Internal` and does not enqueue. `reset` drops queued messages and keeps message type registrations. Messages are not part of save/load. `state_hash()` feeds committed payloads after relation pairs, by message id, then emit order. After a successful `update()` or `reset()` the queue is empty, so that extra feed is absent.
+
 ### Registration
 
 ```cpp
@@ -273,7 +296,7 @@ Create/destroy during `update()` are deferred to a command buffer (see below). O
 
 `clone` copies one live entity into a new row of the same archetype (one insert, not an empty create plus a move per component). Components, including tags, are copied. Stored size 0 copies presence only. `Added` is set on every copied component that is tracked. `Changed` is not copied and is not set. The source row's marks stay as they were. `OnAdded` fires for each copied component. A direct call drains in signature order (`ComponentTypeId` ascending) after the row exists, so a callback sees every copied component. A recorded call queues those events with the rest of the buffer; the drain orders them by component id, then entity. Outgoing relation pairs are copied: the clone is the new source, and the target stays the same entity, except a pair whose target is the source, which retargets to the clone. Incoming pairs are not copied. `OnRelationAdded` fires for each new pair. Singletons are not on the entity and are not copied. Prefab templates are not read, and the clone does not store a prefab id. A null, stale, or dead source returns `kNullEntity`. Outside a system, `last_status()` is `InvalidEntity`. Inside a system the null return does not fail the frame. No free slot returns `kNullEntity` and, outside a system, `CapacityExceeded`. Inside `update`, `query().each`, or an observer the call is one command and returns a pending id. Playback copies the source as it exists after earlier commands in the merged buffers. At the call, every component on the source and every relation type with an outgoing pair must be in `Writes`. A missing write is `AccessConflict`, nothing is recorded, and `last_error()` is `"<System> write <Name>"`. A pending source has no visible components yet, so that check is empty. Playback checks `Writes` again against the source as it exists then. A component or outgoing relation added by an earlier command and absent from that system's `Writes` fails the clone command with `AccessConflict`, creates nothing, and sets `last_error()` to `"<System> write <Name>"`. `update()` returns that status after the wave. A running system that clones into another world gets `AccessConflict` and creates nothing.
 
-`reset` keeps component registrations, system registrations and enabled flags, the baked schedule, observers, relation type registrations, serializers, and `Changed` / `Added` tracking. The world stays built: `register_*` is still `WorldNotBuilt`, and `update()` does not need another `build()`. It drops every live entity the way `destroy` does: that slot's generation bumps and the index returns to the free list. Slots that were already destroyed keep the generation they had, and `next_index_` stays, so a pre-reset `Entity` — live, destroyed, or recycled — never becomes alive again. Prefab ids are retired the same way (`destroy_prefab`'s generation bump); the store is not recreated, so `instantiate` of a pre-reset `PrefabId` stays `NotFound` after later `create_prefab` calls. The next `create()` id is not the id a freshly built world would issue. Archetype rows are dropped (archetype ids and edges stay), every relation pair is dropped, and every singleton value is dropped (`present` is false; the storage from `build()` stays). `frame()` returns to 0. Command buffers, pending ids, and queued events are cleared. Marks on the dropped rows are gone. `state_hash()` then equals a freshly built world with the same registrations and no rows. Generations are not part of that empty hash. Enabled flags and observers are kept; they are not part of `state_hash()`. During `update`, `query().each`, a component observer drain (direct or recorded), a relation observer drain (direct or recorded), or OneFrame strip the call returns `AccessConflict` and drops nothing. From a system, `last_error()` is `"<System> reset"`. From another world it is `"<System> cross-world"`.
+`reset` keeps component registrations, system registrations and enabled flags, the baked schedule, observers, relation type registrations, message type registrations, serializers, and `Changed` / `Added` tracking. The world stays built: `register_*` is still `WorldNotBuilt`, and `update()` does not need another `build()`. It drops every live entity the way `destroy` does: that slot's generation bumps and the index returns to the free list. Slots that were already destroyed keep the generation they had, and `next_index_` stays, so a pre-reset `Entity` — live, destroyed, or recycled — never becomes alive again. Prefab ids are retired the same way (`destroy_prefab`'s generation bump); the store is not recreated, so `instantiate` of a pre-reset `PrefabId` stays `NotFound` after later `create_prefab` calls. The next `create()` id is not the id a freshly built world would issue. Archetype rows are dropped (archetype ids and edges stay), every relation pair is dropped, every queued message is dropped, and every singleton value is dropped (`present` is false; the storage from `build()` stays). `frame()` returns to 0. Command buffers, pending ids, and queued events are cleared. Marks on the dropped rows are gone. `state_hash()` then equals a freshly built world with the same registrations and no rows. Generations are not part of that empty hash. Enabled flags and observers are kept; they are not part of `state_hash()`. During `update`, `query().each`, a component observer drain (direct or recorded), a relation observer drain (direct or recorded), or OneFrame strip the call returns `AccessConflict` and drops nothing. From a system, `last_error()` is `"<System> reset"`. From another world it is `"<System> cross-world"`.
 
 ## World API (public, representative)
 
@@ -331,6 +354,10 @@ public:
     template <typename Event, typename Fn>
     Result<ObserverId> observer(Fn&&);     // Event = OnAdded<T> / OnModified<T> / OnRemoved<T>
     EStatus remove_observer(ObserverId);
+    EStatus register_message<T>();
+    EStatus emit<T>(const T& = {});
+    std::uint32_t message_count<T>() const;
+    template <typename T, typename Fn> void each_message(Fn&&) const;
     template <typename T> EStatus set_system_enabled(bool);
     template <typename T> bool system_enabled() const;
 
@@ -343,7 +370,7 @@ public:
 
 Move construction and move assignment transfer the implementation. The destination keeps the entities, component values, singletons, systems, observers, relations, prefabs, frame index, configuration, and `state_hash()`. The moved-from world owns nothing. Destroying it is valid. Move-assigning into it is valid. Move-assigning from it leaves the target with no implementation and destroys the target's previous one. Any other use of a moved-from world is outside the contract.
 
-`state_hash()` exists for tests and regression checks. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`. Relation pairs are fed after singletons only when at least one pair exists: relation id ascending, then source `Entity`, then target `Entity`. A world that has never registered a relation, or has registered relations but stores no pairs, feeds no extra bytes. Prefab definitions are not part of the hash. Change-filter marks are not part of the hash.
+`state_hash()` exists for tests and regression checks. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`. Relation pairs are fed after singletons only when at least one pair exists: relation id ascending, then source `Entity`, then target `Entity`. A world that has never registered a relation, or has registered relations but stores no pairs, feeds no extra bytes. Committed messages are fed after relation pairs, by message id ascending, then the payload bytes in emit order. After a successful `update()` or `reset()` that extra feed is absent. Prefab definitions are not part of the hash. Change-filter marks are not part of the hash.
 
 `add<T, U, Rest...>(entity, t, u, rest...)` and `remove<Ts...>(entity)` take one or more component types. `SystemContext` forwards the same templates. The call moves the entity once, including when the pack has a single type. Types a single `add` would reject as `AlreadyExists` (already on the entity, or repeated in the pack) and types a single `remove` would reject as `NotFound` (absent, or repeated) are skipped. The other types still change. `IsSingleton` and `InvalidComponent` skip that type and do not write it onto the entity. A dead or stale entity returns `InvalidEntity` and changes nothing. Every type is checked against `Writes` before a move or a command. The first missing type returns `AccessConflict` and the call changes nothing. The returned status is the first non-`Ok` in pack order, except that a drain failure (`Internal`) from an observer replaces it.
 
@@ -403,7 +430,7 @@ struct MovementSystem {
 
 `set_system_enabled<T>(bool)` does not rebuild the schedule or change `SystemId`, waves, or conflict edges. A disabled system does not run; it still counts as finished for phase barriers and `DependsOn`. Outside a system the flag changes immediately. Inside a wave it is applied after the wave joins, in `SystemId` order, before playback, so the current wave still runs. `system_enabled<T>()` is false when `T` is not registered. `state_hash` does not include the flag.
 
-Declared access is enforced while that system runs, on that `World` only. `const T` (and `get` / `singleton`) is allowed when `T` is in `Reads` or `Writes`. Mutable `T`, `get_mut`, `singleton_mut`, and `add` / `set` / `remove` (including singletons) require `Writes`. `Excludes` apply to `ctx.each` and to `ctx.world().query` / `count`. A listed type that is registered as a relation is a relation access in the same lists. `add_relation` / `remove_relation` require `Writes`. `has_relation`, `relation_target`, and `each_relation*` require `Reads` or `Writes`. A violation does not perform the access. The failure is stored on that system's slot. After the wave, `update()` returns `EStatus::AccessConflict`, `last_status()` is the same, and `last_error()` is `"<SystemName> write <Name>"` or `"<SystemName> read <Name>"`, using the component or relation name. The check is runtime: `void update(SystemContext&)` type-erases the system, so the declared sets are not visible as a `static_assert` at the `each` call. `Excludes` is a filter, not an access, and is not by itself a conflict. A read of another world's relations stays allowed. A write of another world's relations stays `"<SystemName> cross-world"`.
+Declared access is enforced while that system runs, on that `World` only. `const T` (and `get` / `singleton`) is allowed when `T` is in `Reads` or `Writes`. Mutable `T`, `get_mut`, `singleton_mut`, and `add` / `set` / `remove` (including singletons) require `Writes`. `Excludes` apply to `ctx.each` and to `ctx.world().query` / `count`. A listed type that is registered as a relation is a relation access in the same lists. A listed type that is registered as a message is a message access in the same lists. `add_relation` / `remove_relation` require `Writes`. `has_relation`, `relation_target`, and `each_relation*` require `Reads` or `Writes`. `emit` requires `Writes`. `each_message` and `message_count` require `Reads` or `Writes`. A violation does not perform the access. The failure is stored on that system's slot. After the wave, `update()` returns `EStatus::AccessConflict`, `last_status()` is the same, and `last_error()` is `"<SystemName> write <Name>"` or `"<SystemName> read <Name>"`, using the component, relation, or message name. The check is runtime: `void update(SystemContext&)` type-erases the system, so the declared sets are not visible as a `static_assert` at the `each` call. `Excludes` is a filter, not an access, and is not by itself a conflict. A read of another world's relations stays allowed. A write of another world's relations stays `"<SystemName> cross-world"`.
 
 `AccessConflict` stops the frame after the violating wave. Systems in that wave have already run, including siblings in the same wave. Their in-place writes are visible, their command buffers have been played, and that wave's observers have run. The rejected access itself did not happen. Later waves (later in the same phase and every later phase), OneFrame strip, and `frame++` are skipped.
 
@@ -445,12 +472,12 @@ Within a phase, systems are grouped into **waves**. A wave is a set of systems t
 - have all deps satisfied,
 - have **no access conflicts** with each other.
 
-Conflict: two systems conflict if they share a component type or a relation type and at least one access is `Write` (including singleton write). Exclude is not an access. Observers are not systems and are not schedule nodes. After a wave's command buffers are merged, structural observers (`OnAdded` / `OnRemoved`) run, then `OnModified` for components that wave actually wrote.
+Conflict: two systems conflict if they share a component type or a relation type and at least one access is `Write` (including singleton write), or if they share a message type and one access is `Write` while the other is `Read`. Two writes of the same message type do not conflict. Exclude is not an access. Observers are not systems and are not schedule nodes. After a wave's command buffers are merged, structural observers (`OnAdded` / `OnRemoved`) run, then `OnModified` for components that wave actually wrote.
 
 If two systems conflict and have **no** explicit `DependsOn` either way:
 
 - Default (`strict_unspecified_conflicts == false`): insert a deterministic edge **lower SystemId → higher SystemId** (lower runs first).
-- Strict: `build()` fails with `EStatus::AccessConflict`; `last_error()` names both systems and the component or relation.
+- Strict: `build()` fails with `EStatus::AccessConflict`; `last_error()` names both systems and the component, relation, or message.
 
 Parallelism: a wave may run on the worker pool. `thread_count == 1` still uses the same wave decomposition (tests compare 1 vs N).
 
@@ -478,6 +505,10 @@ public:
     EStatus add<T>(Entity, const T& = {});
     EStatus add<T, U, Rest...>(Entity, const T&, const U&, const Rest&...);
     EStatus remove<Ts...>(Entity);
+    EStatus emit<T>(const T& = {});
+    std::uint32_t message_count<T>() const;
+    template <typename T, typename Fn>
+    void each_message(Fn&&) const;
     template <typename Fn>
     void each(Fn&&);         // declared Reads/Writes/Excludes; Entity parameter optional
 };
@@ -739,7 +770,7 @@ Skip steps 3–5 when the frame stops early (`AccessConflict`, or an observer dr
 
 ## Public headers
 
-Each public type has its own header. The file name matches the type name. Enumerations start with `E`. `ecs/ecs.hpp` is the umbrella. `ecs/macros.hpp` holds the `ECS_COMPONENT*` and `ECS_SYSTEM*` macros and is not a type. `system_pack_count_v` lives in `SystemForEachType.hpp` (it is a variable template, not a second type).
+Each public type has its own header. The file name matches the type name. Enumerations start with `E`. `ecs/ecs.hpp` is the umbrella. `ecs/macros.hpp` holds the `ECS_COMPONENT*`, `ECS_SYSTEM*`, and `ECS_MESSAGE` macros and is not a type. `system_pack_count_v` lives in `SystemForEachType.hpp` (it is a variable template, not a second type).
 
 ```
 ecs/ecs.hpp                  umbrella (also ecs::kLibraryName)

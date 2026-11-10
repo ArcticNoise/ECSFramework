@@ -5,6 +5,7 @@
 #include <ecs/EPhase.hpp>
 #include <ecs/ERelationCleanup.hpp>
 #include <ecs/ERelationFlags.hpp>
+#include <ecs/MessageTraits.hpp>
 #include <ecs/RelationTraits.hpp>
 
 #include <cstdint>
@@ -64,6 +65,18 @@
 
 #define ECS_RELATION_CHILD(Type)                                                                   \
     ECS_RELATION_EX(Type, ecs::ERelationCleanup::DestroySource, ecs::ERelationFlags::Exclusive)
+
+#define ECS_MESSAGE(Type)                                                                          \
+    template <>                                                                                    \
+    struct ecs::MessageTraits<Type>                                                                \
+    {                                                                                              \
+        static constexpr const char* name()                                                        \
+        {                                                                                          \
+            return #Type;                                                                          \
+        }                                                                                          \
+    };                                                                                             \
+    static_assert(std::is_trivially_copyable_v<Type>);                                             \
+    static_assert(std::is_trivially_destructible_v<Type>)
 
 #define ECS_SYSTEM_NAME(Type) static constexpr const char* ecs_name = #Type
 
