@@ -362,14 +362,26 @@ namespace ecs::detail
         return EStatus::Ok;
     }
 
-    void CommandBuffer::add_relation(Entity source, Entity target, ComponentTypeId relation)
+    void CommandBuffer::add_relation(Entity source,
+                                     Entity target,
+                                     ComponentTypeId relation,
+                                     const void* payload,
+                                     std::uint32_t payload_size)
     {
         Command cmd;
         cmd.kind = EKind::AddRelation;
         cmd.entity = source;
         cmd.type = relation;
-        cmd.size = static_cast<std::uint32_t>(sizeof(Entity));
-        cmd.data_offset = append_bytes(&target, cmd.size);
+        cmd.size = static_cast<std::uint32_t>(sizeof(Entity) + payload_size);
+        const std::uint32_t offset =
+            append_bytes(&target, static_cast<std::uint32_t>(sizeof(Entity)));
+
+        if (payload != nullptr && payload_size != 0)
+        {
+            static_cast<void>(append_bytes(payload, payload_size));
+        }
+
+        cmd.data_offset = offset;
         commands_.push_back(cmd);
     }
 

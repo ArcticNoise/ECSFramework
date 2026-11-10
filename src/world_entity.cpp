@@ -339,9 +339,13 @@ namespace ecs
         world_->note_pending(pending, real);
     }
 
-    EStatus World::CommandSink::add_relation(Entity source, Entity target, ComponentTypeId relation)
+    EStatus World::CommandSink::add_relation(Entity source,
+                                             Entity target,
+                                             ComponentTypeId relation,
+                                             const void* payload,
+                                             std::uint32_t payload_size)
     {
-        return world_->apply_add_relation(relation, source, target);
+        return world_->apply_add_relation(relation, source, target, payload, payload_size);
     }
 
     EStatus World::CommandSink::remove_relation(Entity source,
@@ -564,8 +568,9 @@ namespace ecs
             struct Feed
             {
                 std::uint64_t* hash = nullptr;
+                const detail::RelationStore* store = nullptr;
             };
-            Feed feed{&hash};
+            Feed feed{&hash, impl_->relations_.get()};
             impl_->relations_->visit_pairs(
                 &feed,
                 [](void* user, std::uint16_t id, Entity source, Entity target)
@@ -576,6 +581,13 @@ namespace ecs
                     fnv1a_feed(*state->hash, &source.generation, sizeof(source.generation));
                     fnv1a_feed(*state->hash, &target.index, sizeof(target.index));
                     fnv1a_feed(*state->hash, &target.generation, sizeof(target.generation));
+                    const std::uint32_t size = state->store->payload_size_at(id);
+                    const void* bytes = state->store->payload_ptr(id, source, target);
+
+                    if (bytes != nullptr && size != 0)
+                    {
+                        fnv1a_feed(*state->hash, bytes, size);
+                    }
                 });
         }
 
@@ -1104,12 +1116,16 @@ namespace ecs
 
                 for (Entity target : targets)
                 {
+                    const Entity original_target = target;
+
                     if (target == source)
                     {
                         target = created;
                     }
 
-                    const EStatus linked = apply_add_relation(id, created, target);
+                    const void* bytes = impl_->relations_->payload_ptr(id, source, original_target);
+                    const std::uint32_t size = impl_->relations_->payload_size_at(id);
+                    const EStatus linked = apply_add_relation(id, created, target, bytes, size);
 
                     if (linked != EStatus::Ok && status == EStatus::Ok)
                     {
@@ -1177,6 +1193,7 @@ namespace ecs
         if (impl_->relations_ != nullptr)
         {
             impl_->relations_->clear_pairs();
+            impl_->relations_->clear_payloads();
         }
 
         if (impl_->messages_ != nullptr)

@@ -19,6 +19,13 @@ namespace ecs::detail
     public:
         static constexpr std::uint32_t kObserverCeiling = 1000000;
 
+        RelationStore();
+        ~RelationStore();
+        RelationStore(RelationStore&&) noexcept;
+        RelationStore& operator=(RelationStore&&) noexcept;
+        RelationStore(const RelationStore&) = delete;
+        RelationStore& operator=(const RelationStore&) = delete;
+
         struct Desc
         {
             const void* key = nullptr;
@@ -89,6 +96,17 @@ namespace ecs::detail
         };
 
         [[nodiscard]] AddOutcome add(std::uint16_t id, Entity source, Entity target);
+        EStatus set_payload_layout(const void* key, std::uint32_t size, std::uint32_t align);
+        EStatus set_payload(std::uint16_t id,
+                            Entity source,
+                            Entity target,
+                            const void* payload,
+                            std::uint32_t size);
+        void write_payload(std::uint16_t id, Entity source, Entity target, const void* payload);
+        void erase_payload(std::uint16_t id, Entity source, Entity target);
+        void clear_payloads();
+        [[nodiscard]] const void* payload_ptr(std::uint16_t id, Entity source, Entity target) const;
+        [[nodiscard]] std::uint32_t payload_size_at(std::uint16_t id) const;
         [[nodiscard]] EStatus remove(std::uint16_t id, Entity source, Entity target);
         [[nodiscard]] bool has(std::uint16_t id, Entity source, Entity target) const;
         [[nodiscard]] Entity first_target(std::uint16_t id, Entity source) const;
@@ -232,5 +250,8 @@ namespace ecs::detail
         std::vector<std::uint8_t> cascade_;
         bool built_ = false;
         bool ids_assigned_ = false;
+
+        struct PayloadTables;
+        std::unique_ptr<PayloadTables> payloads_;
     };
 } // namespace ecs::detail
