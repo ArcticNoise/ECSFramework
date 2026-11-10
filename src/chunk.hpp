@@ -73,6 +73,9 @@ namespace ecs::detail
                                     const void* const* src_columns,
                                     const std::uint32_t* sizes,
                                     std::size_t map_count);
+        std::uint32_t append_repeated(const Entity* src_entities,
+                                      std::uint32_t n,
+                                      const void* const* values);
         void discard_suffix(std::uint32_t n);
 
         // One bit per row, per column, beside chunk_bytes. Bits at index >= count_ stay 0,

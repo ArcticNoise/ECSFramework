@@ -30,6 +30,7 @@ namespace ecs::detail
         [[nodiscard]] EStatus create_graph(PrefabId& out);
         [[nodiscard]] EStatus add_node(PrefabId member, PrefabId& out);
         [[nodiscard]] EStatus destroy_graph(PrefabId member);
+        void release_all();
         [[nodiscard]] bool alive(PrefabId id) const;
         [[nodiscard]] bool graph_index_alive(std::uint32_t index) const;
         [[nodiscard]] bool node_index_alive(std::uint32_t index) const;

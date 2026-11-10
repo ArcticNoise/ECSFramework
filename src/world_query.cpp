@@ -236,7 +236,13 @@ namespace ecs
 
                 if (same_ids(entry.writes, ids.writes, ids.write_count, scratch) &&
                     same_ids(entry.reads, ids.reads, ids.read_count, scratch) &&
-                    same_ids(entry.excludes, ids.excludes, ids.exclude_count, scratch))
+                    same_ids(entry.excludes, ids.excludes, ids.exclude_count, scratch) &&
+                    same_or(entry.or_ids,
+                            entry.or_groups,
+                            ids.or_ids,
+                            ids.or_id_count,
+                            ids.or_groups,
+                            ids.or_group_count))
                 {
                     return i;
                 }
@@ -278,6 +284,12 @@ namespace ecs
             assign_sorted(ids.writes, ids.write_count, entry.writes);
             assign_sorted(ids.reads, ids.read_count, entry.reads);
             assign_sorted(ids.excludes, ids.exclude_count, entry.excludes);
+            assign_or(ids.or_ids,
+                      ids.or_id_count,
+                      ids.or_groups,
+                      ids.or_group_count,
+                      entry.or_ids,
+                      entry.or_groups);
             extend_query(entry);
             query_cache_.push_back(std::move(entry));
             index = query_cache_.size() - 1;

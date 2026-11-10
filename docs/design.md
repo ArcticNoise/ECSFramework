@@ -257,6 +257,10 @@ Entity 0 never occupies a row.
 
 ```cpp
 Entity e = world.create();           // fails → kNullEntity if capacity exceeded
+EStatus  world.create_n(uint32_t count, Entity* out);
+EStatus  world.create_n(uint32_t count, Entity* out, const T& first, const Rest&...);
+Entity   world.clone(Entity);        // kNullEntity on failure
+EStatus  world.reset();
 EStatus  world.destroy(Entity);
 bool    world.alive(Entity) const;   // false for null, stale generation, never-created
 ```
@@ -264,6 +268,12 @@ bool    world.alive(Entity) const;   // false for null, stale generation, never-
 Generational index: destroy increments generation; recycled index gets the new generation. `get`/`add`/`remove` on stale entity → `InvalidEntity`.
 
 Create/destroy during `update()` are deferred to a command buffer (see below). Outside `update()`, they apply immediately, except during `Query::each` / `query_each`: structural changes made while an iteration is on the stack (including a nested `each`) are recorded and flushed when the outermost iteration returns.
+
+`create_n` creates `count` entities and writes their ids to `out`. `count == 0` returns `Ok` and does not read `out`. `out == nullptr` with `count > 0` is `InvalidEntity`. The call is all or nothing: a failure leaves `out` unchanged and creates no entity. Without a component pack the entities are inserted into the empty archetype, including before `build()`, the same as `create()`. With a pack the world must already be built (`WorldNotBuilt` otherwise). Each type is resolved before any entity is created. The first error in pack order is returned: `InvalidComponent`, `IsSingleton`, or `AlreadyExists` for a repeated type. The entities are inserted once into the archetype whose signature is that pack. They are not created empty and then moved. Every entity stores the same values. A tag contributes presence and no bytes. `Added` is set on each packed component that is tracked. `Changed` is not set. `OnAdded` fires. A direct call drains once per entity, in the written pack order. A recorded call is one command; playback queues the events and the drain orders them by component id, then entity. Inside a system every packed type must be in `Writes`, or the call returns `AccessConflict` and records nothing. If `living + count` does not fit, the result is `CapacityExceeded`. Inside `update` the command reserves pending ids and counts earlier pending creates in that same buffer. `SystemContext` has the same overloads. A running system that calls `create_n` on another world gets `AccessConflict` and creates nothing.
+
+`clone` copies one live entity into a new row of the same archetype (one insert, not an empty create plus a move per component). Components, including tags, are copied. Stored size 0 copies presence only. `Added` is set on every copied component that is tracked. `Changed` is not copied and is not set. The source row's marks stay as they were. `OnAdded` fires for each copied component. A direct call drains in signature order (`ComponentTypeId` ascending) after the row exists, so a callback sees every copied component. A recorded call queues those events with the rest of the buffer; the drain orders them by component id, then entity. Outgoing relation pairs are copied: the clone is the new source, and the target stays the same entity, except a pair whose target is the source, which retargets to the clone. Incoming pairs are not copied. `OnRelationAdded` fires for each new pair. Singletons are not on the entity and are not copied. Prefab templates are not read, and the clone does not store a prefab id. A null, stale, or dead source returns `kNullEntity`. Outside a system, `last_status()` is `InvalidEntity`. Inside a system the null return does not fail the frame. No free slot returns `kNullEntity` and, outside a system, `CapacityExceeded`. Inside `update`, `query().each`, or an observer the call is one command and returns a pending id. Playback copies the source as it exists after earlier commands in the merged buffers. At the call, every component on the source and every relation type with an outgoing pair must be in `Writes`. A missing write is `AccessConflict`, nothing is recorded, and `last_error()` is `"<System> write <Name>"`. A pending source has no visible components yet, so that check is empty. Playback checks `Writes` again against the source as it exists then. A component or outgoing relation added by an earlier command and absent from that system's `Writes` fails the clone command with `AccessConflict`, creates nothing, and sets `last_error()` to `"<System> write <Name>"`. `update()` returns that status after the wave. A running system that clones into another world gets `AccessConflict` and creates nothing.
+
+`reset` keeps component registrations, system registrations and enabled flags, the baked schedule, observers, relation type registrations, serializers, and `Changed` / `Added` tracking. The world stays built: `register_*` is still `WorldNotBuilt`, and `update()` does not need another `build()`. It drops every live entity the way `destroy` does: that slot's generation bumps and the index returns to the free list. Slots that were already destroyed keep the generation they had, and `next_index_` stays, so a pre-reset `Entity` — live, destroyed, or recycled — never becomes alive again. Prefab ids are retired the same way (`destroy_prefab`'s generation bump); the store is not recreated, so `instantiate` of a pre-reset `PrefabId` stays `NotFound` after later `create_prefab` calls. The next `create()` id is not the id a freshly built world would issue. Archetype rows are dropped (archetype ids and edges stay), every relation pair is dropped, and every singleton value is dropped (`present` is false; the storage from `build()` stays). `frame()` returns to 0. Command buffers, pending ids, and queued events are cleared. Marks on the dropped rows are gone. `state_hash()` then equals a freshly built world with the same registrations and no rows. Generations are not part of that empty hash. Enabled flags and observers are kept; they are not part of `state_hash()`. During `update`, `query().each`, a component observer drain (direct or recorded), a relation observer drain (direct or recorded), or OneFrame strip the call returns `AccessConflict` and drops nothing. From a system, `last_error()` is `"<System> reset"`. From another world it is `"<System> cross-world"`.
 
 ## World API (public, representative)
 
@@ -290,6 +300,11 @@ public:
     EStatus last_status() const;          // query/flush status, or the status update() published from a system slot
 
     Entity create();
+    EStatus create_n(std::uint32_t count, Entity* out);
+    template <typename T, typename... Rest>
+    EStatus create_n(std::uint32_t count, Entity* out, const T&, const Rest&...);
+    Entity clone(Entity);
+    EStatus reset();
     EStatus destroy(Entity);
 
     EStatus add<T>(Entity, const T& = {});
@@ -353,6 +368,7 @@ q.each_chunk([](std::uint32_t count, ColumnSpan<Position> positions, ColumnSpan<
 Rules:
 
 - `T` → write, `const T` → read, `Exclude<T>` → archetype must not contain T.
+- `Or<A, B, ...>` is a read-only archetype presence filter. The archetype matches when it contains at least one listed component. The term is not passed to `each` or `each_chunk`. At least one type is required. Wrappers do not nest, so `Or` of `Exclude`, `Optional`, `Changed`, `Added`, or `Or` does not compile. `const` on a member does not change the term. A duplicate member is one presence test. The filter ANDs with the rest of the query: `Exclude<T>` still rejects T, `Optional<T>` stays a pointer and does not change the filter, and `Changed<T>` / `Added<T>` still require column T and the row mark. `Or` does not read or write mark bits, so a `Changed` / `Added` chunk with no marks is still skipped and per-column mark counts stay exact. Several `Or` terms AND. Each member is a read, checked with the system's `Reads` or `Writes`. It is not a write, does not mark `Changed`, and is not stored in the query's write set. The scheduler's conflict edges stay the declared `Reads` / `Writes`: two readers that filter with `Or` do not conflict, and a reader conflicts with a writer of that component. An undeclared member is `AccessConflict` and `last_error()` is `"<System> read <Name>"`. An unregistered member matches nothing. A singleton member is `IsSingleton` and matches nothing. A tag is signature membership.
 - `Optional<T>` / `Optional<const T>` is not an archetype filter. `each` receives `T*` / `const T*`, null when that archetype has no column. `count` ignores it. An unregistered optional stays null. A singleton optional is `IsSingleton`. A null pointer does not mark modified. Access follows `Reads` / `Writes`.
 - `Changed<T>` / `Added<T>` (and their `const` forms) require the column, then keep rows whose mark is set. Several of these terms are AND. `count` counts those rows. Const is a read. Mutable is a write and marks modified. Wrappers do not nest. Tracking for `T` starts at `build()` when the program instantiates the term. A resolved query after `build()` turns tracking on immediately when no system is running on the calling thread. A query resolved by one of this world's systems queues the request, and the wave applies it after the systems join; marks for that type start on the next wave. A query resolved while a system runs on a different world does not turn tracking on and does not resize the queried world's vectors. That call keeps no pointer to the queried world. `count()` there is the number of rows already marked (0 when the type has never been tracked). Tracking on the queried world still starts at its next `build()` after the term exists, at a query resolved while no system is running, or from one of its own systems. Earlier adds and writes are not reconstructed. A type the program never names this way is untracked and does not fill or copy mark bits. The bits are owned by that `World`'s archetype store. Another `World` on another thread has its own pages. A query with no `Changed` or `Added` term does not test marks inside the row loop. A chunk whose filtered column count is zero for any `Changed` or `Added` term is skipped, and that chunk's rows are not read. A chunk that has a mark for every such term is still scanned per row.
 - Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`. `count()` is 0 and `each` does not run. This includes `const T` and `Exclude<T>`. Outside a system, `last_status()` is `IsSingleton` and `last_error()` is `"IsSingleton"`. If any system is running on the calling thread, the status is stored on that innermost system's slot instead, even when the query targets another `World`. The queried world's `last_status()` / `last_error()` stay unchanged. After the wave, `update()` returns `IsSingleton`, `last_status()` is `IsSingleton`, and `last_error()` is `"<SystemName> IsSingleton"`. If several systems in the wave fail, the one earliest in that wave is reported (wave order is `SystemId` ascending). Later waves, OneFrame strip, and the frame increment are skipped, same as `AccessConflict`. An unregistered term still matches nothing and does not report `IsSingleton`.
@@ -361,7 +377,7 @@ Rules:
 
 `ColumnSpan<T>` is the column view: `data()` is the first element, `size()` is the row count, and `stride()` is the stored element size in bytes. `operator[]` addresses `data + index * stride`. For a component with stored size greater than zero, `stride()` is `sizeof(T)`. An empty component stores no column, so `stride()` is 0, `size()` is the run length, and `data()` is the same shared value `get` returns; every index names that one object. A mutable span (`T`, not `const T`) is a write. Handing it out marks every row of the run `Changed` when that type is tracked, the same as a mutable `each` reference, and records `OnModified` when such an observer exists. `ColumnSpan<const T>` is a read and marks nothing. Declared access, excludes, singletons, cross-world rejection, and structural edits deferred until the iteration returns are the same rules as `each`. A `ColumnSpan` and its `data()` / `operator[]` are valid only until `each_chunk` returns.
 
-- Queries cached by the sorted write/read/exclude id lists. Each entry stores the archetype ids that match and how many archetypes have already been considered. A later lookup appends only archetypes created since that count (ids are append-only). A steady-state lookup — the signature is cached and no archetype has been created — copies the match ids into caller storage and does not allocate. That copy is the iteration snapshot. The cache lock allows concurrent readers in one wave; structural changes wait until the wave's workers join.
+- Queries cached by the sorted write/read/exclude id lists and the `Or` groups. Each group is sorted and made unique when the query ids are collected; the cache compares those bytes with `memcmp` and does not sort again on lookup. Group order is the order of the `Or` terms. Each entry stores the archetype ids that match and how many archetypes have already been considered. A later lookup appends only archetypes created since that count (ids are append-only). A steady-state lookup — the signature is cached and no archetype has been created — copies the match ids into caller storage and does not allocate. That copy is the iteration snapshot. The cache lock allows concurrent readers in one wave; structural changes wait until the wave's workers join.
 
 ## Systems
 
@@ -454,6 +470,10 @@ public:
                              // query()/count()/each() inherit this system's Excludes
                              // and are checked against this system's Reads/Writes.
     Entity create();
+    EStatus create_n(std::uint32_t count, Entity* out);
+    template <typename T, typename... Rest>
+    EStatus create_n(std::uint32_t count, Entity* out, const T&, const Rest&...);
+    Entity clone(Entity);
     EStatus destroy(Entity);
     EStatus add<T>(Entity, const T& = {});
     EStatus add<T, U, Rest...>(Entity, const T&, const U&, const Rest&...);
@@ -490,7 +510,7 @@ Rules:
 
 ## Command buffer
 
-During `update()`, `create` / `destroy` / `add` / `remove` / singleton set-remove are recorded, not applied immediately (except `set` on an **existing** component may apply in-place and mark modified — it is not structural). `add<T, U, Rest...>` and `remove<Ts...>` record one command for the whole pack. A one-type call records the same single-component command as before.
+During `update()`, `create` / `destroy` / `add` / `remove` / singleton set-remove / `clone` / `create_n` are recorded, not applied immediately (except `set` on an **existing** component may apply in-place and mark modified — it is not structural). `add<T, U, Rest...>` and `remove<Ts...>` record one command for the whole pack. A one-type call records the same single-component command as before. `create_n` records one command for the whole batch. `clone` records one command.
 
 Playback order: system `SystemId` ascending, then recorded order within that system. Tests cover: add+remove same component same frame; destroy then use; double-add.
 
@@ -749,6 +769,7 @@ ecs/SystemTraits.hpp         SystemTraits
 ecs/SystemContext.hpp        SystemContext
 ecs/Exclude.hpp              Exclude
 ecs/Optional.hpp             Optional
+ecs/Or.hpp                   Or
 ecs/Changed.hpp              Changed
 ecs/Added.hpp                Added
 ecs/QueryTerm.hpp            QueryTerm

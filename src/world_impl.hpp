@@ -472,6 +472,8 @@ namespace ecs
             std::vector<ComponentTypeId> writes;
             std::vector<ComponentTypeId> reads;
             std::vector<ComponentTypeId> excludes;
+            std::vector<ComponentTypeId> or_ids;
+            std::vector<std::uint32_t> or_groups;
             std::vector<detail::ArchetypeId> matches;
             std::size_t archetype_gen = 0;
         };
@@ -539,7 +541,84 @@ namespace ecs
                 }
             }
 
+            std::size_t cursor = 0;
+
+            for (const std::uint32_t group : entry.or_groups)
+            {
+                bool any = false;
+
+                for (std::uint32_t i = 0; i < group; ++i)
+                {
+                    if (store_.has_type(arch, entry.or_ids[cursor + i]))
+                    {
+                        any = true;
+                        break;
+                    }
+                }
+
+                if (!any)
+                {
+                    return false;
+                }
+
+                cursor += group;
+            }
+
             return true;
+        }
+
+        static void assign_or(const ComponentTypeId* ids,
+                              std::size_t id_count,
+                              const std::uint32_t* groups,
+                              std::size_t group_count,
+                              std::vector<ComponentTypeId>& out_ids,
+                              std::vector<std::uint32_t>& out_groups)
+        {
+            out_ids.clear();
+            out_groups.clear();
+
+            if (group_count == 0 || ids == nullptr || groups == nullptr)
+            {
+                return;
+            }
+
+            out_ids.assign(ids, ids + id_count);
+            out_groups.assign(groups, groups + group_count);
+        }
+
+        static bool same_or(const std::vector<ComponentTypeId>& cached_ids,
+                            const std::vector<std::uint32_t>& cached_groups,
+                            const ComponentTypeId* ids,
+                            std::size_t id_count,
+                            const std::uint32_t* groups,
+                            std::size_t group_count)
+        {
+            if (cached_groups.size() != group_count || cached_ids.size() != id_count)
+            {
+                return false;
+            }
+
+            if (group_count == 0)
+            {
+                return true;
+            }
+
+            if (ids == nullptr || groups == nullptr)
+            {
+                return false;
+            }
+
+            if (std::memcmp(cached_groups.data(), groups, group_count * sizeof(std::uint32_t)) != 0)
+            {
+                return false;
+            }
+
+            if (id_count == 0)
+            {
+                return true;
+            }
+
+            return std::memcmp(cached_ids.data(), ids, id_count * sizeof(ComponentTypeId)) == 0;
         }
 
         void extend_query(QueryCacheEntry& entry) const
@@ -949,6 +1028,7 @@ namespace ecs
         bool in_update_ = false;
         bool draining_ = false;
         bool stripping_ = false;
+        SystemRecord* playback_record_ = nullptr;
         struct RelationEvent
         {
             EObserverKind kind = EObserverKind::Added;

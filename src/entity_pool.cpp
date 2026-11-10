@@ -43,6 +43,25 @@ namespace ecs::detail
         return Entity{index, generations_[index]};
     }
 
+    void EntityPool::reset()
+    {
+        const EntityIndex limit = next_index_ < max_entities_ ? next_index_ : max_entities_;
+
+        for (EntityIndex index = 1; index < limit; ++index)
+        {
+            if (occupied_[index] == 0)
+            {
+                continue;
+            }
+
+            occupied_[index] = 0;
+            ++generations_[index];
+            free_list_.push_back(index);
+        }
+
+        living_count_ = 0;
+    }
+
     Entity EntityPool::reserve()
     {
         if (max_entities_ < 2)
