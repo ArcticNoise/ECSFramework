@@ -73,8 +73,6 @@ namespace ecs::detail
                                     const void* const* src_columns,
                                     const std::uint32_t* sizes,
                                     std::size_t map_count);
-        // Writes the same value into every new row of each sized column. `values` is
-        // indexed by column. A null value or a zero-size column is left untouched.
         std::uint32_t append_repeated(const Entity* src_entities,
                                       std::uint32_t n,
                                       const void* const* values);
