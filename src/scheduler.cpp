@@ -6,8 +6,9 @@
 
 namespace
 {
-    using ecs::ComponentTypeId;
     using ecs::SystemId;
+    using ecs::detail::AccessId;
+    using ecs::detail::kRelationAccessBase;
 
     std::string format_cycle(const std::vector<SystemId>& cycle,
                              const std::vector<const char*>& names)
@@ -172,20 +173,44 @@ namespace
         return false;
     }
 
-    bool contains_id(const std::vector<ComponentTypeId>& ids, ComponentTypeId id)
+    bool contains_id(const std::vector<AccessId>& ids, AccessId id)
     {
         return std::binary_search(ids.begin(), ids.end(), id);
     }
 
-    bool conflicts_on(const std::vector<ComponentTypeId>& aw,
-                      const std::vector<ComponentTypeId>& ar,
-                      const std::vector<ComponentTypeId>& bw,
-                      const std::vector<ComponentTypeId>& br,
-                      ComponentTypeId& out)
+    const char* access_name(AccessId id,
+                            const std::vector<const char*>& component_names,
+                            const std::vector<const char*>& relation_names)
+    {
+        if (id >= kRelationAccessBase)
+        {
+            const AccessId relation = id - kRelationAccessBase;
+
+            if (relation < relation_names.size() && relation_names[relation] != nullptr)
+            {
+                return relation_names[relation];
+            }
+
+            return "";
+        }
+
+        if (id < component_names.size() && component_names[id] != nullptr)
+        {
+            return component_names[id];
+        }
+
+        return "";
+    }
+
+    bool conflicts_on(const std::vector<AccessId>& aw,
+                      const std::vector<AccessId>& ar,
+                      const std::vector<AccessId>& bw,
+                      const std::vector<AccessId>& br,
+                      AccessId& out)
     {
         bool found = false;
-        ComponentTypeId best = 0;
-        auto consider = [&](ComponentTypeId id)
+        AccessId best = 0;
+        auto consider = [&](AccessId id)
         {
             if (!found || id < best)
             {
@@ -194,7 +219,7 @@ namespace
             }
         };
 
-        for (ComponentTypeId w : aw)
+        for (AccessId w : aw)
         {
             if (contains_id(bw, w) || contains_id(br, w))
             {
@@ -202,7 +227,7 @@ namespace
             }
         }
 
-        for (ComponentTypeId w : bw)
+        for (AccessId w : bw)
         {
             if (contains_id(aw, w) || contains_id(ar, w))
             {
@@ -218,18 +243,18 @@ namespace
         return found;
     }
 
-    bool systems_conflict(const std::vector<std::vector<ComponentTypeId>>& writes,
-                          const std::vector<std::vector<ComponentTypeId>>& reads,
+    bool systems_conflict(const std::vector<std::vector<AccessId>>& writes,
+                          const std::vector<std::vector<AccessId>>& reads,
                           SystemId a,
                           SystemId b)
     {
-        ComponentTypeId unused = 0;
+        AccessId unused = 0;
         return conflicts_on(writes[a], reads[a], writes[b], reads[b], unused);
     }
 
     bool pairwise_conflict_free(const std::vector<SystemId>& ids,
-                                const std::vector<std::vector<ComponentTypeId>>& writes,
-                                const std::vector<std::vector<ComponentTypeId>>& reads)
+                                const std::vector<std::vector<AccessId>>& writes,
+                                const std::vector<std::vector<AccessId>>& reads)
     {
         for (std::size_t i = 0; i < ids.size(); ++i)
         {
@@ -256,7 +281,8 @@ namespace ecs::detail
 {
     EStatus Scheduler::bake(std::vector<ScheduleEntry> entries,
                             bool strict_unspecified_conflicts,
-                            const std::vector<const char*>& component_names)
+                            const std::vector<const char*>& component_names,
+                            const std::vector<const char*>& relation_names)
     {
         last_error_.clear();
         order_.clear();
@@ -273,8 +299,8 @@ namespace ecs::detail
         std::vector<std::size_t> indices(n, 0);
         std::vector<const char*> names(n, "");
         std::vector<std::vector<SystemId>> deps(n);
-        std::vector<std::vector<ComponentTypeId>> writes(n);
-        std::vector<std::vector<ComponentTypeId>> reads(n);
+        std::vector<std::vector<AccessId>> writes(n);
+        std::vector<std::vector<AccessId>> reads(n);
         std::vector<char> seen(n, 0);
 
         for (ScheduleEntry& e : entries)
@@ -365,9 +391,9 @@ namespace ecs::detail
                         continue;
                     }
 
-                    ComponentTypeId component = 0;
+                    AccessId access = 0;
 
-                    if (!conflicts_on(writes[i], reads[i], writes[j], reads[j], component))
+                    if (!conflicts_on(writes[i], reads[i], writes[j], reads[j], access))
                     {
                         continue;
                     }
@@ -384,14 +410,7 @@ namespace ecs::detail
                     {
                         const char* a = names[lo] != nullptr ? names[lo] : "";
                         const char* b = names[hi] != nullptr ? names[hi] : "";
-                        const char* c = "";
-
-                        if (component < component_names.size() &&
-                            component_names[component] != nullptr)
-                        {
-                            c = component_names[component];
-                        }
-
+                        const char* c = access_name(access, component_names, relation_names);
                         last_error_ = std::string(a) + " and " + b + " conflict on " + c;
                         return EStatus::AccessConflict;
                     }

@@ -125,7 +125,7 @@ namespace
     struct SaveSplitA
     {
         ECS_SYSTEM_NAME(SaveSplitA);
-        using Writes = ecs::Writes<FuzzA>;
+        using Writes = ecs::Writes<FuzzA, FuzzChild>;
 
         void update(ecs::SystemContext& ctx)
         {
@@ -139,7 +139,7 @@ namespace
     struct SaveSplitB
     {
         ECS_SYSTEM_NAME(SaveSplitB);
-        using Writes = ecs::Writes<FuzzB>;
+        using Writes = ecs::Writes<FuzzB, FuzzLikes>;
 
         void update(ecs::SystemContext& ctx)
         {

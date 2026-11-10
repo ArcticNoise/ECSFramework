@@ -376,7 +376,7 @@ struct MovementSystem {
 
 `set_system_enabled<T>(bool)` does not rebuild the schedule or change `SystemId`, waves, or conflict edges. A disabled system does not run; it still counts as finished for phase barriers and `DependsOn`. Outside a system the flag changes immediately. Inside a wave it is applied after the wave joins, in `SystemId` order, before playback, so the current wave still runs. `system_enabled<T>()` is false when `T` is not registered. `state_hash` does not include the flag.
 
-Declared access is enforced while that system runs, on that `World` only. `const T` (and `get` / `singleton`) is allowed when `T` is in `Reads` or `Writes`. Mutable `T`, `get_mut`, `singleton_mut`, and `add` / `set` / `remove` (including singletons) require `Writes`. `Excludes` apply to `ctx.each` and to `ctx.world().query` / `count`. A violation does not perform the access. The failure is stored on that system's slot. After the wave, `update()` returns `EStatus::AccessConflict`, `last_status()` is the same, and `last_error()` is `"<SystemName> write <Component>"` or `"<SystemName> read <Component>"`. The check is runtime: `void update(SystemContext&)` type-erases the system, so the declared sets are not visible as a `static_assert` at the `each` call. `Excludes` is a filter, not an access, and is not by itself a conflict.
+Declared access is enforced while that system runs, on that `World` only. `const T` (and `get` / `singleton`) is allowed when `T` is in `Reads` or `Writes`. Mutable `T`, `get_mut`, `singleton_mut`, and `add` / `set` / `remove` (including singletons) require `Writes`. `Excludes` apply to `ctx.each` and to `ctx.world().query` / `count`. A listed type that is registered as a relation is a relation access in the same lists. `add_relation` / `remove_relation` require `Writes`. `has_relation`, `relation_target`, and `each_relation*` require `Reads` or `Writes`. A violation does not perform the access. The failure is stored on that system's slot. After the wave, `update()` returns `EStatus::AccessConflict`, `last_status()` is the same, and `last_error()` is `"<SystemName> write <Name>"` or `"<SystemName> read <Name>"`, using the component or relation name. The check is runtime: `void update(SystemContext&)` type-erases the system, so the declared sets are not visible as a `static_assert` at the `each` call. `Excludes` is a filter, not an access, and is not by itself a conflict. A read of another world's relations stays allowed. A write of another world's relations stays `"<SystemName> cross-world"`.
 
 `AccessConflict` stops the frame after the violating wave. Systems in that wave have already run, including siblings in the same wave. Their in-place writes are visible, their command buffers have been played, and that wave's observers have run. The rejected access itself did not happen. Later waves (later in the same phase and every later phase), OneFrame strip, and `frame++` are skipped.
 
@@ -418,12 +418,12 @@ Within a phase, systems are grouped into **waves**. A wave is a set of systems t
 - have all deps satisfied,
 - have **no access conflicts** with each other.
 
-Conflict: two systems conflict if they share a component type and at least one access is `Write` (including singleton write). Exclude is not an access. Observers are not systems and are not schedule nodes. After a wave's command buffers are merged, structural observers (`OnAdded` / `OnRemoved`) run, then `OnModified` for components that wave actually wrote.
+Conflict: two systems conflict if they share a component type or a relation type and at least one access is `Write` (including singleton write). Exclude is not an access. Observers are not systems and are not schedule nodes. After a wave's command buffers are merged, structural observers (`OnAdded` / `OnRemoved`) run, then `OnModified` for components that wave actually wrote.
 
 If two systems conflict and have **no** explicit `DependsOn` either way:
 
 - Default (`strict_unspecified_conflicts == false`): insert a deterministic edge **lower SystemId → higher SystemId** (lower runs first).
-- Strict: `build()` fails with `EStatus::AccessConflict`; `last_error()` names both systems and the component.
+- Strict: `build()` fails with `EStatus::AccessConflict`; `last_error()` names both systems and the component or relation.
 
 Parallelism: a wave may run on the worker pool. `thread_count == 1` still uses the same wave decomposition (tests compare 1 vs N).
 
@@ -539,8 +539,8 @@ Rules:
 - Pairs and walks are ordered by `Entity` (`operator<`): source, then target. `each_relation_to` walks sources in that order. `relation_target` returns the first target, or `kNullEntity`.
 - A duplicate pair → `AlreadyExists`.
 - `Exclusive`: a second target replaces the first. The old pair is removed, then the new pair is inserted.
-- `add_relation` / `remove_relation` / the matching `SystemContext` methods defer inside `update` and inside `query().each`, like structural component edits. In-wave reads see the pre-wave graph. Two systems may record relation commands in one wave; playback merges buffers in `SystemId` order. Relation types are not scheduler accesses, so they add no conflict edge and no branch to component `add` / `remove`.
-- A running system that mutates relations on another `World` gets `AccessConflict` (`"<SystemName> cross-world"`) and does not write the other store. Reads (`has_relation`, `relation_target`, `each_relation*`) may read another world.
+- `add_relation` / `remove_relation` / the matching `SystemContext` methods defer inside `update` and inside `query().each`, like structural component edits. In-wave reads see the pre-wave graph. Playback merges buffers in `SystemId` order. A relation listed in `Reads` or `Writes` is a scheduler access in the same sorted set as component accesses. Relation ids stay in their own registry and are stored above every component id, so the two spaces cannot alias and component `add` / `remove` does not grow a relation branch. A shared relation with a write on one side inserts the same edge as a component: lower `SystemId` first, or `AccessConflict` when `strict_unspecified_conflicts` is set. Disjoint relations may share a wave. A wave whose systems declare only relation access runs on the pool. `Reads` are enforced, same as component reads. Two systems may record commands for one relation in one wave only when they do not conflict.
+- A running system that mutates relations on another `World` gets `AccessConflict` (`"<SystemName> cross-world"`) and does not write the other store. Reads (`has_relation`, `relation_target`, `each_relation*`) may read another world. `each_relation_added` and `each_relation_changed` on another world turn that world's flag on immediately and do not keep a pointer to its store.
 
 Cleanup runs when `destroy` is applied (immediately, or when a deferred destroy plays). It runs even when the entity has no component `OnRemoved` observers.
 
@@ -564,7 +564,7 @@ world.observer<OnRelationModified<ChildOf>>([](Entity source, Entity target) {})
 
 Changed / Added:
 
-Relation pairs are not archetype rows, so `query<Added<R>>` / `query<Changed<R>>` do not iterate them and the archetype mark bits are not allocated for `R`. The same interest list is used. Instantiating `Added<R>`, `Changed<R>`, `each_relation_added<R>`, or `each_relation_changed<R>` records interest. `build()` copies that onto the relation type. A later `each_relation_added<R>` / `each_relation_changed<R>` turns the flag on if `build()` already ran. Pairs added or exclusively replaced after the flag is on are marked; earlier pairs are not reconstructed.
+Relation pairs are not archetype rows, so `query<Added<R>>` / `query<Changed<R>>` do not iterate them and the archetype mark bits are not allocated for `R`. The same interest list is used. Instantiating `Added<R>`, `Changed<R>`, `each_relation_added<R>`, or `each_relation_changed<R>` records interest. `build()` copies that onto the relation type. A later `each_relation_added<R>` / `each_relation_changed<R>` turns the flag on if `build()` already ran. A call turns the flag on immediately, including a call from a system and a call on another world. The flag is one byte stored with a relaxed atomic, so two readers in one wave do not race. The wave join happens before playback, so a pair applied after that call is marked. Pairs added or exclusively replaced after the flag is on are marked; earlier pairs are not reconstructed.
 
 - `each_relation_added<R>` walks pairs inserted since the last successful clear, source then target, skipping a pair that has since been removed.
 - `each_relation_changed<R>` walks exclusive replaces the same way (the new pair). The insert path sets `Added` only. The replace path sets `Changed` only.

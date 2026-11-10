@@ -76,6 +76,7 @@ namespace
     struct RelSpawn
     {
         ECS_SYSTEM(RelSpawn, ecs::EPhase::Update);
+        using Writes = ecs::Writes<ChildOf>;
         static ecs::Entity child;
         static ecs::Entity parent;
         static bool destroy_first;
@@ -101,6 +102,7 @@ namespace
     struct RelWaveA
     {
         ECS_SYSTEM_NAME(RelWaveA);
+        using Writes = ecs::Writes<Likes>;
         static ecs::Entity left;
         static ecs::Entity right;
 
@@ -113,6 +115,7 @@ namespace
     struct RelWaveB
     {
         ECS_SYSTEM_NAME(RelWaveB);
+        using Writes = ecs::Writes<Follows>;
         static ecs::Entity left;
         static ecs::Entity right;
 

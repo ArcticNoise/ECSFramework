@@ -1,7 +1,12 @@
 #include "relation_store.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <string_view>
+
+static_assert(std::atomic_ref<std::uint8_t>::is_always_lock_free);
+static_assert(std::atomic_ref<std::uint8_t>::required_alignment <= alignof(std::uint8_t));
 
 namespace ecs::detail
 {
@@ -59,10 +64,11 @@ namespace ecs::detail
         type.cleanup = desc.cleanup;
         type.flags = desc.flags;
         types_.push_back(std::move(type));
+        ids_assigned_ = false;
         return EStatus::Ok;
     }
 
-    EStatus RelationStore::build()
+    void RelationStore::assign_ids()
     {
         std::sort(types_.begin(),
                   types_.end(),
@@ -76,6 +82,12 @@ namespace ecs::detail
             types_[i].id = static_cast<std::uint16_t>(i);
         }
 
+        ids_assigned_ = true;
+    }
+
+    EStatus RelationStore::build()
+    {
+        assign_ids();
         built_ = true;
         return EStatus::Ok;
     }
@@ -92,7 +104,7 @@ namespace ecs::detail
 
     bool RelationStore::find_id(const void* key, std::uint16_t& id) const
     {
-        if (!built_)
+        if (!ids_assigned_ || key == nullptr)
         {
             return false;
         }
@@ -296,7 +308,8 @@ namespace ecs::detail
     {
         if (id < types_.size())
         {
-            types_[id].track_added = 1;
+            std::atomic_ref<std::uint8_t>(types_[id].track_added)
+                .store(1, std::memory_order_relaxed);
         }
     }
 
@@ -304,7 +317,8 @@ namespace ecs::detail
     {
         if (id < types_.size())
         {
-            types_[id].track_changed = 1;
+            std::atomic_ref<std::uint8_t>(types_[id].track_changed)
+                .store(1, std::memory_order_relaxed);
         }
     }
 
@@ -726,7 +740,7 @@ namespace ecs::detail
 
     void RelationStore::note_added(Type& type, Entity source, Entity target)
     {
-        if (type.track_added == 0)
+        if (std::atomic_ref<std::uint8_t>(type.track_added).load(std::memory_order_relaxed) == 0)
         {
             return;
         }
@@ -736,7 +750,7 @@ namespace ecs::detail
 
     void RelationStore::note_changed(Type& type, Entity source, Entity target)
     {
-        if (type.track_changed == 0)
+        if (std::atomic_ref<std::uint8_t>(type.track_changed).load(std::memory_order_relaxed) == 0)
         {
             return;
         }

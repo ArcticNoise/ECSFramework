@@ -194,6 +194,11 @@ namespace ecs
             return EStatus::AccessConflict;
         }
 
+        if (check_declared_access(type_key, true) != EStatus::Ok)
+        {
+            return EStatus::AccessConflict;
+        }
+
         if (!impl_->built_ || impl_->relations_ == nullptr)
         {
             return impl_->built_ ? EStatus::InvalidComponent : EStatus::WorldNotBuilt;
@@ -230,6 +235,11 @@ namespace ecs
             return EStatus::AccessConflict;
         }
 
+        if (check_declared_access(type_key, true) != EStatus::Ok)
+        {
+            return EStatus::AccessConflict;
+        }
+
         if (!impl_->built_ || impl_->relations_ == nullptr)
         {
             return impl_->built_ ? EStatus::InvalidComponent : EStatus::WorldNotBuilt;
@@ -260,6 +270,11 @@ namespace ecs
 
     bool World::has_relation_impl(const void* type_key, Entity source, Entity target) const
     {
+        if (check_declared_access(type_key, false) != EStatus::Ok)
+        {
+            return false;
+        }
+
         if (!impl_->built_ || impl_->relations_ == nullptr)
         {
             return false;
@@ -279,6 +294,11 @@ namespace ecs
 
     Entity World::relation_target_impl(const void* type_key, Entity source) const
     {
+        if (check_declared_access(type_key, false) != EStatus::Ok)
+        {
+            return kNullEntity;
+        }
+
         if (!impl_->built_ || impl_->relations_ == nullptr)
         {
             return kNullEntity;
@@ -305,6 +325,11 @@ namespace ecs
                                    void* user,
                                    void (*fn)(void*, Entity, Entity)) const
     {
+        if (check_declared_access(type_key, false) != EStatus::Ok)
+        {
+            return;
+        }
+
         if (fn == nullptr || !impl_->built_ || impl_->relations_ == nullptr)
         {
             return;
@@ -325,6 +350,11 @@ namespace ecs
                                       void* user,
                                       void (*fn)(void*, Entity)) const
     {
+        if (check_declared_access(type_key, false) != EStatus::Ok)
+        {
+            return;
+        }
+
         if (fn == nullptr || !impl_->built_ || impl_->relations_ == nullptr)
         {
             return;
@@ -346,6 +376,11 @@ namespace ecs
                                         void* user,
                                         void (*fn)(void*, Entity)) const
     {
+        if (check_declared_access(type_key, false) != EStatus::Ok)
+        {
+            return;
+        }
+
         if (fn == nullptr || !impl_->built_ || impl_->relations_ == nullptr)
         {
             return;
@@ -366,6 +401,11 @@ namespace ecs
                                          void* user,
                                          void (*fn)(void*, Entity, Entity))
     {
+        if (check_declared_access(type_key, false) != EStatus::Ok)
+        {
+            return;
+        }
+
         if (fn == nullptr || !impl_->built_ || impl_->relations_ == nullptr)
         {
             return;
@@ -386,6 +426,11 @@ namespace ecs
                                            void* user,
                                            void (*fn)(void*, Entity, Entity))
     {
+        if (check_declared_access(type_key, false) != EStatus::Ok)
+        {
+            return;
+        }
+
         if (fn == nullptr || !impl_->built_ || impl_->relations_ == nullptr)
         {
             return;
