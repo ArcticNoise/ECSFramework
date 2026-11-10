@@ -17,7 +17,13 @@ namespace ecs
         Entity create();
         EStatus destroy(Entity entity);
         EStatus add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);
+        EStatus add_span(Entity entity,
+                         const ComponentTypeId* types,
+                         const void* const* bytes,
+                         const std::uint32_t* sizes,
+                         std::uint32_t count);
         EStatus remove(Entity entity, ComponentTypeId type);
+        EStatus remove_span(Entity entity, const ComponentTypeId* types, std::uint32_t count);
         EStatus set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
         EStatus remove_singleton(ComponentTypeId type);
         EStatus add_relation(Entity source, Entity target, ComponentTypeId relation);

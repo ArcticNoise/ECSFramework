@@ -63,12 +63,89 @@ namespace ecs::detail
         commands_.push_back(cmd);
     }
 
+    void CommandBuffer::add_span(Entity entity,
+                                 const ComponentTypeId* types,
+                                 const void* const* bytes,
+                                 const std::uint32_t* sizes,
+                                 std::uint32_t count)
+    {
+        if (count == 0 || types == nullptr)
+        {
+            return;
+        }
+
+        if (count == 1)
+        {
+            const void* one = bytes != nullptr ? bytes[0] : nullptr;
+            const std::uint32_t size = sizes != nullptr ? sizes[0] : 0;
+            add(entity, types[0], one, size);
+            return;
+        }
+
+        std::vector<std::byte> blob(sizeof(std::uint32_t));
+        std::memcpy(blob.data(), &count, sizeof(count));
+
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const std::uint32_t size = sizes != nullptr ? sizes[i] : 0;
+            const std::size_t at = blob.size();
+            blob.resize(at + sizeof(ComponentTypeId) + sizeof(std::uint32_t) + size);
+            std::byte* cursor = blob.data() + at;
+            std::memcpy(cursor, &types[i], sizeof(ComponentTypeId));
+            std::memcpy(cursor + sizeof(ComponentTypeId), &size, sizeof(size));
+
+            if (size > 0 && bytes != nullptr && bytes[i] != nullptr)
+            {
+                std::memcpy(cursor + sizeof(ComponentTypeId) + sizeof(std::uint32_t),
+                            bytes[i],
+                            size);
+            }
+        }
+
+        Command cmd;
+        cmd.kind = EKind::AddSpan;
+        cmd.entity = entity;
+        cmd.size = static_cast<std::uint32_t>(blob.size());
+        cmd.data_offset = append_bytes(blob.data(), cmd.size);
+        commands_.push_back(cmd);
+    }
+
     void CommandBuffer::remove(Entity entity, ComponentTypeId type)
     {
         Command cmd;
         cmd.kind = EKind::Remove;
         cmd.entity = entity;
         cmd.type = type;
+        commands_.push_back(cmd);
+    }
+
+    void CommandBuffer::remove_span(Entity entity,
+                                    const ComponentTypeId* types,
+                                    std::uint32_t count)
+    {
+        if (count == 0 || types == nullptr)
+        {
+            return;
+        }
+
+        if (count == 1)
+        {
+            remove(entity, types[0]);
+            return;
+        }
+
+        std::vector<std::byte> blob(sizeof(std::uint32_t) +
+                                    static_cast<std::size_t>(count) * sizeof(ComponentTypeId));
+        std::memcpy(blob.data(), &count, sizeof(count));
+        std::memcpy(blob.data() + sizeof(std::uint32_t),
+                    types,
+                    static_cast<std::size_t>(count) * sizeof(ComponentTypeId));
+
+        Command cmd;
+        cmd.kind = EKind::RemoveSpan;
+        cmd.entity = entity;
+        cmd.size = static_cast<std::uint32_t>(blob.size());
+        cmd.data_offset = append_bytes(blob.data(), cmd.size);
         commands_.push_back(cmd);
     }
 
@@ -232,6 +309,91 @@ namespace ecs::detail
         }
 
         return data_.data() + cmd.data_offset;
+    }
+
+    bool CommandBuffer::decode_add_span(const Command& cmd,
+                                        std::vector<ComponentTypeId>& types,
+                                        std::vector<std::uint32_t>& sizes,
+                                        std::vector<const void*>& bytes) const
+    {
+        types.clear();
+        sizes.clear();
+        bytes.clear();
+        const auto* raw = static_cast<const std::byte*>(payload(cmd));
+
+        if (raw == nullptr || cmd.size < sizeof(std::uint32_t) ||
+            static_cast<std::size_t>(cmd.data_offset) + cmd.size > data_.size())
+        {
+            return false;
+        }
+
+        std::uint32_t count = 0;
+        std::memcpy(&count, raw, sizeof(count));
+
+        if (count == 0)
+        {
+            return false;
+        }
+
+        const std::byte* cursor = raw + sizeof(std::uint32_t);
+        const std::byte* end = raw + cmd.size;
+        types.reserve(count);
+        sizes.reserve(count);
+        bytes.reserve(count);
+
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            if (static_cast<std::size_t>(end - cursor) <
+                sizeof(ComponentTypeId) + sizeof(std::uint32_t))
+            {
+                return false;
+            }
+
+            ComponentTypeId type = 0;
+            std::uint32_t size = 0;
+            std::memcpy(&type, cursor, sizeof(type));
+            std::memcpy(&size, cursor + sizeof(ComponentTypeId), sizeof(size));
+            cursor += sizeof(ComponentTypeId) + sizeof(std::uint32_t);
+
+            if (static_cast<std::size_t>(end - cursor) < size)
+            {
+                return false;
+            }
+
+            types.push_back(type);
+            sizes.push_back(size);
+            bytes.push_back(size == 0 ? nullptr : cursor);
+            cursor += size;
+        }
+
+        return cursor == end;
+    }
+
+    bool CommandBuffer::decode_remove_span(const Command& cmd,
+                                           std::vector<ComponentTypeId>& types) const
+    {
+        types.clear();
+        const auto* raw = static_cast<const std::byte*>(payload(cmd));
+
+        if (raw == nullptr || cmd.size < sizeof(std::uint32_t) ||
+            static_cast<std::size_t>(cmd.data_offset) + cmd.size > data_.size())
+        {
+            return false;
+        }
+
+        std::uint32_t count = 0;
+        std::memcpy(&count, raw, sizeof(count));
+        const std::size_t bytes_needed =
+            sizeof(std::uint32_t) + static_cast<std::size_t>(count) * sizeof(ComponentTypeId);
+
+        if (count == 0 || cmd.size != bytes_needed)
+        {
+            return false;
+        }
+
+        types.resize(count);
+        std::memcpy(types.data(), raw + sizeof(std::uint32_t), count * sizeof(ComponentTypeId));
+        return true;
     }
 
     Entity CommandBuffer::remap(Entity entity) const

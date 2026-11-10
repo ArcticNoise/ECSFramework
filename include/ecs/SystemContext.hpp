@@ -42,7 +42,10 @@ namespace ecs
         template <typename T>
         EStatus add(Entity entity, const T& value = {});
 
-        template <typename T>
+        template <typename T, typename U, typename... Rest>
+        EStatus add(Entity entity, const T& first, const U& second, const Rest&... rest);
+
+        template <typename... Ts>
         EStatus remove(Entity entity);
 
         template <typename R>

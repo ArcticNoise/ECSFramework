@@ -30,7 +30,13 @@ namespace ecs
             Entity create(World& world);
             void destroy(Entity entity);
             void add(Entity entity, ComponentTypeId type, const void* bytes, std::uint32_t size);
+            void add_span(Entity entity,
+                          const ComponentTypeId* types,
+                          const void* const* bytes,
+                          const std::uint32_t* sizes,
+                          std::uint32_t count);
             void remove(Entity entity, ComponentTypeId type);
+            void remove_span(Entity entity, const ComponentTypeId* types, std::uint32_t count);
             void set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
             void remove_singleton(ComponentTypeId type);
             void add_relation(Entity source, Entity target, ComponentTypeId relation);
@@ -80,9 +86,43 @@ namespace ecs
                     case EKind::Add:
                         s = sink.add(remap(cmd.entity), cmd.type, payload(cmd), cmd.size);
                         break;
+                    case EKind::AddSpan:
+                    {
+                        std::vector<ComponentTypeId> types;
+                        std::vector<std::uint32_t> sizes;
+                        std::vector<const void*> bytes;
+
+                        if (!decode_add_span(cmd, types, sizes, bytes))
+                        {
+                            s = EStatus::CorruptData;
+                            break;
+                        }
+
+                        s = sink.add_span(remap(cmd.entity),
+                                          types.data(),
+                                          bytes.data(),
+                                          sizes.data(),
+                                          static_cast<std::uint32_t>(types.size()));
+                        break;
+                    }
                     case EKind::Remove:
                         s = sink.remove(remap(cmd.entity), cmd.type);
                         break;
+                    case EKind::RemoveSpan:
+                    {
+                        std::vector<ComponentTypeId> types;
+
+                        if (!decode_remove_span(cmd, types))
+                        {
+                            s = EStatus::CorruptData;
+                            break;
+                        }
+
+                        s = sink.remove_span(remap(cmd.entity),
+                                             types.data(),
+                                             static_cast<std::uint32_t>(types.size()));
+                        break;
+                    }
                     case EKind::SetSingleton:
                         s = sink.set_singleton(cmd.type, payload(cmd), cmd.size);
                         break;
@@ -200,7 +240,9 @@ namespace ecs
                 Create,
                 Destroy,
                 Add,
+                AddSpan,
                 Remove,
+                RemoveSpan,
                 SetSingleton,
                 RemoveSingleton,
                 AddRelation,
@@ -219,6 +261,12 @@ namespace ecs
 
             std::uint32_t append_bytes(const void* bytes, std::uint32_t size);
             [[nodiscard]] const void* payload(const Command& cmd) const;
+            [[nodiscard]] bool decode_add_span(const Command& cmd,
+                                               std::vector<ComponentTypeId>& types,
+                                               std::vector<std::uint32_t>& sizes,
+                                               std::vector<const void*>& bytes) const;
+            [[nodiscard]] bool decode_remove_span(const Command& cmd,
+                                                  std::vector<ComponentTypeId>& types) const;
             [[nodiscard]] Entity remap(Entity entity) const;
 
             std::vector<Command> commands_;
