@@ -3,6 +3,7 @@
 #include <ecs/ComponentTypeId.hpp>
 #include <ecs/Entity.hpp>
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -84,6 +85,8 @@ namespace ecs::detail
             std::vector<std::uint8_t> added_bits;
             std::vector<std::uint8_t> changed_live;
             std::vector<std::uint8_t> added_live;
+            std::vector<std::uint32_t> changed_set;
+            std::vector<std::uint32_t> added_set;
             std::vector<std::uint32_t> changed_filled;
             std::uint32_t flag_bytes = 0;
         };
@@ -103,6 +106,8 @@ namespace ecs::detail
             storage->added_bits.assign(mark_bytes, 0);
             storage->changed_live.assign(columns, 0);
             storage->added_live.assign(columns, 0);
+            storage->changed_set.assign(columns, 0);
+            storage->added_set.assign(columns, 0);
             storage->changed_filled.assign(columns, 0);
             return storage;
         }
@@ -139,15 +144,28 @@ namespace ecs::detail
                 return;
             }
 
-            write_bit(column_bits(storage, mark, column), local, value);
+            std::uint8_t* bits = column_bits(storage, mark, column);
+            const bool was = read_bit(bits, local);
 
-            if (value)
-            {
-                live_flags(storage, mark)[column] = 1;
-            }
-            else if (mark == EColumnMark::Changed && column < storage.changed_filled.size())
+            if (!value && mark == EColumnMark::Changed && column < storage.changed_filled.size())
             {
                 storage.changed_filled[column] = 0;
+            }
+
+            if (was == value)
+            {
+                return;
+            }
+
+            write_bit(bits, local, value);
+
+            if (was)
+            {
+                adjust_set_count(storage, mark, column, 1u, 0u);
+            }
+            else
+            {
+                adjust_set_count(storage, mark, column, 0u, 1u);
             }
         }
         [[nodiscard]] bool test_mark(std::uint32_t column,
@@ -183,6 +201,7 @@ namespace ecs::detail
             }
 
             std::uint8_t* bits = column_bits(storage, mark, column);
+            const std::uint32_t already = count_set_bits(bits, begin, end);
             std::uint32_t index = begin;
 
             while (index < end && (index & 7u) != 0u)
@@ -191,22 +210,19 @@ namespace ecs::detail
                 ++index;
             }
 
-            const std::uint32_t byte_begin = index >> 3u;
-            const std::uint32_t byte_end = end >> 3u;
-
-            if (byte_end > byte_begin)
+            while (index + 8u <= end)
             {
-                std::memset(bits + byte_begin,
-                            0xff,
-                            static_cast<std::size_t>(byte_end - byte_begin));
+                bits[index >> 3u] = static_cast<std::uint8_t>(0xff);
+                index += 8u;
             }
 
-            for (index = byte_end << 3u; index < end; ++index)
+            while (index < end)
             {
                 write_bit(bits, index, true);
+                ++index;
             }
 
-            live_flags(storage, mark)[column] = 1;
+            adjust_set_count(storage, mark, column, already, end - begin);
 
             if (mark == EColumnMark::Changed && column < storage.changed_filled.size())
             {
@@ -235,19 +251,30 @@ namespace ecs::detail
             {
                 if (storage.changed_live[column] != 0)
                 {
-                    relocate_bit(storage.changed_bits.data() +
-                                     static_cast<std::size_t>(column) * storage.flag_bytes,
-                                 from,
-                                 to);
+                    std::uint8_t* bits = storage.changed_bits.data() +
+                                         static_cast<std::size_t>(column) * storage.flag_bytes;
+                    const bool overwritten = read_bit(bits, to);
+                    relocate_bit(bits, from, to);
+
+                    if (overwritten)
+                    {
+                        adjust_set_count(storage, EColumnMark::Changed, column, 1u, 0u);
+                    }
+
                     storage.changed_filled[column] = 0;
                 }
 
                 if (storage.added_live[column] != 0)
                 {
-                    relocate_bit(storage.added_bits.data() +
-                                     static_cast<std::size_t>(column) * storage.flag_bytes,
-                                 from,
-                                 to);
+                    std::uint8_t* bits = storage.added_bits.data() +
+                                         static_cast<std::size_t>(column) * storage.flag_bytes;
+                    const bool overwritten = read_bit(bits, to);
+                    relocate_bit(bits, from, to);
+
+                    if (overwritten)
+                    {
+                        adjust_set_count(storage, EColumnMark::Added, column, 1u, 0u);
+                    }
                 }
             }
         }
@@ -326,6 +353,50 @@ namespace ecs::detail
                                                                    EColumnMark mark)
         {
             return mark == EColumnMark::Added ? storage.added_live : storage.changed_live;
+        }
+        [[nodiscard]] static std::vector<std::uint32_t>& set_counts(MarkStorage& storage,
+                                                                    EColumnMark mark)
+        {
+            return mark == EColumnMark::Added ? storage.added_set : storage.changed_set;
+        }
+        static void adjust_set_count(MarkStorage& storage,
+                                     EColumnMark mark,
+                                     std::uint32_t column,
+                                     std::uint32_t removed,
+                                     std::uint32_t added)
+        {
+            std::uint32_t& slot = set_counts(storage, mark)[column];
+            slot -= removed;
+            slot += added;
+            live_flags(storage, mark)[column] =
+                slot == 0 ? static_cast<std::uint8_t>(0) : static_cast<std::uint8_t>(1);
+        }
+        [[nodiscard]] static std::uint32_t count_set_bits(const std::uint8_t* bits,
+                                                          std::uint32_t begin,
+                                                          std::uint32_t end)
+        {
+            std::uint32_t total = 0;
+            std::uint32_t index = begin;
+
+            while (index < end && (index & 7u) != 0u)
+            {
+                total += read_bit(bits, index) ? 1u : 0u;
+                ++index;
+            }
+
+            while (index + 8u <= end)
+            {
+                total += static_cast<std::uint32_t>(std::popcount(bits[index >> 3u]));
+                index += 8u;
+            }
+
+            while (index < end)
+            {
+                total += read_bit(bits, index) ? 1u : 0u;
+                ++index;
+            }
+
+            return total;
         }
         [[nodiscard]] static const std::vector<std::uint8_t>& live_flags(const MarkStorage& storage,
                                                                          EColumnMark mark)

@@ -45,6 +45,7 @@ add_executable(ecs_tests
     test_serialize_model.cpp
     test_prefab.cpp
     test_world_move.cpp
+    test_chunk_skip.cpp
     test_relation_scale.cpp
     test_load_fuzz.cpp
 )

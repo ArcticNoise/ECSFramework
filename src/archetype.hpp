@@ -160,6 +160,10 @@ namespace ecs::detail
                                      std::uint32_t component_index,
                                      std::uint32_t local,
                                      EColumnMark mark) const;
+        [[nodiscard]] bool column_has_marks(ArchetypeId id,
+                                            std::uint32_t chunk,
+                                            std::uint32_t component_index,
+                                            EColumnMark mark) const;
         void copy_mark_range(ArchetypeId src,
                              std::uint32_t src_chunk,
                              std::uint32_t src_column,

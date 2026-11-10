@@ -483,6 +483,27 @@ namespace ecs
         impl_->store_.fill_column(archetype, column, detail::EColumnMark::Changed);
     }
 
+    bool World::query_chunk_has_marks(std::uint32_t archetype,
+                                      std::uint32_t chunk,
+                                      const std::uint32_t* columns,
+                                      std::size_t count,
+                                      bool added) const
+    {
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (!impl_->store_.column_has_marks(archetype,
+                                                chunk,
+                                                columns[i],
+                                                added ? detail::EColumnMark::Added
+                                                      : detail::EColumnMark::Changed))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     bool World::query_row_marked(std::uint32_t archetype,
                                  std::uint32_t chunk,
                                  std::uint32_t column,
