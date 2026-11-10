@@ -17,6 +17,7 @@ add_executable(ecs_tests
     test_component_registry.cpp
     test_archetype.cpp
     test_world_components.cpp
+    test_component_span.cpp
     test_query.cpp
     test_singleton.cpp
     test_command_buffer.cpp

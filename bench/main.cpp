@@ -59,6 +59,12 @@ struct BenchDelta
 };
 ECS_COMPONENT(BenchDelta);
 
+struct BenchTag
+{
+    int value;
+};
+ECS_COMPONENT(BenchTag);
+
 namespace
 {
     constexpr int kRounds = 10;
@@ -104,6 +110,8 @@ namespace
     ecs::World* g_query = nullptr;
     ecs::World* g_structural = nullptr;
     std::vector<ecs::Entity>* g_structural_entities = nullptr;
+    ecs::World* g_span = nullptr;
+    std::vector<ecs::Entity>* g_span_entities = nullptr;
     ecs::World* g_oneframe = nullptr;
     std::vector<ecs::Entity>* g_oneframe_entities = nullptr;
     ecs::World* g_plain = nullptr;
@@ -143,6 +151,48 @@ namespace
         for (ecs::Entity entity : *g_structural_entities)
         {
             static_cast<void>(g_structural->remove<BenchVelocity>(entity));
+        }
+    }
+
+    void prepare_span()
+    {
+    }
+
+    void run_span_batch()
+    {
+        for (ecs::Entity entity : *g_span_entities)
+        {
+            static_cast<void>(
+                g_span->add<BenchVelocity, BenchHealth, BenchDelta, BenchTag>(entity,
+                                                                              {1.f, 0.f, 0.f},
+                                                                              {1},
+                                                                              {0.25f, 0.5f, 0.75f},
+                                                                              {7}));
+        }
+
+        for (ecs::Entity entity : *g_span_entities)
+        {
+            static_cast<void>(
+                g_span->remove<BenchVelocity, BenchHealth, BenchDelta, BenchTag>(entity));
+        }
+    }
+
+    void run_span_singles()
+    {
+        for (ecs::Entity entity : *g_span_entities)
+        {
+            static_cast<void>(g_span->add<BenchVelocity>(entity, {1.f, 0.f, 0.f}));
+            static_cast<void>(g_span->add<BenchHealth>(entity, {1}));
+            static_cast<void>(g_span->add<BenchDelta>(entity, {0.25f, 0.5f, 0.75f}));
+            static_cast<void>(g_span->add<BenchTag>(entity, {7}));
+        }
+
+        for (ecs::Entity entity : *g_span_entities)
+        {
+            static_cast<void>(g_span->remove<BenchVelocity>(entity));
+            static_cast<void>(g_span->remove<BenchHealth>(entity));
+            static_cast<void>(g_span->remove<BenchDelta>(entity));
+            static_cast<void>(g_span->remove<BenchTag>(entity));
         }
     }
 
@@ -195,6 +245,26 @@ namespace
 
         g_structural = &structural;
         g_structural_entities = &structural_entities;
+
+        static ecs::World span = make_world();
+        static_cast<void>(span.register_component<BenchPosition>());
+        static_cast<void>(span.register_component<BenchVelocity>());
+        static_cast<void>(span.register_component<BenchHealth>());
+        static_cast<void>(span.register_component<BenchDelta>());
+        static_cast<void>(span.register_component<BenchTag>());
+        static_cast<void>(span.build());
+        static std::vector<ecs::Entity> span_entities;
+        span_entities.reserve(static_cast<std::size_t>(kStructuralEntities));
+
+        for (int i = 0; i < kStructuralEntities; ++i)
+        {
+            const ecs::Entity entity = span.create();
+            static_cast<void>(span.add<BenchPosition>(entity, {1.f, 2.f, 3.f}));
+            span_entities.push_back(entity);
+        }
+
+        g_span = &span;
+        g_span_entities = &span_entities;
 
         static ecs::World oneframe = make_world();
         static_cast<void>(oneframe.register_component<BenchPosition>());
@@ -418,6 +488,8 @@ int main()
     const Case cases[] = {
         {"query_1m", &prepare_query, &run_query},
         {"structural_100k", &prepare_structural, &run_structural},
+        {"span_batch_100k", &prepare_span, &run_span_batch},
+        {"span_singles_100k", &prepare_span, &run_span_singles},
         {"oneframe_250k", &prepare_oneframe, &run_oneframe},
         {"plain_write", &prepare_plain, &run_plain_write},
         {"plain_read", &prepare_plain, &run_plain_read},
@@ -471,7 +543,14 @@ int main()
     const ecs::Entity hit = g_oneframe_entities->front();
     const int stripped =
         (!g_oneframe->has<BenchHit>(hit) && g_oneframe->has<BenchPosition>(hit)) ? 1 : 0;
+    const ecs::Entity span_entity = g_span_entities->front();
+    const int span_clear =
+        (g_span->has<BenchPosition>(span_entity) && !g_span->has<BenchVelocity>(span_entity) &&
+         !g_span->has<BenchHealth>(span_entity) && !g_span->has<BenchDelta>(span_entity) &&
+         !g_span->has<BenchTag>(span_entity))
+            ? 1
+            : 0;
     std::cout << "checksum " << checksum << " stripped " << stripped << " living "
-              << g_structural->living_count() << '\n';
+              << g_structural->living_count() << " span_clear " << span_clear << '\n';
     return 0;
 }

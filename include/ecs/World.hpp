@@ -202,10 +202,24 @@ namespace ecs
         template <typename T>
         EStatus add(Entity entity, const T& value = {})
         {
-            return add_impl(entity,
-                            component_type_key<T>(),
-                            &value,
-                            static_cast<std::uint32_t>(sizeof(T)));
+            const void* key = component_type_key<T>();
+            const void* bytes = &value;
+            const std::uint32_t size = static_cast<std::uint32_t>(sizeof(T));
+            return add_impl(entity, &key, &bytes, &size, 1);
+        }
+
+        template <typename T, typename U, typename... Rest>
+        EStatus add(Entity entity, const T& first, const U& second, const Rest&... rest)
+        {
+            constexpr std::uint32_t count = 2 + static_cast<std::uint32_t>(sizeof...(Rest));
+            const void* keys[] = {component_type_key<T>(),
+                                  component_type_key<U>(),
+                                  component_type_key<Rest>()...};
+            const void* bytes[] = {&first, &second, &rest...};
+            const std::uint32_t sizes[] = {static_cast<std::uint32_t>(sizeof(T)),
+                                           static_cast<std::uint32_t>(sizeof(U)),
+                                           static_cast<std::uint32_t>(sizeof(Rest))...};
+            return add_impl(entity, keys, bytes, sizes, count);
         }
 
         template <typename T>
@@ -217,10 +231,12 @@ namespace ecs
                             static_cast<std::uint32_t>(sizeof(T)));
         }
 
-        template <typename T>
+        template <typename... Ts>
         EStatus remove(Entity entity)
         {
-            return remove_impl(entity, component_type_key<T>());
+            static_assert(sizeof...(Ts) > 0, "remove needs at least one component type");
+            const void* keys[] = {component_type_key<Ts>()...};
+            return remove_impl(entity, keys, static_cast<std::uint32_t>(sizeof...(Ts)));
         }
 
         template <typename T>
@@ -733,16 +749,27 @@ namespace ecs
                             const void* type_key,
                             const void* bytes,
                             std::uint32_t size);
+        EStatus context_add_span(Commands* commands,
+                                 Entity entity,
+                                 const void* const* type_keys,
+                                 const void* const* bytes,
+                                 const std::uint32_t* sizes,
+                                 std::uint32_t count);
         EStatus context_remove(Commands* commands, Entity entity, const void* type_key);
+        EStatus context_remove_span(Commands* commands,
+                                    Entity entity,
+                                    const void* const* type_keys,
+                                    std::uint32_t count);
         EStatus add_impl(Entity entity,
-                         const void* type_key,
-                         const void* bytes,
-                         std::uint32_t size);
+                         const void* const* type_keys,
+                         const void* const* bytes,
+                         const std::uint32_t* sizes,
+                         std::uint32_t count);
         EStatus set_impl(Entity entity,
                          const void* type_key,
                          const void* bytes,
                          std::uint32_t size);
-        EStatus remove_impl(Entity entity, const void* type_key);
+        EStatus remove_impl(Entity entity, const void* const* type_keys, std::uint32_t count);
         bool has_impl(Entity entity, const void* type_key) const;
         const void* get_impl(Entity entity, const void* type_key) const;
         void* get_mut_impl(Entity entity, const void* type_key);
@@ -817,9 +844,15 @@ namespace ecs
                                     ComponentTypeId type,
                                     const void* bytes,
                                     std::uint32_t size);
+        EStatus apply_add_span(Entity entity,
+                               const ComponentTypeId* types,
+                               const void* const* bytes,
+                               const std::uint32_t* sizes,
+                               std::uint32_t count);
         EStatus apply_remove(Entity entity, ComponentTypeId type);
         EStatus apply_remove_tracked(Entity entity, ComponentTypeId type);
         EStatus apply_remove_untracked(Entity entity, ComponentTypeId type);
+        EStatus apply_remove_span(Entity entity, const ComponentTypeId* types, std::uint32_t count);
         EStatus apply_set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
         EStatus apply_remove_singleton(ComponentTypeId type);
         EStatus bulk_remove_type(ComponentTypeId type);
@@ -1516,7 +1549,18 @@ namespace ecs
         return world_->add<T>(entity, value);
     }
 
-    template <typename T>
+    template <typename T, typename U, typename... Rest>
+    EStatus SystemContext::add(Entity entity, const T& first, const U& second, const Rest&... rest)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->add<T, U, Rest...>(entity, first, second, rest...);
+    }
+
+    template <typename... Ts>
     EStatus SystemContext::remove(Entity entity)
     {
         if (world_ == nullptr)
@@ -1524,7 +1568,7 @@ namespace ecs
             return EStatus::Internal;
         }
 
-        return world_->remove<T>(entity);
+        return world_->remove<Ts...>(entity);
     }
 
     template <typename R>

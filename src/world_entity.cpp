@@ -2,6 +2,8 @@
 
 #include <ecs/CommandSink.hpp>
 
+#include <vector>
+
 namespace
 {
     constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
@@ -114,6 +116,86 @@ namespace ecs
         return EStatus::Ok;
     }
 
+    EStatus World::context_add_span(Commands* commands,
+                                    Entity entity,
+                                    const void* const* type_keys,
+                                    const void* const* bytes,
+                                    const std::uint32_t* sizes,
+                                    std::uint32_t count)
+    {
+        if (commands == nullptr || type_keys == nullptr || count == 0)
+        {
+            return EStatus::Internal;
+        }
+
+        if (entity.is_null())
+        {
+            return EStatus::InvalidEntity;
+        }
+
+        constexpr std::uint32_t kStack = 8;
+        ComponentTypeId id_stack[kStack];
+        const void* byte_stack[kStack];
+        std::uint32_t size_stack[kStack];
+        std::vector<ComponentTypeId> id_heap;
+        std::vector<const void*> byte_heap;
+        std::vector<std::uint32_t> size_heap;
+        ComponentTypeId* ids = id_stack;
+        const void** out_bytes = byte_stack;
+        std::uint32_t* out_sizes = size_stack;
+
+        if (count > kStack)
+        {
+            id_heap.resize(count);
+            byte_heap.resize(count);
+            size_heap.resize(count);
+            ids = id_heap.data();
+            out_bytes = byte_heap.data();
+            out_sizes = size_heap.data();
+        }
+
+        EStatus first = EStatus::Ok;
+        std::uint32_t kept = 0;
+
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            ComponentTypeId id = 0;
+            EStatus status = EStatus::Ok;
+
+            if (!impl_->resolve_regular(type_keys[i], id, status))
+            {
+                if (first == EStatus::Ok)
+                {
+                    first = status;
+                }
+
+                continue;
+            }
+
+            if (impl_->stripping_ && impl_->is_one_frame(id))
+            {
+                if (first == EStatus::Ok)
+                {
+                    first = EStatus::Internal;
+                }
+
+                continue;
+            }
+
+            ids[kept] = id;
+            out_bytes[kept] = bytes != nullptr ? bytes[i] : nullptr;
+            out_sizes[kept] = sizes != nullptr ? sizes[i] : 0;
+            ++kept;
+        }
+
+        if (kept > 0)
+        {
+            commands->add_span(entity, ids, out_bytes, out_sizes, kept);
+        }
+
+        return first;
+    }
+
     EStatus World::context_remove(Commands* commands, Entity entity, const void* type_key)
     {
         if (commands == nullptr)
@@ -138,6 +220,62 @@ namespace ecs
         return EStatus::Ok;
     }
 
+    EStatus World::context_remove_span(Commands* commands,
+                                       Entity entity,
+                                       const void* const* type_keys,
+                                       std::uint32_t count)
+    {
+        if (commands == nullptr || type_keys == nullptr || count == 0)
+        {
+            return EStatus::Internal;
+        }
+
+        if (entity.is_null())
+        {
+            return EStatus::InvalidEntity;
+        }
+
+        constexpr std::uint32_t kStack = 8;
+        ComponentTypeId id_stack[kStack];
+        std::vector<ComponentTypeId> id_heap;
+        ComponentTypeId* ids = id_stack;
+
+        if (count > kStack)
+        {
+            id_heap.resize(count);
+            ids = id_heap.data();
+        }
+
+        EStatus first = EStatus::Ok;
+        std::uint32_t kept = 0;
+
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            ComponentTypeId id = 0;
+            EStatus status = EStatus::Ok;
+
+            if (!impl_->resolve_regular(type_keys[i], id, status))
+            {
+                if (first == EStatus::Ok)
+                {
+                    first = status;
+                }
+
+                continue;
+            }
+
+            ids[kept] = id;
+            ++kept;
+        }
+
+        if (kept > 0)
+        {
+            commands->remove_span(entity, ids, kept);
+        }
+
+        return first;
+    }
+
     Entity World::CommandSink::create()
     {
         return world_->create();
@@ -156,9 +294,25 @@ namespace ecs
         return world_->apply_add(entity, type, bytes, size);
     }
 
+    EStatus World::CommandSink::add_span(Entity entity,
+                                         const ComponentTypeId* types,
+                                         const void* const* bytes,
+                                         const std::uint32_t* sizes,
+                                         std::uint32_t count)
+    {
+        return world_->apply_add_span(entity, types, bytes, sizes, count);
+    }
+
     EStatus World::CommandSink::remove(Entity entity, ComponentTypeId type)
     {
         return world_->apply_remove(entity, type);
+    }
+
+    EStatus World::CommandSink::remove_span(Entity entity,
+                                            const ComponentTypeId* types,
+                                            std::uint32_t count)
+    {
+        return world_->apply_remove_span(entity, types, count);
     }
 
     EStatus World::CommandSink::set_singleton(ComponentTypeId type,

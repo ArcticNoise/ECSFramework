@@ -189,7 +189,7 @@ This is the reason static-initializer auto-registration across TUs is **not** th
 
 ### Regular
 
-Stored in archetype chunks, SoA, one column per component type. Adding/removing a component moves the entity to another archetype (graph edge, created on demand).
+Stored in archetype chunks, SoA, one column per component type. Adding or removing one component, or a set of components, moves the entity to the target archetype once. A single component is the one-element case of that move. The one-component graph edge stays cached. A set looks the target signature up directly and does not walk an edge per type. Shared columns are copied once.
 
 ### Singleton
 
@@ -290,8 +290,9 @@ public:
     EStatus destroy(Entity);
 
     EStatus add<T>(Entity, const T& = {});
+    EStatus add<T, U, Rest...>(Entity, const T&, const U&, const Rest&...);
     EStatus set<T>(Entity, const T&);      // add or overwrite; overwrite marks modified
-    EStatus remove<T>(Entity);
+    EStatus remove<Ts...>(Entity);         // one or more types
     bool   has<T>(Entity) const;
     const T* get<T>(Entity) const;
     T*       get_mut<T>(Entity);          // marks modified
@@ -323,6 +324,10 @@ public:
 ```
 
 `state_hash()` exists for tests and regression checks. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`. Relation pairs are fed after singletons only when at least one pair exists: relation id ascending, then source `Entity`, then target `Entity`. A world that has never registered a relation, or has registered relations but stores no pairs, feeds no extra bytes. Prefab definitions are not part of the hash. Change-filter marks are not part of the hash.
+
+`add<T, U, Rest...>(entity, t, u, rest...)` and `remove<Ts...>(entity)` take one or more component types. `SystemContext` forwards the same templates. The call moves the entity once, including when the pack has a single type. Types a single `add` would reject as `AlreadyExists` (already on the entity, or repeated in the pack) and types a single `remove` would reject as `NotFound` (absent, or repeated) are skipped. The other types still change. `IsSingleton` and `InvalidComponent` skip that type and do not write it onto the entity. A dead or stale entity returns `InvalidEntity` and changes nothing. Every type is checked against `Writes` before a move or a command. The first missing type returns `AccessConflict` and the call changes nothing. The returned status is the first non-`Ok` in pack order, except that a drain failure (`Internal`) from an observer replaces it.
+
+Outside `update` and outside `Query::each`, `OnAdded` and `OnRemoved` for that call run in pack order after the move. A callback sees the entity after every type in the pack has been applied. An `OnAdded` callback therefore sees the later types. An `OnRemoved` callback sees the other removed types already gone. The payload is the new value, or the value copied before the move. Inside `update`, and for commands recorded during `Query::each`, the pack is one command. Playback queues those events with the rest of the buffer. The drain orders them by `ComponentTypeId`, then entity, the same as N single commands recorded in that buffer. A deferred pack returns `Ok` when every type resolved, including a repeated type. `AlreadyExists` and `NotFound` are the playback status of that one command. A OneFrame type added while OneFrame cleanup is running is not added and contributes `Internal`. Other types in the pack still apply. A pack does not add, remove, or read relations.
 
 ## Queries
 
@@ -436,7 +441,8 @@ public:
     Entity create();
     EStatus destroy(Entity);
     EStatus add<T>(Entity, const T& = {});
-    EStatus remove<T>(Entity);
+    EStatus add<T, U, Rest...>(Entity, const T&, const U&, const Rest&...);
+    EStatus remove<Ts...>(Entity);
     template <typename Fn>
     void each(Fn&&);         // declared Reads/Writes/Excludes; Entity parameter optional
 };
@@ -469,7 +475,7 @@ Rules:
 
 ## Command buffer
 
-During `update()`, `create` / `destroy` / `add` / `remove` / singleton set-remove are recorded, not applied immediately (except `set` on an **existing** component may apply in-place and mark modified — it is not structural).
+During `update()`, `create` / `destroy` / `add` / `remove` / singleton set-remove are recorded, not applied immediately (except `set` on an **existing** component may apply in-place and mark modified — it is not structural). `add<T, U, Rest...>` and `remove<Ts...>` record one command for the whole pack. A one-type call records the same single-component command as before.
 
 Playback order: system `SystemId` ascending, then recorded order within that system. Tests cover: add+remove same component same frame; destroy then use; double-add.
 
