@@ -6,6 +6,7 @@
 #include <ecs/SystemId.hpp>
 
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -13,10 +14,9 @@ namespace ecs::detail
 {
     inline constexpr std::size_t kMaxSystems = 65535;
 
-    // Component ids and relation ids are both dense from 0. One sorted access
-    // set compares them, so relation ids sit above every ComponentTypeId.
     using AccessId = std::uint32_t;
-    inline constexpr AccessId kRelationAccessBase = 65536;
+    inline constexpr AccessId kRelationAccessBase =
+        static_cast<AccessId>(std::numeric_limits<ComponentTypeId>::max()) + 1;
 
     inline AccessId component_access_id(ComponentTypeId id)
     {
