@@ -22,7 +22,7 @@ ECS_COMPONENT(ColdPad);
 
 namespace
 {
-    enum class ColdMode
+    enum class EColdMode
     {
         Count,
         Destroy,
@@ -36,7 +36,7 @@ namespace
 
     using ColdCountFn = std::size_t (*)(ecs::World&);
 
-    ColdMode g_mode = ColdMode::Count;
+    EColdMode g_mode = EColdMode::Count;
     std::barrier<>* g_gate = nullptr;
     ecs::World* g_target = nullptr;
     std::unique_ptr<ecs::World>* g_doomed = nullptr;
@@ -65,7 +65,7 @@ namespace
 
         g_gate->arrive_and_wait();
 
-        if (g_mode == ColdMode::Destroy && index == 0 && g_doomed != nullptr)
+        if (g_mode == EColdMode::Destroy && index == 0 && g_doomed != nullptr)
         {
             g_doomed->reset();
             g_target = nullptr;
@@ -132,7 +132,7 @@ TEST(CrossWorldTrack, ParallelReadersLeaveTrackingOffAndDoNotKeepTheWorld)
 
     std::barrier<> gate(4);
     g_gate = &gate;
-    g_mode = ColdMode::Count;
+    g_mode = EColdMode::Count;
     g_target = &keep;
     g_doomed = nullptr;
 
@@ -162,7 +162,7 @@ TEST(CrossWorldTrack, ParallelReadersLeaveTrackingOffAndDoNotKeepTheWorld)
     ASSERT_EQ(keep.add<ColdPos>(extra_marked, {4}), ecs::EStatus::Ok);
     EXPECT_EQ(g_added(keep), 1u);
 
-    g_mode = ColdMode::Destroy;
+    g_mode = EColdMode::Destroy;
     g_target = doomed.get();
     g_doomed = &doomed;
 
