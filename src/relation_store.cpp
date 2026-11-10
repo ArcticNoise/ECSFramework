@@ -59,10 +59,11 @@ namespace ecs::detail
         type.cleanup = desc.cleanup;
         type.flags = desc.flags;
         types_.push_back(std::move(type));
+        ids_assigned_ = false;
         return EStatus::Ok;
     }
 
-    EStatus RelationStore::build()
+    void RelationStore::assign_ids()
     {
         std::sort(types_.begin(),
                   types_.end(),
@@ -76,6 +77,12 @@ namespace ecs::detail
             types_[i].id = static_cast<std::uint16_t>(i);
         }
 
+        ids_assigned_ = true;
+    }
+
+    EStatus RelationStore::build()
+    {
+        assign_ids();
         built_ = true;
         return EStatus::Ok;
     }
@@ -92,7 +99,7 @@ namespace ecs::detail
 
     bool RelationStore::find_id(const void* key, std::uint16_t& id) const
     {
-        if (!built_)
+        if (!ids_assigned_ || key == nullptr)
         {
             return false;
         }

@@ -13,6 +13,21 @@ namespace ecs::detail
 {
     inline constexpr std::size_t kMaxSystems = 65535;
 
+    // Component ids and relation ids are both dense from 0. One sorted access
+    // set compares them, so relation ids sit above every ComponentTypeId.
+    using AccessId = std::uint32_t;
+    inline constexpr AccessId kRelationAccessBase = 65536;
+
+    inline AccessId component_access_id(ComponentTypeId id)
+    {
+        return static_cast<AccessId>(id);
+    }
+
+    inline AccessId relation_access_id(std::uint16_t id)
+    {
+        return kRelationAccessBase + static_cast<AccessId>(id);
+    }
+
     struct ScheduleEntry
     {
         SystemId id = 0;
@@ -20,8 +35,8 @@ namespace ecs::detail
         std::size_t index = 0;
         const char* name = "";
         std::vector<SystemId> depends_on;
-        std::vector<ComponentTypeId> writes;
-        std::vector<ComponentTypeId> reads;
+        std::vector<AccessId> writes;
+        std::vector<AccessId> reads;
     };
 
     struct ScheduleWave
@@ -35,7 +50,8 @@ namespace ecs::detail
     public:
         EStatus bake(std::vector<ScheduleEntry> entries,
                      bool strict_unspecified_conflicts = false,
-                     const std::vector<const char*>& component_names = {});
+                     const std::vector<const char*>& component_names = {},
+                     const std::vector<const char*>& relation_names = {});
         [[nodiscard]] const std::vector<ScheduleEntry>& order() const
         {
             return order_;

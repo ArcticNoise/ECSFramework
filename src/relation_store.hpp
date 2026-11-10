@@ -35,6 +35,7 @@ namespace ecs::detail
         };
 
         EStatus register_type(const Desc& desc);
+        void assign_ids();
         EStatus build();
         [[nodiscard]] bool built() const;
         [[nodiscard]] std::uint16_t type_count() const;
@@ -229,5 +230,6 @@ namespace ecs::detail
         std::vector<Type> types_;
         std::vector<std::uint8_t> cascade_;
         bool built_ = false;
+        bool ids_assigned_ = false;
     };
 } // namespace ecs::detail

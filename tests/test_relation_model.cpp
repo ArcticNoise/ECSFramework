@@ -329,6 +329,7 @@ namespace
     struct ModelSplitA
     {
         ECS_SYSTEM_NAME(ModelSplitA);
+        using Writes = ecs::Writes<ModelChild, ModelLikes>;
 
         void update(ecs::SystemContext& ctx)
         {
@@ -342,6 +343,7 @@ namespace
     struct ModelSplitB
     {
         ECS_SYSTEM_NAME(ModelSplitB);
+        using Writes = ecs::Writes<ModelChild>;
 
         void update(ecs::SystemContext& ctx)
         {

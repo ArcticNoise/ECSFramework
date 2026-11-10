@@ -38,6 +38,7 @@ add_executable(ecs_tests
     test_limits.cpp
     test_determinism.cpp
     test_relations.cpp
+    test_relation_access.cpp
     test_relation_model.cpp
     test_serialize.cpp
     test_serialize_model.cpp

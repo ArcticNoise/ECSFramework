@@ -303,8 +303,14 @@ namespace ecs
                 out.push_back(info.value().id);
             }
         };
+
+        if (impl_->relations_ != nullptr)
+        {
+            impl_->relations_->assign_ids();
+        }
+
         auto resolve_access =
-            [&](const std::vector<const void*>& keys, std::vector<ComponentTypeId>& out)
+            [&](const std::vector<const void*>& keys, std::vector<detail::AccessId>& out)
         {
             out.clear();
             out.reserve(keys.size());
@@ -313,15 +319,24 @@ namespace ecs
             {
                 const auto info = impl_->components_.type_info(key);
 
-                if (!info.has_value())
+                if (info.has_value())
                 {
-                    continue;
+                    out.push_back(detail::component_access_id(info.value().id));
                 }
 
-                out.push_back(info.value().id);
+                if (impl_->relations_ != nullptr)
+                {
+                    std::uint16_t relation = 0;
+
+                    if (impl_->relations_->find_id(key, relation))
+                    {
+                        out.push_back(detail::relation_access_id(relation));
+                    }
+                }
             }
 
-            Impl::sort_unique(out);
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
         };
 
         for (Impl::SystemRecord& rec : impl_->systems_)
@@ -378,9 +393,22 @@ namespace ecs
             component_names[i] = impl_->components_.name_at(i);
         }
 
+        std::vector<const char*> relation_names;
+
+        if (impl_->relations_ != nullptr)
+        {
+            relation_names.resize(impl_->relations_->type_count(), "");
+
+            for (std::size_t i = 0; i < relation_names.size(); ++i)
+            {
+                relation_names[i] = impl_->relations_->name_at(static_cast<std::uint16_t>(i));
+            }
+        }
+
         const EStatus baked = impl_->scheduler_.bake(std::move(entries),
                                                      impl_->config_.strict_unspecified_conflicts,
-                                                     component_names);
+                                                     component_names,
+                                                     relation_names);
 
         if (baked != EStatus::Ok)
         {

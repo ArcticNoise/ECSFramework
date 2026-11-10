@@ -164,6 +164,15 @@ namespace ecs
                 {
                     component_name = impl_->components_.name_at(info.value().id);
                 }
+                else if (impl_->relations_ != nullptr)
+                {
+                    std::uint16_t relation = 0;
+
+                    if (impl_->relations_->find_id(type_key, relation))
+                    {
+                        component_name = impl_->relations_->name_at(relation);
+                    }
+                }
 
                 const char* system_name =
                     frame->system_name != nullptr ? frame->system_name : "system";
