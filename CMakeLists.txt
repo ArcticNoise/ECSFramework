@@ -31,10 +31,8 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/command_buffer.cpp
     src/component_registry.cpp
     src/entity_pool.cpp
-    src/message_store.cpp
     src/prefab_store.cpp
     src/relation_store.cpp
-    src/world_message.cpp
     src/world_prefab.cpp
     src/scheduler.cpp
     src/world_relation.cpp
@@ -46,6 +44,8 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/world_observer.cpp
     src/world_query.cpp
     src/world_registry.cpp
+    src/message_store.cpp
+    src/world_message.cpp
 )
 add_library(ECSFramework::ECSFramework ALIAS ECSFramework)
 
