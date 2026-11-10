@@ -22,13 +22,15 @@ namespace ecs::detail
             EComponentFlags flags = EComponentFlags::None;
             std::uint32_t size = 0;
             std::uint32_t align = 0;
+            const void* presence = nullptr;
         };
 
         EStatus register_type(const void* type_key,
                               const char* name,
                               EComponentFlags flags,
                               std::uint32_t size,
-                              std::uint32_t align);
+                              std::uint32_t align,
+                              const void* presence = nullptr);
         EStatus build();
         [[nodiscard]] Result<ComponentTypeId> id_of(const void* type_key) const;
         [[nodiscard]] Result<TypeInfo> type_info(const void* type_key) const;
@@ -47,6 +49,7 @@ namespace ecs::detail
             ComponentTypeId id = 0;
             std::uint32_t size = 0;
             std::uint32_t align = 0;
+            const void* presence = nullptr;
         };
 
         std::vector<Entry> entries_;

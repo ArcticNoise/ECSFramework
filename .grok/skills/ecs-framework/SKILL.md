@@ -60,6 +60,7 @@ ECS_COMPONENT_EX(Tag, ecs::EComponentFlags::None);
 ```
 
 - Regular: stored on entities (archetype SoA). Singleton: at most one per `World`; use `set_singleton` / `singleton` / `singleton_mut`, never `add<T>(entity)` (`IsSingleton`). OneFrame may combine with Singleton.
+- An empty component (`struct Tag {};`) is a tag. It stays in the archetype signature and stores no per-row bytes, so chunk capacity ignores it. `get`, `get_mut`, `singleton`, `singleton_mut`, and a query term `T` or `const T` all yield one shared empty value of that type. The pointer is null when the tag is absent. `add` and `set` copy nothing. `Exclude`, `Optional`, `Changed`, `Added`, observers, save/load, prefabs, OneFrame, and multi-component packs follow the same presence rule as a sized component.
 - Type identity is the registration **name string**, not `typeid`. Dense ids are assigned at `World::build()` by lexicographic name.
 - Register with codegen or `world.register_component<T>()`. Duplicate names → `DuplicateRegistration`.
 - Do not put domain types into the ECSFramework repo; test fixtures only.
@@ -171,7 +172,7 @@ loaded.load(blob.value());                         // ELoadMode::RestoreIds
 loaded.load(blob.value(), ecs::ELoadMode::Append); // new ids, relations remapped
 ```
 
-Pass `ComponentSerializer` to `set_serializer<T>` when the bytes are not raw `sizeof(T)`. Corrupt input returns `EStatus::CorruptData` or `InvalidComponent`. Counts are bounded by the unread bytes before allocation. Prefab indices stop at 2^20 on both `create_prefab` (`CapacityExceeded`) and `load`, so a save cannot contain an index load will reject. A failed `load` does not change the pool: the next `create()` id matches the pre-load id, and `state_hash()` is unchanged. `load` pauses the active command buffer, so calling it from a system applies immediately. Observers do not run until the load succeeds. A failure truncates the queued callbacks back to the size they had when that `load` started, so a nested `load` does not drop the outer drain. A repeated singleton record is `CorruptData`. Load maps entities by index, not by a linear scan.
+Pass `ComponentSerializer` to `set_serializer<T>` when the bytes are not the raw stored size (0 for an empty component, `sizeof(T)` otherwise). `write` for an empty component receives the same address as `get` or `singleton`. A one-byte field is the older empty-class encoding and loads as the tag with that byte ignored. Corrupt input returns `EStatus::CorruptData` or `InvalidComponent`. Counts are bounded by the unread bytes before allocation. Prefab indices stop at 2^20 on both `create_prefab` (`CapacityExceeded`) and `load`, so a save cannot contain an index load will reject. A failed `load` does not change the pool: the next `create()` id matches the pre-load id, and `state_hash()` is unchanged. `load` pauses the active command buffer, so calling it from a system applies immediately. Observers do not run until the load succeeds. A failure truncates the queued callbacks back to the size they had when that `load` started, so a nested `load` does not drop the outer drain. A repeated singleton record is `CorruptData`. Load maps entities by index, not by a linear scan.
 
 ```cpp
 ecs::PrefabId root = world.create_prefab();

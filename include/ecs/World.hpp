@@ -64,11 +64,19 @@ namespace ecs
         {
             static_assert(std::is_trivially_copyable_v<T>);
             static_assert(std::is_trivially_destructible_v<T>);
+            const void* presence = nullptr;
+
+            if constexpr (std::is_empty_v<T>)
+            {
+                presence = &shared_empty<T>();
+            }
+
             return register_component_impl(component_type_key<T>(),
                                            ComponentTraits<T>::name(),
                                            ComponentTraits<T>::flags(),
-                                           static_cast<std::uint32_t>(sizeof(T)),
-                                           static_cast<std::uint32_t>(alignof(T)));
+                                           component_stored_size<T>(),
+                                           static_cast<std::uint32_t>(alignof(T)),
+                                           presence);
         }
 
         template <typename T>
@@ -178,10 +186,7 @@ namespace ecs
         template <typename T>
         EStatus prefab_set(PrefabId id, const T& value)
         {
-            return prefab_set_impl(id,
-                                   component_type_key<T>(),
-                                   &value,
-                                   static_cast<std::uint32_t>(sizeof(T)));
+            return prefab_set_impl(id, component_type_key<T>(), &value, component_stored_size<T>());
         }
 
         template <typename T>
@@ -204,7 +209,7 @@ namespace ecs
         {
             const void* key = component_type_key<T>();
             const void* bytes = &value;
-            const std::uint32_t size = static_cast<std::uint32_t>(sizeof(T));
+            const std::uint32_t size = component_stored_size<T>();
             return add_impl(entity, &key, &bytes, &size, 1);
         }
 
@@ -216,19 +221,16 @@ namespace ecs
                                   component_type_key<U>(),
                                   component_type_key<Rest>()...};
             const void* bytes[] = {&first, &second, &rest...};
-            const std::uint32_t sizes[] = {static_cast<std::uint32_t>(sizeof(T)),
-                                           static_cast<std::uint32_t>(sizeof(U)),
-                                           static_cast<std::uint32_t>(sizeof(Rest))...};
+            const std::uint32_t sizes[] = {component_stored_size<T>(),
+                                           component_stored_size<U>(),
+                                           component_stored_size<Rest>()...};
             return add_impl(entity, keys, bytes, sizes, count);
         }
 
         template <typename T>
         EStatus set(Entity entity, const T& value)
         {
-            return set_impl(entity,
-                            component_type_key<T>(),
-                            &value,
-                            static_cast<std::uint32_t>(sizeof(T)));
+            return set_impl(entity, component_type_key<T>(), &value, component_stored_size<T>());
         }
 
         template <typename... Ts>
@@ -248,21 +250,43 @@ namespace ecs
         template <typename T>
         [[nodiscard]] const T* get(Entity entity) const
         {
-            return static_cast<const T*>(get_impl(entity, component_type_key<T>()));
+            const void* ptr = get_impl(entity, component_type_key<T>());
+
+            if (ptr == nullptr)
+            {
+                return nullptr;
+            }
+
+            if constexpr (std::is_empty_v<T>)
+            {
+                return &shared_empty<T>();
+            }
+
+            return static_cast<const T*>(ptr);
         }
 
         template <typename T>
         [[nodiscard]] T* get_mut(Entity entity)
         {
-            return static_cast<T*>(get_mut_impl(entity, component_type_key<T>()));
+            void* ptr = get_mut_impl(entity, component_type_key<T>());
+
+            if (ptr == nullptr)
+            {
+                return nullptr;
+            }
+
+            if constexpr (std::is_empty_v<T>)
+            {
+                return &shared_empty<T>();
+            }
+
+            return static_cast<T*>(ptr);
         }
 
         template <typename T>
         EStatus set_singleton(const T& value)
         {
-            return set_singleton_impl(component_type_key<T>(),
-                                      &value,
-                                      static_cast<std::uint32_t>(sizeof(T)));
+            return set_singleton_impl(component_type_key<T>(), &value, component_stored_size<T>());
         }
 
         template <typename T>
@@ -280,13 +304,37 @@ namespace ecs
         template <typename T>
         [[nodiscard]] const T* singleton() const
         {
-            return static_cast<const T*>(singleton_impl(component_type_key<T>()));
+            const void* ptr = singleton_impl(component_type_key<T>());
+
+            if (ptr == nullptr)
+            {
+                return nullptr;
+            }
+
+            if constexpr (std::is_empty_v<T>)
+            {
+                return &shared_empty<T>();
+            }
+
+            return static_cast<const T*>(ptr);
         }
 
         template <typename T>
         [[nodiscard]] T* singleton_mut()
         {
-            return static_cast<T*>(singleton_mut_impl(component_type_key<T>()));
+            void* ptr = singleton_mut_impl(component_type_key<T>());
+
+            if (ptr == nullptr)
+            {
+                return nullptr;
+            }
+
+            if constexpr (std::is_empty_v<T>)
+            {
+                return &shared_empty<T>();
+            }
+
+            return static_cast<T*>(ptr);
         }
 
         template <typename... Cs>
@@ -678,7 +726,14 @@ namespace ecs
         template <typename D, typename C>
         static void observer_invoke(void* fn, Entity e, const void* bytes)
         {
-            (*static_cast<D*>(fn))(e, *static_cast<const C*>(bytes));
+            if constexpr (std::is_empty_v<C>)
+            {
+                (*static_cast<D*>(fn))(e, shared_empty<C>());
+            }
+            else
+            {
+                (*static_cast<D*>(fn))(e, *static_cast<const C*>(bytes));
+            }
         }
 
         template <typename D>
@@ -735,7 +790,8 @@ namespace ecs
                                         const char* name,
                                         EComponentFlags flags,
                                         std::uint32_t size,
-                                        std::uint32_t align);
+                                        std::uint32_t align,
+                                        const void* presence);
         Result<ComponentTypeId> component_id_impl(const void* type_key) const;
         EStatus register_system_impl(const SystemRegDesc& desc);
         Result<SystemId> system_id_impl(const void* type_key) const;
@@ -788,6 +844,21 @@ namespace ecs
         [[nodiscard]] std::size_t relation_slot_capacity(const void* type_key, Entity source) const;
         [[nodiscard]] std::size_t relation_link_capacity(const void* type_key, Entity source) const;
         [[nodiscard]] std::size_t relation_retained_bytes() const;
+        [[nodiscard]] std::uint32_t testing_chunk_capacity(Entity entity) const;
+        [[nodiscard]] std::uint32_t testing_row_bytes(Entity entity) const;
+
+        template <typename T>
+        static T& shared_empty()
+        {
+            static T value{};
+            return value;
+        }
+
+        template <typename T>
+        static constexpr std::uint32_t component_stored_size()
+        {
+            return std::is_empty_v<T> ? 0u : static_cast<std::uint32_t>(sizeof(T));
+        }
         [[nodiscard]] Entity relation_target_impl(const void* type_key, Entity source) const;
         void each_relation_impl(const void* type_key,
                                 void* user,
@@ -932,8 +1003,20 @@ namespace ecs
         else if constexpr (Traits::is_optional)
         {
             using C = typename Traits::component;
-            auto* column = static_cast<C*>(bases[index]);
-            C* ptr = column == nullptr ? nullptr : column + local;
+            C* ptr = nullptr;
+
+            if constexpr (std::is_empty_v<C>)
+            {
+                if (bases[index] != nullptr)
+                {
+                    ptr = &shared_empty<C>();
+                }
+            }
+            else
+            {
+                auto* column = static_cast<C*>(bases[index]);
+                ptr = column == nullptr ? nullptr : column + local;
+            }
 
             if (track && ptr != nullptr && !Traits::is_const)
             {
@@ -981,11 +1064,20 @@ namespace ecs
         else
         {
             using C = typename Traits::component;
-            auto* column = static_cast<C*>(bases[index]);
+            C* row_ptr = nullptr;
+
+            if constexpr (std::is_empty_v<C>)
+            {
+                row_ptr = &shared_empty<C>();
+            }
+            else
+            {
+                row_ptr = static_cast<C*>(bases[index]) + local;
+            }
 
             if constexpr (Traits::is_const)
             {
-                const C& ref = column[local];
+                const C& ref = *row_ptr;
 
                 if constexpr (sizeof...(Rest) == 0)
                 {
@@ -1011,7 +1103,7 @@ namespace ecs
                     mark_modified(entity, types[index]);
                 }
 
-                C& ref = column[local];
+                C& ref = *row_ptr;
 
                 if constexpr (sizeof...(Rest) == 0)
                 {

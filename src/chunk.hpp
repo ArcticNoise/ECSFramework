@@ -12,6 +12,16 @@
 
 namespace ecs::detail
 {
+    struct EmptyPresence
+    {
+    };
+
+    [[nodiscard]] inline const EmptyPresence* empty_component_sentinel()
+    {
+        static const EmptyPresence value{};
+        return &value;
+    }
+
     enum class EColumnMark : std::uint8_t
     {
         Changed = 0,

@@ -55,6 +55,12 @@ namespace
 
         for (std::size_t i = 0; i < component_count; ++i)
         {
+            if (components[i].size == 0)
+            {
+                layout.column_offsets[i] = 0;
+                continue;
+            }
+
             const std::size_t a = column_align(components[i].align);
             offset = align_up(offset, a);
             layout.column_offsets[i] = offset;
@@ -182,6 +188,11 @@ namespace ecs::detail
 
         for (std::size_t i = 0; i < component_count; ++i)
         {
+            if (components[i].size == 0)
+            {
+                continue;
+            }
+
             alloc_align = (std::max)(alloc_align, column_align(components[i].align));
         }
 
@@ -208,9 +219,18 @@ namespace ecs::detail
 
         for (std::size_t i = 0; i < component_count; ++i)
         {
-            columns_[i] = base + layout.column_offsets[i];
             types_[i] = components[i].id;
             sizes_[i] = components[i].size;
+
+            if (components[i].size == 0)
+            {
+                columns_[i] =
+                    const_cast<void*>(static_cast<const void*>(empty_component_sentinel()));
+            }
+            else
+            {
+                columns_[i] = base + layout.column_offsets[i];
+            }
         }
     }
 

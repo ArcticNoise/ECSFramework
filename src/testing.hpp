@@ -40,6 +40,16 @@ namespace ecs
         {
             return world.relation_retained_bytes();
         }
+
+        static std::uint32_t chunk_capacity(const World& world, Entity entity)
+        {
+            return world.testing_chunk_capacity(entity);
+        }
+
+        static std::uint32_t row_bytes(const World& world, Entity entity)
+        {
+            return world.testing_row_bytes(entity);
+        }
     };
 
     namespace testing
@@ -64,6 +74,16 @@ namespace ecs
         inline std::size_t relation_retained_bytes(const World& world)
         {
             return World::TestAccess::relation_retained_bytes(world);
+        }
+
+        inline std::uint32_t chunk_capacity(const World& world, Entity entity)
+        {
+            return World::TestAccess::chunk_capacity(world, entity);
+        }
+
+        inline std::uint32_t row_bytes(const World& world, Entity entity)
+        {
+            return World::TestAccess::row_bytes(world, entity);
         }
     } // namespace testing
 } // namespace ecs

@@ -65,6 +65,26 @@ struct BenchTag
 };
 ECS_COMPONENT(BenchTag);
 
+struct BenchMarkA
+{
+};
+ECS_COMPONENT(BenchMarkA);
+
+struct BenchMarkB
+{
+};
+ECS_COMPONENT(BenchMarkB);
+
+struct BenchMarkC
+{
+};
+ECS_COMPONENT(BenchMarkC);
+
+struct BenchMarkD
+{
+};
+ECS_COMPONENT(BenchMarkD);
+
 namespace
 {
     constexpr int kRounds = 10;
@@ -118,6 +138,10 @@ namespace
     ecs::World* g_pair = nullptr;
     ecs::World* g_changed = nullptr;
     ecs::World* g_optional = nullptr;
+    ecs::World* g_tags = nullptr;
+    std::vector<ecs::Entity>* g_tag_entities = nullptr;
+    int g_tag_errors = 0;
+    int g_tag_saw = 0;
 
     void prepare_query()
     {
@@ -348,6 +372,70 @@ namespace
         g_optional = &optional;
     }
 
+    void prepare_tags()
+    {
+        if (g_tags != nullptr)
+        {
+            return;
+        }
+
+        static ecs::World tags = make_world();
+        static_cast<void>(tags.register_component<BenchPosition>());
+        static_cast<void>(tags.register_component<BenchMarkA>());
+        static_cast<void>(tags.register_component<BenchMarkB>());
+        static_cast<void>(tags.register_component<BenchMarkC>());
+        static_cast<void>(tags.register_component<BenchMarkD>());
+        static_cast<void>(tags.build());
+        static std::vector<ecs::Entity> tag_entities;
+        tag_entities.reserve(static_cast<std::size_t>(kStructuralEntities));
+
+        for (int i = 0; i < kStructuralEntities; ++i)
+        {
+            const ecs::Entity entity = tags.create();
+            static_cast<void>(tags.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
+            tag_entities.push_back(entity);
+        }
+
+        g_tags = &tags;
+        g_tag_entities = &tag_entities;
+    }
+
+    void run_tags()
+    {
+        for (ecs::Entity entity : *g_tag_entities)
+        {
+            const ecs::EStatus added =
+                g_tags->add<BenchMarkA, BenchMarkB, BenchMarkC, BenchMarkD>(entity, {}, {}, {}, {});
+
+            if (added != ecs::EStatus::Ok)
+            {
+                ++g_tag_errors;
+            }
+        }
+
+        if (g_tags->has<BenchMarkA>(g_tag_entities->front()) &&
+            g_tags->has<BenchMarkD>(g_tag_entities->back()) &&
+            g_tags->get<BenchPosition>(g_tag_entities->front()) != nullptr)
+        {
+            g_tag_saw = 1;
+        }
+        else
+        {
+            ++g_tag_errors;
+        }
+
+        for (ecs::Entity entity : *g_tag_entities)
+        {
+            const ecs::EStatus removed =
+                g_tags->remove<BenchMarkA, BenchMarkB, BenchMarkC, BenchMarkD>(entity);
+
+            if (removed != ecs::EStatus::Ok)
+            {
+                ++g_tag_errors;
+            }
+        }
+    }
+
     void prepare_plain()
     {
     }
@@ -502,6 +590,9 @@ int main()
         {"save_roundtrip", &prepare_features, &run_save},
 #endif
     };
+    const Case tag_cases[] = {
+        {"tag_move_100k", &prepare_tags, &run_tags},
+    };
 
     for (int warm = 0; warm < 1; ++warm)
     {
@@ -512,7 +603,7 @@ int main()
         }
     }
 
-    std::vector<Sample> samples(std::size(cases));
+    std::vector<Sample> samples(std::size(cases) + std::size(tag_cases));
 
     for (int round = 0; round < kRounds; ++round)
     {
@@ -527,6 +618,28 @@ int main()
         }
     }
 
+    for (int warm = 0; warm < 1; ++warm)
+    {
+        for (const Case& item : tag_cases)
+        {
+            item.prepare();
+            item.run();
+        }
+    }
+
+    for (int round = 0; round < kRounds; ++round)
+    {
+        for (std::size_t i = 0; i < std::size(tag_cases); ++i)
+        {
+            tag_cases[i].prepare();
+            const auto t0 = std::chrono::steady_clock::now();
+            tag_cases[i].run();
+            const auto t1 = std::chrono::steady_clock::now();
+            samples[std::size(cases) + i].ns.push_back(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+        }
+    }
+
     std::cout << "rounds " << kRounds << " interleaved 1\n";
 
     for (std::size_t i = 0; i < std::size(cases); ++i)
@@ -534,6 +647,15 @@ int main()
         const long long med = median_of(samples[i].ns);
         const auto [lo, hi] = std::minmax_element(samples[i].ns.begin(), samples[i].ns.end());
         std::cout << "case=" << cases[i].name << " median_ns=" << med << " min_ns=" << *lo
+                  << " max_ns=" << *hi << '\n';
+    }
+
+    for (std::size_t i = 0; i < std::size(tag_cases); ++i)
+    {
+        const long long med = median_of(samples[std::size(cases) + i].ns);
+        const auto [lo, hi] = std::minmax_element(samples[std::size(cases) + i].ns.begin(),
+                                                  samples[std::size(cases) + i].ns.end());
+        std::cout << "case=" << tag_cases[i].name << " median_ns=" << med << " min_ns=" << *lo
                   << " max_ns=" << *hi << '\n';
     }
 
@@ -550,7 +672,14 @@ int main()
          !g_span->has<BenchTag>(span_entity))
             ? 1
             : 0;
+    const ecs::Entity tag_entity = g_tag_entities->front();
+    const int tag_clear =
+        (g_tag_saw != 0 && g_tag_errors == 0 && g_tags->has<BenchPosition>(tag_entity) &&
+         !g_tags->has<BenchMarkA>(tag_entity) && !g_tags->has<BenchMarkD>(tag_entity))
+            ? 1
+            : 0;
     std::cout << "checksum " << checksum << " stripped " << stripped << " living "
-              << g_structural->living_count() << " span_clear " << span_clear << '\n';
-    return 0;
+              << g_structural->living_count() << " span_clear " << span_clear << " tag_clear "
+              << tag_clear << " tag_errors " << g_tag_errors << '\n';
+    return tag_clear == 1 ? 0 : 1;
 }
