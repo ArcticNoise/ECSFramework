@@ -64,11 +64,19 @@ namespace ecs
         {
             static_assert(std::is_trivially_copyable_v<T>);
             static_assert(std::is_trivially_destructible_v<T>);
+            const void* presence = nullptr;
+
+            if constexpr (std::is_empty_v<T>)
+            {
+                presence = &shared_empty<T>();
+            }
+
             return register_component_impl(component_type_key<T>(),
                                            ComponentTraits<T>::name(),
                                            ComponentTraits<T>::flags(),
                                            component_stored_size<T>(),
-                                           static_cast<std::uint32_t>(alignof(T)));
+                                           static_cast<std::uint32_t>(alignof(T)),
+                                           presence);
         }
 
         template <typename T>
@@ -782,7 +790,8 @@ namespace ecs
                                         const char* name,
                                         EComponentFlags flags,
                                         std::uint32_t size,
-                                        std::uint32_t align);
+                                        std::uint32_t align,
+                                        const void* presence);
         Result<ComponentTypeId> component_id_impl(const void* type_key) const;
         EStatus register_system_impl(const SystemRegDesc& desc);
         Result<SystemId> system_id_impl(const void* type_key) const;

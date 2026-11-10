@@ -9,7 +9,8 @@ namespace ecs::detail
                                              const char* name,
                                              EComponentFlags flags,
                                              std::uint32_t size,
-                                             std::uint32_t align)
+                                             std::uint32_t align,
+                                             const void* presence)
     {
         if (name == nullptr || std::string_view(name) == "UNREGISTERED")
         {
@@ -36,7 +37,7 @@ namespace ecs::detail
             }
         }
 
-        entries_.push_back(Entry{type_key, name, flags, 0, size, align});
+        entries_.push_back(Entry{type_key, name, flags, 0, size, align, presence});
         built_ = false;
         return EStatus::Ok;
     }
@@ -83,7 +84,7 @@ namespace ecs::detail
             if (entry.key == type_key)
             {
                 return Result<TypeInfo>::ok(
-                    TypeInfo{entry.id, entry.flags, entry.size, entry.align});
+                    TypeInfo{entry.id, entry.flags, entry.size, entry.align, entry.presence});
             }
         }
 
@@ -98,7 +99,7 @@ namespace ecs::detail
     ComponentRegistry::TypeInfo ComponentRegistry::type_at(std::size_t index) const
     {
         const Entry& entry = entries_[index];
-        return TypeInfo{entry.id, entry.flags, entry.size, entry.align};
+        return TypeInfo{entry.id, entry.flags, entry.size, entry.align, entry.presence};
     }
 
     const char* ComponentRegistry::name_at(std::size_t index) const

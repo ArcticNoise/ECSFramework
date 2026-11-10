@@ -200,16 +200,22 @@ namespace
 
         if (serializer == nullptr || serializer->read == nullptr)
         {
+            if (size == 0)
+            {
+                if (bytes.size() > 1)
+                {
+                    return ecs::EStatus::CorruptData;
+                }
+
+                return ecs::EStatus::Ok;
+            }
+
             if (bytes.size() != size)
             {
                 return ecs::EStatus::CorruptData;
             }
 
-            if (size != 0)
-            {
-                std::memcpy(dst.data(), bytes.data(), size);
-            }
-
+            std::memcpy(dst.data(), bytes.data(), size);
             return ecs::EStatus::Ok;
         }
 
@@ -226,6 +232,16 @@ namespace
         }
 
         return ecs::EStatus::Ok;
+    }
+
+    [[nodiscard]] const void* tag_src(const ecs::detail::ComponentRegistry::TypeInfo& info)
+    {
+        if (info.presence != nullptr)
+        {
+            return info.presence;
+        }
+
+        return ecs::detail::empty_component_sentinel();
     }
 } // namespace
 
@@ -518,8 +534,9 @@ namespace ecs
                 }
 
                 out.u16(type);
-                const void* ptr = impl_->store_.component_ptr(loc.archetype, loc.row, type);
                 const auto info = impl_->components_.type_at(type);
+                const void* stored = impl_->store_.component_ptr(loc.archetype, loc.row, type);
+                const void* ptr = info.size == 0 ? tag_src(info) : stored;
                 const EStatus status = encode_component(out, info.size, ptr, serializer_for(type));
 
                 if (status != EStatus::Ok)
@@ -543,10 +560,10 @@ namespace ecs
                 }
 
                 out.u16(info.id);
-                const EStatus status = encode_component(out,
-                                                        info.size,
-                                                        impl_->singletons_[info.id].data.get(),
-                                                        serializer_for(info.id));
+                const void* stored = impl_->singletons_[info.id].data.get();
+                const void* ptr = info.size == 0 ? tag_src(info) : stored;
+                const EStatus status =
+                    encode_component(out, info.size, ptr, serializer_for(info.id));
 
                 if (status != EStatus::Ok)
                 {

@@ -2,6 +2,7 @@
 
 #include <ecs/Added.hpp>
 #include <ecs/Changed.hpp>
+#include <ecs/ComponentSerializer.hpp>
 #include <ecs/Exclude.hpp>
 #include <ecs/OnAdded.hpp>
 #include <ecs/Optional.hpp>
@@ -14,6 +15,8 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstring>
+#include <string_view>
 #include <vector>
 
 struct TagPos
@@ -49,6 +52,27 @@ struct TagHit
 };
 ECS_COMPONENT_ONEFRAME(TagHit);
 
+struct LegacyPos
+{
+    int x;
+};
+ECS_COMPONENT(LegacyPos);
+
+struct LegacyMark
+{
+};
+ECS_COMPONENT(LegacyMark);
+
+struct SerTag
+{
+};
+ECS_COMPONENT(SerTag);
+
+struct SerClock
+{
+};
+ECS_COMPONENT_SINGLETON(SerClock);
+
 namespace
 {
     ecs::EStatus g_pack_status = ecs::EStatus::Ok;
@@ -75,6 +99,197 @@ namespace
                 });
         }
     };
+
+    struct BlobReader
+    {
+        const std::vector<std::byte>* bytes = nullptr;
+        std::size_t at = 0;
+
+        [[nodiscard]] bool has(std::size_t n) const
+        {
+            return at + n <= bytes->size();
+        }
+
+        std::uint32_t u32()
+        {
+            std::uint32_t value = 0;
+            std::memcpy(&value, bytes->data() + at, sizeof(value));
+            at += sizeof(value);
+            return value;
+        }
+
+        std::uint16_t u16()
+        {
+            std::uint16_t value = 0;
+            std::memcpy(&value, bytes->data() + at, sizeof(value));
+            at += sizeof(value);
+            return value;
+        }
+
+        std::uint8_t u8()
+        {
+            const auto value = static_cast<std::uint8_t>((*bytes)[at]);
+            at += 1;
+            return value;
+        }
+    };
+
+    [[nodiscard]] bool rewrite_legacy_tag(std::vector<std::byte>& blob,
+                                          std::string_view tag_name,
+                                          std::uint32_t payload)
+    {
+        BlobReader in{&blob, 0};
+
+        if (!in.has(40))
+        {
+            return false;
+        }
+
+        const std::uint32_t magic = in.u32();
+        const std::uint32_t version = in.u32();
+        const std::uint32_t flags = in.u32();
+        const std::uint32_t component_count = in.u32();
+        const std::uint32_t slot_count = in.u32();
+        const std::uint32_t free_count = in.u32();
+        const std::uint32_t alive_count = in.u32();
+        in.u32();
+        in.u32();
+        in.u32();
+
+        if (magic != 0x31534345u || version != 1u)
+        {
+            return false;
+        }
+
+        std::size_t tag_dir = static_cast<std::size_t>(-1);
+        std::size_t tag_size_at = 0;
+
+        for (std::uint32_t i = 0; i < component_count; ++i)
+        {
+            if (!in.has(2))
+            {
+                return false;
+            }
+
+            const std::uint16_t length = in.u16();
+
+            if (!in.has(static_cast<std::size_t>(length) + 9))
+            {
+                return false;
+            }
+
+            const std::string_view name(reinterpret_cast<const char*>(blob.data() + in.at), length);
+            in.at += length;
+            const bool matched = name == tag_name;
+
+            if (matched)
+            {
+                tag_dir = i;
+                tag_size_at = in.at;
+            }
+
+            in.u32();
+            in.u32();
+            in.u8();
+        }
+
+        if (tag_dir == static_cast<std::size_t>(-1))
+        {
+            return false;
+        }
+
+        if ((flags & 1u) != 0)
+        {
+            if (!in.has(4))
+            {
+                return false;
+            }
+
+            in.u32();
+
+            for (std::uint32_t i = 0; i < slot_count; ++i)
+            {
+                if (!in.has(9))
+                {
+                    return false;
+                }
+
+                in.at += 9;
+            }
+
+            if (!in.has(static_cast<std::size_t>(free_count) * 4u))
+            {
+                return false;
+            }
+
+            in.at += static_cast<std::size_t>(free_count) * 4u;
+        }
+
+        for (std::uint32_t entity = 0; entity < alive_count; ++entity)
+        {
+            if (!in.has(10))
+            {
+                return false;
+            }
+
+            in.u32();
+            in.u32();
+            const std::uint16_t fields = in.u16();
+
+            for (std::uint16_t field = 0; field < fields; ++field)
+            {
+                if (!in.has(6))
+                {
+                    return false;
+                }
+
+                const std::uint16_t dir = in.u16();
+                const std::size_t nbytes_at = in.at;
+                const std::uint32_t nbytes = in.u32();
+
+                if (!in.has(nbytes))
+                {
+                    return false;
+                }
+
+                if (dir == tag_dir && nbytes == 0)
+                {
+                    std::uint32_t directory_size = 1;
+                    std::memcpy(blob.data() + tag_size_at, &directory_size, sizeof(directory_size));
+                    std::memcpy(blob.data() + nbytes_at, &payload, sizeof(payload));
+                    blob.insert(blob.begin() + static_cast<std::ptrdiff_t>(in.at),
+                                payload,
+                                std::byte{0x7e});
+                    return true;
+                }
+
+                in.at += nbytes;
+            }
+        }
+
+        return false;
+    }
+
+    struct SerSeen
+    {
+        const void* src = nullptr;
+    };
+
+    ecs::EStatus capture_src(const void* src,
+                             std::byte*,
+                             std::uint32_t,
+                             std::uint32_t* written,
+                             void* user)
+    {
+        static_cast<SerSeen*>(user)->src = src;
+
+        if (written != nullptr)
+        {
+            *written = 0;
+        }
+
+        return ecs::EStatus::Ok;
+    }
 } // namespace
 
 TEST(Tag, CapacityAndRowBytesIgnoreEmptyTypes)
@@ -260,4 +475,68 @@ TEST(Tag, AddedObserverSaveLoadAndPacks)
     EXPECT_TRUE(world.has<TagZed>(spawned));
     EXPECT_EQ(world.get<TagPos>(spawned)->x, 3.f);
     EXPECT_EQ(ecs::testing::row_bytes(world, spawned), static_cast<std::uint32_t>(sizeof(TagPos)));
+}
+
+TEST(Tag, LoadsMainOneByteEmptyEncoding)
+{
+    ecs::World source{cfg()};
+    ASSERT_EQ(source.register_component<LegacyPos>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.register_component<LegacyMark>(), ecs::EStatus::Ok);
+    ASSERT_EQ(source.build(), ecs::EStatus::Ok);
+    const ecs::Entity entity = source.create();
+    ASSERT_EQ(source.add<LegacyPos>(entity, {4}), ecs::EStatus::Ok);
+    ASSERT_EQ(source.add<LegacyMark>(entity, {}), ecs::EStatus::Ok);
+    const std::uint64_t hash = source.state_hash();
+    auto saved = source.save();
+    ASSERT_TRUE(saved.has_value());
+    ASSERT_TRUE(rewrite_legacy_tag(saved.value(), "LegacyMark", 1));
+
+    ecs::World loaded{cfg()};
+    ASSERT_EQ(loaded.register_component<LegacyPos>(), ecs::EStatus::Ok);
+    ASSERT_EQ(loaded.register_component<LegacyMark>(), ecs::EStatus::Ok);
+    ASSERT_EQ(loaded.build(), ecs::EStatus::Ok);
+    ASSERT_EQ(loaded.load(saved.value()), ecs::EStatus::Ok);
+    EXPECT_EQ(loaded.state_hash(), hash);
+    EXPECT_TRUE(loaded.has<LegacyMark>(entity));
+    EXPECT_EQ(loaded.get<LegacyPos>(entity)->x, 4);
+    EXPECT_EQ(loaded.get<LegacyMark>(entity), source.get<LegacyMark>(entity));
+
+    auto again = source.save();
+    ASSERT_TRUE(again.has_value());
+    ASSERT_TRUE(rewrite_legacy_tag(again.value(), "LegacyMark", 2));
+    const std::uint64_t kept = loaded.state_hash();
+    EXPECT_EQ(loaded.load(again.value()), ecs::EStatus::CorruptData);
+    EXPECT_EQ(loaded.state_hash(), kept);
+    EXPECT_TRUE(loaded.has<LegacyMark>(entity));
+}
+
+TEST(Tag, SerializerSrcIsSharedEmptyValue)
+{
+    ecs::World world{cfg()};
+    ASSERT_EQ(world.register_component<SerTag>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<SerClock>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<LegacyPos>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::Entity entity = world.create();
+    ASSERT_EQ(world.add<LegacyPos>(entity, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<SerTag>(entity, {}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_singleton<SerClock>({}), ecs::EStatus::Ok);
+
+    SerSeen entity_seen;
+    SerSeen singleton_seen;
+    ecs::ComponentSerializer entity_serializer;
+    entity_serializer.write = &capture_src;
+    entity_serializer.user = &entity_seen;
+    ecs::ComponentSerializer singleton_serializer;
+    singleton_serializer.write = &capture_src;
+    singleton_serializer.user = &singleton_seen;
+    ASSERT_EQ(world.set_serializer<SerTag>(entity_serializer), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_serializer<SerClock>(singleton_serializer), ecs::EStatus::Ok);
+
+    const auto saved = world.save();
+    ASSERT_TRUE(saved.has_value()) << static_cast<int>(saved.status());
+    EXPECT_EQ(entity_seen.src, static_cast<const void*>(world.get<SerTag>(entity)));
+    EXPECT_EQ(singleton_seen.src, static_cast<const void*>(world.singleton<SerClock>()));
+    EXPECT_NE(entity_seen.src, nullptr);
+    EXPECT_NE(singleton_seen.src, nullptr);
 }

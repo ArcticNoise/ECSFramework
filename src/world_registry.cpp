@@ -6,14 +6,16 @@ namespace ecs
                                            const char* name,
                                            EComponentFlags flags,
                                            std::uint32_t size,
-                                           std::uint32_t align)
+                                           std::uint32_t align,
+                                           const void* presence)
     {
         if (impl_->built_)
         {
             return EStatus::WorldNotBuilt;
         }
 
-        const EStatus s = impl_->components_.register_type(type_key, name, flags, size, align);
+        const EStatus s =
+            impl_->components_.register_type(type_key, name, flags, size, align, presence);
 
         if (s == EStatus::Ok)
         {
@@ -43,7 +45,7 @@ namespace ecs
         std::memcpy(stored.get(), name, len + 1);
         const char* interned = stored.get();
         impl_->interned_names_.push_back(std::move(stored));
-        const EStatus s = register_component_impl(interned, interned, flags, size, align);
+        const EStatus s = register_component_impl(interned, interned, flags, size, align, nullptr);
 
         if (s != EStatus::Ok)
         {
