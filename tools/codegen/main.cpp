@@ -30,6 +30,7 @@ namespace
     {
         std::vector<std::string> components;
         std::vector<std::string> relations;
+        std::vector<std::string> messages;
         std::vector<std::string> systems;
     };
 
@@ -66,6 +67,11 @@ namespace
                 }
 
                 if (try_relation_macro(result.relations))
+                {
+                    continue;
+                }
+
+                if (try_message_macro(result.messages))
                 {
                     continue;
                 }
@@ -372,6 +378,23 @@ namespace
             return false;
         }
 
+        bool try_message_macro(std::vector<std::string>& out)
+        {
+            static constexpr std::string_view kMacros[] = {
+                "ECS_MESSAGE",
+            };
+
+            for (const std::string_view macro : kMacros)
+            {
+                if (try_named_call(macro, out))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         bool try_component_macro(std::vector<std::string>& out)
         {
             static constexpr std::string_view kMacros[] = {
@@ -551,6 +574,7 @@ namespace
     [[nodiscard]] std::string generate(const std::vector<std::string>& includes,
                                        const std::vector<std::string>& components,
                                        const std::vector<std::string>& relations,
+                                       const std::vector<std::string>& messages,
                                        const std::vector<std::string>& systems)
     {
         std::string out;
@@ -582,6 +606,13 @@ namespace
         {
             out += "    world.register_relation<";
             out += relation;
+            out += ">();\n";
+        }
+
+        for (const std::string& message : messages)
+        {
+            out += "    world.register_message<";
+            out += message;
             out += ">();\n";
         }
 
@@ -660,6 +691,7 @@ int main(int argc, char** argv)
     std::vector<std::string> include_paths;
     std::vector<std::string> components;
     std::vector<std::string> relations;
+    std::vector<std::string> messages;
     std::vector<std::string> systems;
     includes.reserve(inputs.size());
     include_paths.reserve(inputs.size());
@@ -699,15 +731,17 @@ int main(int argc, char** argv)
         const ScanResult scanned = Scanner{text}.scan();
         components.insert(components.end(), scanned.components.begin(), scanned.components.end());
         relations.insert(relations.end(), scanned.relations.begin(), scanned.relations.end());
+        messages.insert(messages.end(), scanned.messages.begin(), scanned.messages.end());
         systems.insert(systems.end(), scanned.systems.begin(), scanned.systems.end());
     }
 
     sort_unique(includes);
     sort_unique(components);
     sort_unique(relations);
+    sort_unique(messages);
     sort_unique(systems);
 
-    const std::string generated = generate(includes, components, relations, systems);
+    const std::string generated = generate(includes, components, relations, messages, systems);
 
     if (!write_file(output, generated))
     {

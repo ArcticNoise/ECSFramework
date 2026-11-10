@@ -153,7 +153,7 @@ world.build();
 world.update(dt);
 ```
 
-`ECS_COMPONENT` / `ECS_SYSTEM` plus codegen emit one translation unit sorted by name. Do not register from static constructors in headers.
+`ECS_COMPONENT` / `ECS_SYSTEM` / `ECS_MESSAGE` plus codegen emit one translation unit sorted by name. Do not register from static constructors in headers.
 
 Which systems belong in which phase:
 

@@ -38,4 +38,10 @@ struct ExtraTag
 };
 ECS_COMPONENT_EX(ExtraTag, ecs::EComponentFlags::None);
 
+struct HitNote
+{
+    int dmg;
+};
+ECS_MESSAGE(HitNote);
+
 // ECS_COMPONENT(CommentedOut);

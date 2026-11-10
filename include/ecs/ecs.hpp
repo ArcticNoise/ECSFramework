@@ -20,6 +20,7 @@
 #include <ecs/Exclude.hpp>
 #include <ecs/Excludes.hpp>
 #include <ecs/FrameIndex.hpp>
+#include <ecs/MessageTraits.hpp>
 #include <ecs/ObserverId.hpp>
 #include <ecs/OnAdded.hpp>
 #include <ecs/OnModified.hpp>

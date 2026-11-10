@@ -2,7 +2,7 @@
 name: ecs-framework
 description: >
   Use the ECSFramework C++20 ECS library: find_package(ECSFramework),
-  ECS_COMPONENT / ECS_SYSTEM, ecs_register_all, Early/Update/Late phases,
+  ECS_COMPONENT / ECS_SYSTEM / ECS_MESSAGE, ecs_register_all, Early/Update/Late phases,
   and OneFrame observers. Use when the user runs /ecs-framework.
 ---
 
@@ -57,9 +57,11 @@ ECS_COMPONENT_ONEFRAME(DamageEvent);
 ECS_COMPONENT_SINGLETON(Clock);
 ECS_COMPONENT_ONEFRAME_SINGLETON(FrameEvent);
 ECS_COMPONENT_EX(Tag, ecs::EComponentFlags::None);
+ECS_MESSAGE(Hit);
 ```
 
 - Regular: stored on entities (archetype SoA). Singleton: at most one per `World`; use `set_singleton` / `singleton` / `singleton_mut`, never `add<T>(entity)` (`IsSingleton`). OneFrame may combine with Singleton.
+- Message: not a component. `register_message<T>()` / `emit<T>()` / `each_message<T>()` store typed payloads beside the archetype store, so a burst does not move entities. List the type in `Writes` to emit and in `Reads` or `Writes` to iterate.
 - An empty component (`struct Tag {};`) is a tag. It stays in the archetype signature and stores no per-row bytes, so chunk capacity ignores it. `get`, `get_mut`, `singleton`, `singleton_mut`, and a query term `T` or `const T` all yield one shared empty value of that type. The pointer is null when the tag is absent. `add` and `set` copy nothing. `Exclude`, `Or`, `Optional`, `Changed`, `Added`, observers, save/load, prefabs, OneFrame, and multi-component packs follow the same presence rule as a sized component.
 - Type identity is the registration **name string**, not `typeid`. Dense ids are assigned at `World::build()` by lexicographic name.
 - Register with codegen or `world.register_component<T>()`. Duplicate names → `DuplicateRegistration`.
@@ -96,9 +98,9 @@ Phases are a hard happens-before, only three:
 
 The framework resolves `DependsOn`. Cycle → `EStatus::CycleDetected`; `world.last_error()` is the path (`"A -> B -> C -> A"`, canonical form in the spec). Do not invent extra phases.
 
-During `update()`, `ctx.create` / `destroy` / `add` / `remove` are deferred. `add<A, B, C>(entity, a, b, c)` and `remove<A, B>(entity)` (on `World` and on `SystemContext`) move the entity once and, inside `update` or `query().each`, record one command. A single `add<T>` / `remove<T>` keeps the cached one-type edge. Types already present on add, or absent on remove, are skipped. The call returns the first non-`Ok` status in the order written. A type missing from `Writes` rejects the whole call with `AccessConflict` and writes nothing. A singleton in the pack returns `IsSingleton` and is not stored on the entity. A direct call fires `OnAdded` / `OnRemoved` in the order written, after the whole set is applied. A call that is recorded and played back (inside `update`, inside `query().each`, or inside an observer) orders those events by component id, then entity, the same as N single commands. Relation edits use `add_relation` / `remove_relation` and the same `Reads` / `Writes` lists. A registered relation in those lists is scheduled with component access: a write conflicts with a read or write of that relation, lower `SystemId` runs first, and the later system sees the earlier wave's pairs. Disjoint relations share a wave and may run on the pool. Reads see the world after previous waves, not sibling writes in the same wave. `ctx.each` and `ctx.world().query` both apply the system's `Excludes`, and only on that `World`.
+During `update()`, `ctx.create` / `destroy` / `add` / `remove` are deferred. `add<A, B, C>(entity, a, b, c)` and `remove<A, B>(entity)` (on `World` and on `SystemContext`) move the entity once and, inside `update` or `query().each`, record one command. A single `add<T>` / `remove<T>` keeps the cached one-type edge. Types already present on add, or absent on remove, are skipped. The call returns the first non-`Ok` status in the order written. A type missing from `Writes` rejects the whole call with `AccessConflict` and writes nothing. A singleton in the pack returns `IsSingleton` and is not stored on the entity. A direct call fires `OnAdded` / `OnRemoved` in the order written, after the whole set is applied. A call that is recorded and played back (inside `update`, inside `query().each`, or inside an observer) orders those events by component id, then entity, the same as N single commands. Relation edits use `add_relation` / `remove_relation` and the same `Reads` / `Writes` lists. A registered relation in those lists is scheduled with component access: a write conflicts with a read or write of that relation, lower `SystemId` runs first, and the later system sees the earlier wave's pairs. Disjoint relations share a wave and may run on the pool. A registered message in those lists is an emit or a read: two emitters of the same type may share a wave, and their payloads merge in `SystemId` order after the wave. An emitter conflicts with a reader. Reads see the world after previous waves, not sibling writes in the same wave. `ctx.each` and `ctx.world().query` both apply the system's `Excludes`, and only on that `World`.
 
-`const T` is allowed when `T` is in `Reads` or `Writes`. A mutable `T`, `get_mut`, `singleton_mut`, or `add` / `set` / `remove` requires `Writes`. `add_relation` / `remove_relation` require the relation in `Writes`. `has_relation`, `relation_target`, and `each_relation*` require `Reads` or `Writes`. Anything else does not perform that access. After the violating wave, `update()` returns `EStatus::AccessConflict`. `last_status()` is the same status. `last_error()` is `"<SystemName> write <Name>"` or `"<SystemName> read <Name>"`. The check is runtime because `update` takes `SystemContext&`. That wave's systems have already run: legal in-place writes and their command buffers are applied, and that wave's observers have run. Later waves, OneFrame strip, and the frame increment are skipped. A read of another world's relations is still allowed. A write of another world's relations is `cross-world`.
+`const T` is allowed when `T` is in `Reads` or `Writes`. A mutable `T`, `get_mut`, `singleton_mut`, or `add` / `set` / `remove` requires `Writes`. `add_relation` / `remove_relation` require the relation in `Writes`. `has_relation`, `relation_target`, and `each_relation*` require `Reads` or `Writes`. `emit` requires the message in `Writes`. `each_message` and `message_count` require `Reads` or `Writes`. Anything else does not perform that access. After the violating wave, `update()` returns `EStatus::AccessConflict`. `last_status()` is the same status. `last_error()` is `"<SystemName> write <Name>"` or `"<SystemName> read <Name>"`. The check is runtime because `update` takes `SystemContext&`. That wave's systems have already run: legal in-place writes and their command buffers are applied, and that wave's observers have run. Later waves, OneFrame strip, and the frame increment are skipped. A read of another world's relations is still allowed. A write of another world's relations is `cross-world`.
 
 Outside `update()`, structural changes inside `query().each()` or `query().each_chunk()` (including a nested `each`) are deferred until the outermost iteration returns. `count()`, `has`, and `get` during that iteration see the pre-iteration world. Playback runs every recorded command. The first command that fails sets `last_status()` to that status and `last_error()` to its enumerator name (`"InvalidEntity"`). `destroy` then `add` on the same entity both return `Ok` inside `each`; after the flush the entity is dead, the add did not stick, and `last_status()` is `InvalidEntity`.
 
@@ -119,13 +121,13 @@ ecs_generate_registration(
 )
 ```
 
-The generated file defines `void ecs_register_all(ecs::World&)`. Components first, then systems; each group sorted by type name. Call it once, then `build()` / `update(dt)`.
+The generated file defines `void ecs_register_all(ecs::World&)`. Components first, then relations, then messages, then systems; each group sorted by type name. Call it once, then `build()` / `update(dt)`.
 
 CLI: `ecs_codegen --input a.hpp --input b.hpp --output register_all.cpp`. Duplicate input **basenames** fail. Same inputs → byte-identical LF output.
 
 Declare `ecs_register_all` in the calling translation unit (the generated file has the definition). Tests inside this repo may keep explicit `world.register_*`.
 
-## Observers and OneFrame
+## Observers, OneFrame, and messages
 
 ```cpp
 world.observer<ecs::OnAdded<Health>>([](ecs::Entity e, const Health& h) { /* */ });
@@ -137,6 +139,7 @@ world.observer<ecs::OnRemoved<Health>>(...);
 - `OnModified`: after the producing wave. Add is `OnAdded` only. Mutable `T&` from `each` / `get_mut` / `set` marks modified; merely matching a write query does not.
 - Lambda observers run in `observer()` call order (part of the API sequence). Must not register systems. Structural commands they enqueue are deferred.
 - **OneFrame**: visible after the adding wave in this `update()`, including Late. Stripped after all Late systems and observers, before `frame++`, by moving whole archetype row ranges (not one entity at a time). `OnRemoved` fires in component-id order, then entity order. Adding OneFrame during cleanup is illegal (`Internal` on that call). A failed strip is `update()`'s status. `Changed` / `Added` marks on columns that survive the strip move with those columns.
+- **Messages**: `emit` during a system goes to that system's pending lane and becomes readable after the wave, in `SystemId` order. A system does not see its own pending emits. Messages clear after the OneFrame strip on a successful `update()`, before `frame++`. `emit` during that cleanup is `Internal`. Use messages for bursts that should not move archetypes; use OneFrame when the event belongs on an entity.
 
 ```cpp
 ecs::Result<ecs::ObserverId> id =
@@ -164,7 +167,7 @@ world.query<Position, const Velocity>().each_chunk(
 
 `create_n(count, out)` and `create_n(count, out, values...)` insert `count` entities into one archetype and write the ids to the caller array. `count == 0` is `Ok`. A pack requires `build()` and `Writes` for each type. The call is all or nothing. Inside `update` it is one command.
 
-`reset()` drops rows, pairs, prefabs, and singleton values. It keeps component, system, observer, and relation registrations, enabled flags, and the baked schedule. Live entity and prefab ids are retired by bumping their generation, so a pre-reset handle stays dead after later creates. The world stays usable without `register` or `build`. `state_hash()` matches a freshly built world. `frame()` returns to 0. During `update`, `query().each`, a component observer drain (direct or recorded), a relation observer drain (direct or recorded), or OneFrame strip it returns `AccessConflict` and drops nothing.
+`reset()` drops rows, pairs, prefabs, singleton values, and queued messages. It keeps component, system, observer, relation, and message registrations, enabled flags, and the baked schedule. Live entity and prefab ids are retired by bumping their generation, so a pre-reset handle stays dead after later creates. The world stays usable without `register` or `build`. `state_hash()` matches a freshly built world. `frame()` returns to 0. During `update`, `query().each`, a component observer drain (direct or recorded), a relation observer drain (direct or recorded), or OneFrame strip it returns `AccessConflict` and drops nothing.
 
 `each_chunk` is the same query as `each`, one call per contiguous matching run (one non-empty chunk when the query has no `Changed` or `Added` term). The first argument is the row count. Each later argument is a `ColumnSpan` for a non-exclude term. `data()`, `size()`, and `stride()` are the column pointer, the row count, and the stored element size. An empty component has `stride()` 0 and `data()` equal to `get` for that tag. A mutable span marks `Changed` for every row in the run; a `ColumnSpan<const T>` does not. Access checks match `each`. A `ColumnSpan` and its `data()` / `operator[]` are valid only until `each_chunk` returns.
 
@@ -212,7 +215,7 @@ Same public API call sequence, same registered names, same `WorldConfig` except 
 
 - Patch the framework: `friend` types, `#define` that changes headers, include `src/` / detail, public `using` of detail types.
 - Static-init registration as the only path (translation-unit order is not a determinism boundary).
-- Write a component, or read or write a relation, that the system did not declare in `Reads` / `Writes`.
+- Write a component, read or write a relation, or emit or read a message, that the system did not declare in `Reads` / `Writes`.
 - Depend on execution order inside a parallel wave — siblings do not observe each other's writes. Use `DependsOn` or a later phase.
 - Extra phases, non-trivial components, production third-party libraries, header-only use, a shared library as the only ship form.
 

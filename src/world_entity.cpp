@@ -579,6 +579,32 @@ namespace ecs
                 });
         }
 
+        if (impl_->messages_ != nullptr)
+        {
+            struct Feed
+            {
+                std::uint64_t* hash = nullptr;
+            };
+            Feed feed{&hash};
+            impl_->messages_->visit(
+                &feed,
+                [](void* user,
+                   std::uint16_t id,
+                   const void* bytes,
+                   std::uint32_t size,
+                   std::uint32_t count)
+                {
+                    auto* state = static_cast<Feed*>(user);
+                    fnv1a_feed(*state->hash, &id, sizeof(id));
+                    fnv1a_feed(*state->hash, &count, sizeof(count));
+
+                    if (bytes != nullptr && size != 0 && count != 0)
+                    {
+                        fnv1a_feed(*state->hash, bytes, static_cast<std::size_t>(size) * count);
+                    }
+                });
+        }
+
         return hash;
     }
 
@@ -1151,6 +1177,11 @@ namespace ecs
         if (impl_->relations_ != nullptr)
         {
             impl_->relations_->clear_pairs();
+        }
+
+        if (impl_->messages_ != nullptr)
+        {
+            impl_->messages_->clear_all();
         }
 
         if (impl_->prefabs_ != nullptr)

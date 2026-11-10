@@ -62,6 +62,15 @@ namespace ecs
         template <typename T, typename... Rest>
         EStatus create_n(std::uint32_t count, Entity* out, const T& first, const Rest&... rest);
 
+        template <typename T>
+        EStatus emit(const T& value = {});
+
+        template <typename T>
+        [[nodiscard]] std::uint32_t message_count() const;
+
+        template <typename T, typename Fn>
+        void each_message(Fn&& fn) const;
+
         template <typename Fn>
         void each(Fn&& fn)
         {

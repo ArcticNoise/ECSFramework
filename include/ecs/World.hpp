@@ -13,6 +13,7 @@
 #include <ecs/Entity.hpp>
 #include <ecs/EntityIndex.hpp>
 #include <ecs/FrameIndex.hpp>
+#include <ecs/MessageTraits.hpp>
 #include <ecs/ObserverId.hpp>
 #include <ecs/OnAdded.hpp>
 #include <ecs/OnModified.hpp>
@@ -39,6 +40,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <span>
@@ -508,6 +510,50 @@ namespace ecs
         }
 
         template <typename T>
+        EStatus register_message()
+        {
+            static_assert(std::is_trivially_copyable_v<T>);
+            static_assert(std::is_trivially_destructible_v<T>);
+            return register_message_impl(component_type_key<T>(),
+                                         MessageTraits<T>::name(),
+                                         static_cast<std::uint32_t>(sizeof(T)),
+                                         static_cast<std::uint32_t>(alignof(T)));
+        }
+
+        template <typename T>
+        EStatus emit(const T& value = {})
+        {
+            return emit_impl(component_type_key<T>(),
+                             &value,
+                             static_cast<std::uint32_t>(sizeof(T)));
+        }
+
+        template <typename T>
+        [[nodiscard]] std::uint32_t message_count() const
+        {
+            return message_count_impl(component_type_key<T>());
+        }
+
+        template <typename T, typename Fn>
+        void each_message(Fn&& fn) const
+        {
+            each_message_impl(component_type_key<T>(),
+                              &fn,
+                              [](void* user, const void* bytes)
+                              {
+                                  T value{};
+
+                                  if (bytes != nullptr)
+                                  {
+                                      std::memcpy(&value, bytes, sizeof(T));
+                                  }
+
+                                  (*static_cast<std::remove_reference_t<Fn>*>(user))(
+                                      static_cast<const T&>(value));
+                              });
+        }
+
+        template <typename T>
         EStatus set_system_enabled(bool enabled)
         {
             return set_system_enabled_impl(system_type_key<T>(), enabled);
@@ -895,6 +941,15 @@ namespace ecs
                                        const char* name,
                                        ERelationCleanup cleanup,
                                        ERelationFlags flags);
+        EStatus register_message_impl(const void* type_key,
+                                      const char* name,
+                                      std::uint32_t size,
+                                      std::uint32_t align);
+        EStatus emit_impl(const void* type_key, const void* bytes, std::uint32_t size);
+        [[nodiscard]] std::uint32_t message_count_impl(const void* type_key) const;
+        void each_message_impl(const void* type_key,
+                               void* user,
+                               void (*fn)(void*, const void*)) const;
         EStatus add_relation_impl(const void* type_key, Entity source, Entity target);
         EStatus remove_relation_impl(const void* type_key, Entity source, Entity target);
         [[nodiscard]] bool has_relation_impl(const void* type_key,
@@ -2088,5 +2143,38 @@ namespace ecs
         }
 
         return world_->create_n<T, Rest...>(count, out, first, rest...);
+    }
+
+    template <typename T>
+    EStatus SystemContext::emit(const T& value)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->emit<T>(value);
+    }
+
+    template <typename T>
+    std::uint32_t SystemContext::message_count() const
+    {
+        if (world_ == nullptr)
+        {
+            return 0;
+        }
+
+        return world_->message_count<T>();
+    }
+
+    template <typename T, typename Fn>
+    void SystemContext::each_message(Fn&& fn) const
+    {
+        if (world_ == nullptr)
+        {
+            return;
+        }
+
+        world_->each_message<T>(std::forward<Fn>(fn));
     }
 } // namespace ecs

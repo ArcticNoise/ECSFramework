@@ -17,6 +17,8 @@ namespace ecs::detail
     using AccessId = std::uint32_t;
     inline constexpr AccessId kRelationAccessBase =
         static_cast<AccessId>(std::numeric_limits<ComponentTypeId>::max()) + 1;
+    inline constexpr AccessId kMessageAccessBase =
+        kRelationAccessBase + static_cast<AccessId>(std::numeric_limits<std::uint16_t>::max()) + 1;
 
     inline AccessId component_access_id(ComponentTypeId id)
     {
@@ -26,6 +28,16 @@ namespace ecs::detail
     inline AccessId relation_access_id(std::uint16_t id)
     {
         return kRelationAccessBase + static_cast<AccessId>(id);
+    }
+
+    inline AccessId message_access_id(std::uint16_t id)
+    {
+        return kMessageAccessBase + static_cast<AccessId>(id);
+    }
+
+    [[nodiscard]] inline bool is_message_access(AccessId id)
+    {
+        return id >= kMessageAccessBase;
     }
 
     struct ScheduleEntry
@@ -51,7 +63,8 @@ namespace ecs::detail
         EStatus bake(std::vector<ScheduleEntry> entries,
                      bool strict_unspecified_conflicts = false,
                      const std::vector<const char*>& component_names = {},
-                     const std::vector<const char*>& relation_names = {});
+                     const std::vector<const char*>& relation_names = {},
+                     const std::vector<const char*>& message_names = {});
         [[nodiscard]] const std::vector<ScheduleEntry>& order() const
         {
             return order_;

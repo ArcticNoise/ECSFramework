@@ -4,6 +4,7 @@
 #include "command_buffer.hpp"
 #include "component_registry.hpp"
 #include "entity_pool.hpp"
+#include "message_store.hpp"
 #include "prefab_store.hpp"
 #include "relation_store.hpp"
 #include "scheduler.hpp"
@@ -349,6 +350,7 @@ namespace ecs
         struct SystemJob
         {
             World* world = nullptr;
+            std::size_t system_index = 0;
             void (*update)(void*, SystemContext&) = nullptr;
             void* instance = nullptr;
             Commands* commands = nullptr;
@@ -371,6 +373,7 @@ namespace ecs
 
         struct ThreadFrame
         {
+            std::size_t system_index = 0;
             Commands* commands = nullptr;
             std::vector<ModifiedMark>* modified = nullptr;
             const ComponentTypeId* excludes = nullptr;
@@ -1043,6 +1046,7 @@ namespace ecs
         bool hold_relation_observers_ = false;
         std::uint32_t relation_fired_ = 0;
         std::unique_ptr<detail::RelationStore> relations_;
+        std::unique_ptr<detail::MessageStore> messages_;
         std::unique_ptr<detail::PrefabStore> prefabs_;
 
         struct SerializerEntry
