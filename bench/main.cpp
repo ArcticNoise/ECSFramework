@@ -128,6 +128,7 @@ namespace
     };
 
     ecs::World* g_query = nullptr;
+    ecs::World* g_column = nullptr;
     ecs::World* g_structural = nullptr;
     std::vector<ecs::Entity>* g_structural_entities = nullptr;
     ecs::World* g_span = nullptr;
@@ -158,6 +159,23 @@ namespace
                 position.x += velocity.x;
                 position.y += velocity.y;
                 position.z += static_cast<float>(health.value & 1);
+            });
+    }
+
+    void run_column_span()
+    {
+        g_column->query<BenchPosition, const BenchVelocity, const BenchHealth>().each_chunk(
+            [](std::uint32_t count,
+               ecs::ColumnSpan<BenchPosition> position,
+               ecs::ColumnSpan<const BenchVelocity> velocity,
+               ecs::ColumnSpan<const BenchHealth> health)
+            {
+                for (std::uint32_t i = 0; i < count; ++i)
+                {
+                    position[i].x += velocity[i].x;
+                    position[i].y += velocity[i].y;
+                    position[i].z += static_cast<float>(health[i].value & 1);
+                }
             });
     }
 
@@ -252,6 +270,22 @@ namespace
         }
 
         g_query = &query;
+
+        static ecs::World column = make_world();
+        static_cast<void>(column.register_component<BenchPosition>());
+        static_cast<void>(column.register_component<BenchVelocity>());
+        static_cast<void>(column.register_component<BenchHealth>());
+        static_cast<void>(column.build());
+
+        for (int i = 0; i < kQueryEntities; ++i)
+        {
+            const ecs::Entity entity = column.create();
+            static_cast<void>(column.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
+            static_cast<void>(column.add<BenchVelocity>(entity, {0.5f, 0.25f, 0.125f}));
+            static_cast<void>(column.add<BenchHealth>(entity, {i}));
+        }
+
+        g_column = &column;
 
         static ecs::World structural = make_world();
         static_cast<void>(structural.register_component<BenchPosition>());
@@ -575,6 +609,7 @@ int main()
     setup();
     const Case cases[] = {
         {"query_1m", &prepare_query, &run_query},
+        {"column_span_1m", &prepare_query, &run_column_span},
         {"structural_100k", &prepare_structural, &run_structural},
         {"span_batch_100k", &prepare_span, &run_span_batch},
         {"span_singles_100k", &prepare_span, &run_span_singles},

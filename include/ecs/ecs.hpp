@@ -2,6 +2,7 @@
 
 #include <ecs/Added.hpp>
 #include <ecs/Changed.hpp>
+#include <ecs/ColumnSpan.hpp>
 #include <ecs/CommandSink.hpp>
 #include <ecs/ComponentSerializer.hpp>
 #include <ecs/ComponentTraits.hpp>

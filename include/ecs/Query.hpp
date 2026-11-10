@@ -19,6 +19,9 @@ namespace ecs
         template <typename Fn>
         void each(Fn&& fn) const;
 
+        template <typename Fn>
+        void each_chunk(Fn&& fn) const;
+
         [[nodiscard]] std::size_t count() const;
 
     private:

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ecs/ColumnSpan.hpp>
 #include <ecs/ComponentSerializer.hpp>
 #include <ecs/ComponentTraits.hpp>
 #include <ecs/ComponentTypeId.hpp>
@@ -348,6 +349,9 @@ namespace ecs
 
         template <typename... Cs, typename Fn>
         void query_each(Fn&& fn);
+
+        template <typename... Cs, typename Fn>
+        void query_each_chunk(Fn&& fn);
 
         template <typename Event, typename Fn>
         Result<ObserverId> observer(Fn&& fn)
@@ -766,6 +770,20 @@ namespace ecs
                              std::size_t index,
                              bool track,
                              Acc&&... acc);
+
+        template <typename Term, typename... Rest, typename Fn, typename... Acc>
+        void query_apply_spans(Fn&& fn,
+                               void* const* bases,
+                               const ComponentTypeId* types,
+                               const Entity* entities,
+                               std::uint32_t begin,
+                               std::uint32_t count,
+                               std::size_t index,
+                               bool track,
+                               Acc&&... acc);
+
+        template <typename... Cs, typename Fn>
+        void query_visit_runs(Fn&& on_run);
 
         EStatus observer_impl(EObserverKind kind,
                               const void* type_key,
@@ -1316,7 +1334,7 @@ namespace ecs
     }
 
     template <typename... Cs, typename Fn>
-    void World::query_each(Fn&& fn)
+    void World::query_visit_runs(Fn&& on_run)
     {
         constexpr std::size_t kPack = sizeof...(Cs);
         ComponentTypeId writes[kPack + 1]{};
@@ -1473,23 +1491,7 @@ namespace ecs
                             continue;
                         }
 
-                        for (std::uint32_t local = 0; local < nrows; ++local)
-                        {
-                            if constexpr (kPack == 0)
-                            {
-                                invoke_each(std::forward<Fn>(fn), entities[local]);
-                            }
-                            else
-                            {
-                                query_apply_row<Cs...>(std::forward<Fn>(fn),
-                                                       entities[local],
-                                                       bases,
-                                                       term_types,
-                                                       local,
-                                                       0,
-                                                       track);
-                            }
-                        }
+                        on_run(bases, term_types, entities, 0, nrows, track);
                     }
                 }
                 else
@@ -1537,6 +1539,9 @@ namespace ecs
                             continue;
                         }
 
+                        std::uint32_t run_begin = 0;
+                        std::uint32_t run_count = 0;
+
                         for (std::uint32_t local = 0; local < nrows; ++local)
                         {
                             bool keep = true;
@@ -1554,44 +1559,197 @@ namespace ecs
                                 }
                             }
 
-                            if (!keep)
+                            if (keep)
                             {
-                                continue;
-                            }
-
-                            for (std::size_t i = 0; i < nadded; ++i)
-                            {
-                                if (!query_row_marked(archetype, chunk, added_cols[i], local, true))
+                                for (std::size_t i = 0; i < nadded; ++i)
                                 {
-                                    keep = false;
-                                    break;
+                                    if (!query_row_marked(archetype,
+                                                          chunk,
+                                                          added_cols[i],
+                                                          local,
+                                                          true))
+                                    {
+                                        keep = false;
+                                        break;
+                                    }
                                 }
                             }
 
                             if (!keep)
                             {
+                                if (run_count != 0)
+                                {
+                                    on_run(bases, term_types, entities, run_begin, run_count, true);
+                                    run_count = 0;
+                                }
+
                                 continue;
                             }
 
-                            if constexpr (kPack == 0)
+                            if (run_count == 0)
                             {
-                                invoke_each(std::forward<Fn>(fn), entities[local]);
+                                run_begin = local;
                             }
-                            else
-                            {
-                                query_apply_row<Cs...>(std::forward<Fn>(fn),
-                                                       entities[local],
-                                                       bases,
-                                                       term_types,
-                                                       local,
-                                                       0,
-                                                       true);
-                            }
+
+                            ++run_count;
+                        }
+
+                        if (run_count != 0)
+                        {
+                            on_run(bases, term_types, entities, run_begin, run_count, true);
                         }
                     }
                 }
             });
         end_query_iteration(began);
+    }
+
+    template <typename Term, typename... Rest, typename Fn, typename... Acc>
+    void World::query_apply_spans(Fn&& fn,
+                                  void* const* bases,
+                                  const ComponentTypeId* types,
+                                  const Entity* entities,
+                                  std::uint32_t begin,
+                                  std::uint32_t count,
+                                  std::size_t index,
+                                  bool track,
+                                  Acc&&... acc)
+    {
+        using Traits = QueryTerm<Term>;
+
+        if constexpr (Traits::is_exclude)
+        {
+            if constexpr (sizeof...(Rest) == 0)
+            {
+                fn(count, std::forward<Acc>(acc)...);
+            }
+            else
+            {
+                query_apply_spans<Rest...>(std::forward<Fn>(fn),
+                                           bases,
+                                           types,
+                                           entities,
+                                           begin,
+                                           count,
+                                           index + 1,
+                                           track,
+                                           std::forward<Acc>(acc)...);
+            }
+        }
+        else
+        {
+            using C = typename Traits::component;
+            using View = std::conditional_t<Traits::is_const, const C, C>;
+
+            if constexpr (!Traits::is_const)
+            {
+                if (track && bases[index] != nullptr)
+                {
+                    for (std::uint32_t row = 0; row < count; ++row)
+                    {
+                        mark_modified(entities[begin + row], types[index]);
+                    }
+                }
+            }
+
+            ColumnSpan<View> span{};
+
+            if constexpr (std::is_empty_v<C>)
+            {
+                if (bases[index] != nullptr)
+                {
+                    span = ColumnSpan<View>{&shared_empty<C>(), count, 0u};
+                }
+            }
+            else if (bases[index] == nullptr)
+            {
+                span = ColumnSpan<View>{nullptr, 0u, component_stored_size<C>()};
+            }
+            else
+            {
+                span = ColumnSpan<View>{static_cast<C*>(bases[index]) + begin,
+                                        count,
+                                        component_stored_size<C>()};
+            }
+
+            if constexpr (sizeof...(Rest) == 0)
+            {
+                fn(count, std::forward<Acc>(acc)..., span);
+            }
+            else
+            {
+                query_apply_spans<Rest...>(std::forward<Fn>(fn),
+                                           bases,
+                                           types,
+                                           entities,
+                                           begin,
+                                           count,
+                                           index + 1,
+                                           track,
+                                           std::forward<Acc>(acc)...,
+                                           span);
+            }
+        }
+    }
+
+    template <typename... Cs, typename Fn>
+    void World::query_each(Fn&& fn)
+    {
+        query_visit_runs<Cs...>(
+            [&](void* const* bases,
+                const ComponentTypeId* types,
+                const Entity* entities,
+                std::uint32_t begin,
+                std::uint32_t count,
+                bool track)
+            {
+                for (std::uint32_t local = begin; local < begin + count; ++local)
+                {
+                    if constexpr (sizeof...(Cs) == 0)
+                    {
+                        invoke_each(std::forward<Fn>(fn), entities[local]);
+                    }
+                    else
+                    {
+                        query_apply_row<Cs...>(std::forward<Fn>(fn),
+                                               entities[local],
+                                               bases,
+                                               types,
+                                               local,
+                                               0,
+                                               track);
+                    }
+                }
+            });
+    }
+
+    template <typename... Cs, typename Fn>
+    void World::query_each_chunk(Fn&& fn)
+    {
+        query_visit_runs<Cs...>(
+            [&](void* const* bases,
+                const ComponentTypeId* types,
+                const Entity* entities,
+                std::uint32_t begin,
+                std::uint32_t count,
+                bool track)
+            {
+                if constexpr (sizeof...(Cs) == 0)
+                {
+                    fn(count);
+                }
+                else
+                {
+                    query_apply_spans<Cs...>(std::forward<Fn>(fn),
+                                             bases,
+                                             types,
+                                             entities,
+                                             begin,
+                                             count,
+                                             0,
+                                             track);
+                }
+            });
     }
 
     template <typename... Cs>
@@ -1607,6 +1765,16 @@ namespace ecs
         if (world_ != nullptr)
         {
             world_->template query_each<Cs...>(std::forward<Fn>(fn));
+        }
+    }
+
+    template <typename... Cs>
+    template <typename Fn>
+    void Query<Cs...>::each_chunk(Fn&& fn) const
+    {
+        if (world_ != nullptr)
+        {
+            world_->template query_each_chunk<Cs...>(std::forward<Fn>(fn));
         }
     }
 
