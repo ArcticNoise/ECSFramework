@@ -108,6 +108,40 @@ namespace ecs
         return EStatus::Ok;
     }
 
+    std::uint32_t World::testing_chunk_capacity(Entity entity) const
+    {
+        entity = resolve_pending(entity);
+
+        if (!impl_->pool_.alive(entity) || entity.index >= impl_->locations_.size())
+        {
+            return 0;
+        }
+
+        return impl_->store_.chunk_capacity(impl_->locations_[entity.index].archetype);
+    }
+
+    std::uint32_t World::testing_row_bytes(Entity entity) const
+    {
+        entity = resolve_pending(entity);
+
+        if (!impl_->pool_.alive(entity) || entity.index >= impl_->locations_.size())
+        {
+            return 0;
+        }
+
+        const Impl::Location& loc = impl_->locations_[entity.index];
+        const std::vector<ComponentTypeId>& signature = impl_->store_.signature(loc.archetype);
+        std::uint32_t bytes = 0;
+
+        for (ComponentTypeId type : signature)
+        {
+            const std::uint32_t index = impl_->store_.component_index(loc.archetype, type);
+            bytes += impl_->store_.component_size(loc.archetype, index);
+        }
+
+        return bytes;
+    }
+
     std::size_t World::relation_slot_capacity(const void* type_key, Entity source) const
     {
         if (impl_->relations_ == nullptr || !impl_->relations_->built() || source.is_null())

@@ -60,6 +60,7 @@ ECS_COMPONENT_EX(Tag, ecs::EComponentFlags::None);
 ```
 
 - Regular: stored on entities (archetype SoA). Singleton: at most one per `World`; use `set_singleton` / `singleton` / `singleton_mut`, never `add<T>(entity)` (`IsSingleton`). OneFrame may combine with Singleton.
+- An empty component (`struct Tag {};`) is a tag. It stays in the archetype signature and stores no per-row bytes, so chunk capacity ignores it. `get`, `get_mut`, `singleton`, `singleton_mut`, and a query term `T` or `const T` all yield one shared empty value of that type. The pointer is null when the tag is absent. `add` and `set` copy nothing. `Exclude`, `Optional`, `Changed`, `Added`, observers, save/load, prefabs, OneFrame, and multi-component packs follow the same presence rule as a sized component.
 - Type identity is the registration **name string**, not `typeid`. Dense ids are assigned at `World::build()` by lexicographic name.
 - Register with codegen or `world.register_component<T>()`. Duplicate names → `DuplicateRegistration`.
 - Do not put domain types into the ECSFramework repo; test fixtures only.

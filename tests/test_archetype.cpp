@@ -127,6 +127,55 @@ TEST(Archetype, SwapRemoveKeepsPackedRows)
     EXPECT_EQ(store.entity_at(id, 1), c);
 }
 
+TEST(Archetype, ZeroSizeColumnDoesNotChangeCapacity)
+{
+    const std::uint32_t chunk_bytes = 16384;
+    ecs::detail::ComponentInfo payload[] = {
+        {0, 12, 4},
+    };
+    ecs::detail::ComponentInfo tagged[] = {
+        {0, 12, 4},
+        {1, 0, 1},
+        {2, 0, 1},
+    };
+    ecs::detail::ComponentInfo tags_only[] = {
+        {1, 0, 1},
+        {2, 0, 1},
+    };
+    ecs::detail::ArchetypeStore bare(chunk_bytes, payload, 1);
+    ecs::detail::ArchetypeStore with_tags(chunk_bytes, tagged, 3);
+    ecs::detail::ArchetypeStore only_tags(chunk_bytes, tags_only, 2);
+    ecs::detail::ArchetypeStore empty(chunk_bytes, nullptr, 0);
+
+    ecs::ComponentTypeId sig_payload[] = {0};
+    ecs::ComponentTypeId sig_tagged[] = {0, 1, 2};
+    ecs::ComponentTypeId sig_tags[] = {1, 2};
+    const auto payload_id = bare.create_or_get(sig_payload, 1);
+    const auto tagged_id = with_tags.create_or_get(sig_tagged, 3);
+    const auto tags_id = only_tags.create_or_get(sig_tags, 2);
+
+    EXPECT_EQ(with_tags.chunk_capacity(tagged_id), bare.chunk_capacity(payload_id));
+    EXPECT_EQ(only_tags.chunk_capacity(tags_id), empty.chunk_capacity(0));
+    EXPECT_NE(with_tags.column(tagged_id, 1), nullptr);
+    EXPECT_EQ(with_tags.column(tagged_id, 1), with_tags.column(tagged_id, 2));
+    EXPECT_NE(with_tags.column(tagged_id, 1), with_tags.column(tagged_id, 0));
+    EXPECT_EQ(with_tags.component_size(tagged_id, with_tags.component_index(tagged_id, 1)), 0u);
+
+    const ecs::Entity first{1, 0};
+    const ecs::Entity second{2, 0};
+    const auto row0 = with_tags.insert(tagged_id, first);
+    const auto row1 = with_tags.insert(tagged_id, second);
+    const auto* a = static_cast<const char*>(with_tags.component_ptr(tagged_id, row0, 0));
+    const auto* b = static_cast<const char*>(with_tags.component_ptr(tagged_id, row1, 0));
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+    EXPECT_EQ(b - a, 12);
+    const void* tag0 = with_tags.component_ptr(tagged_id, row0, 1);
+    const void* tag1 = with_tags.component_ptr(tagged_id, row1, 1);
+    EXPECT_NE(tag0, nullptr);
+    EXPECT_EQ(tag0, tag1);
+}
+
 TEST(Archetype, SoAColumnsAligned16)
 {
     ecs::detail::ComponentInfo infos[] = {

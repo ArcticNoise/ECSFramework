@@ -1466,6 +1466,11 @@ namespace ecs
             return nullptr;
         }
 
+        if (slot.size == 0)
+        {
+            return detail::empty_component_sentinel();
+        }
+
         return slot.data.get();
     }
 
