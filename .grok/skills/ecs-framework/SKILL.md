@@ -139,7 +139,7 @@ world.observer<ecs::OnRemoved<Health>>(...);
 - `OnModified`: after the producing wave. Add is `OnAdded` only. Mutable `T&` from `each` / `get_mut` / `set` marks modified; merely matching a write query does not.
 - Lambda observers run in `observer()` call order (part of the API sequence). Must not register systems. Structural commands they enqueue are deferred.
 - **OneFrame**: visible after the adding wave in this `update()`, including Late. Stripped after all Late systems and observers, before `frame++`, by moving whole archetype row ranges (not one entity at a time). `OnRemoved` fires in component-id order, then entity order. Adding OneFrame during cleanup is illegal (`Internal` on that call). A failed strip is `update()`'s status. `Changed` / `Added` marks on columns that survive the strip move with those columns.
-- **Messages**: `emit` during a system goes to that system's pending lane and becomes readable after the wave, in `SystemId` order. A system does not see its own pending emits. Messages clear after the OneFrame strip on a successful `update()`, before `frame++`. `emit` during that cleanup is `Internal`. Use messages for bursts that should not move archetypes; use OneFrame when the event belongs on an entity.
+- **Messages**: `emit` during a system goes to that system's pending lane and becomes readable after the wave, in `SystemId` order. A system does not see its own pending emits. An emit from an `each_message` callback is not visited by that call. Messages clear after the OneFrame strip on a successful `update()`, before `frame++`. `emit` during that cleanup is `Internal`. Use messages for bursts that should not move archetypes; use OneFrame when the event belongs on an entity.
 
 ```cpp
 ecs::Result<ecs::ObserverId> id =

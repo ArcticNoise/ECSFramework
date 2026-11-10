@@ -277,11 +277,19 @@ namespace ecs::detail
             return;
         }
 
-        const std::byte* data = queue->bytes.data();
+        const std::uint32_t n = queue->count;
+        const std::uint32_t size = queue->size;
 
-        for (std::uint32_t i = 0; i < queue->count; ++i)
+        for (std::uint32_t i = 0; i < n; ++i)
         {
-            fn(user, data + static_cast<std::size_t>(i) * queue->size);
+            const std::byte* data = queue->bytes.data();
+
+            if (data == nullptr && size != 0)
+            {
+                return;
+            }
+
+            fn(user, data + static_cast<std::size_t>(i) * size);
         }
     }
 

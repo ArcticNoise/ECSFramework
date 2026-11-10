@@ -384,6 +384,32 @@ TEST(Messages, CrossWorldEmitIsAccessConflict)
     MsgForeignEmit::other = nullptr;
 }
 
+TEST(Messages, EachMessageDoesNotVisitCallbackEmits)
+{
+    ecs::World world;
+    ASSERT_EQ(world.register_message<MsgHit>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.emit<MsgHit>({1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.emit<MsgHit>({2}), ecs::EStatus::Ok);
+
+    std::vector<int> hits;
+    world.each_message<MsgHit>(
+        [&](const MsgHit& hit)
+        {
+            hits.push_back(hit.damage);
+
+            if (hits.size() == 1)
+            {
+                ASSERT_EQ(world.emit<MsgHit>({10}), ecs::EStatus::Ok);
+            }
+        });
+
+    ASSERT_EQ(hits.size(), 2u);
+    EXPECT_EQ(hits[0], 1);
+    EXPECT_EQ(hits[1], 2);
+    EXPECT_EQ(world.message_count<MsgHit>(), 3u);
+}
+
 TEST(Messages, EmitDuringOneFrameStripIsInternal)
 {
     g_strip_emit = ecs::EStatus::Ok;

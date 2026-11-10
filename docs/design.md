@@ -225,11 +225,11 @@ world.message_count<Hit>();
 
 `T` is trivially copyable and trivially destructible (`static_assert` on the macro and on `register_message<T>`). Type identity is the registration name string. Dense ids are assigned at `build()` by lexicographic name. Duplicate names → `DuplicateRegistration`. `register_message` after the first successful `build()` is `WorldNotBuilt`. `emit` of an unregistered type is `InvalidComponent`. `emit` before `build()` is `WorldNotBuilt`. `each_message` and `message_count` of an unregistered type see nothing.
 
-A system lists the type in `Writes` to emit and in `Reads` or `Writes` to iterate or count. `const T` access is allowed when the type is in `Writes`. An undeclared emit or read is `AccessConflict` and does not change the queue; `last_error()` is `"<SystemName> write <Name>"` or `"<SystemName> read <Name>"`. A running system that emits into another world is `"<SystemName> cross-world"`. A read of another world's messages is allowed when the type is declared.
+A system lists the type in `Writes` to emit and in `Reads` or `Writes` to iterate or count. `const T` access is allowed when the type is in `Writes`. An undeclared emit or read is `AccessConflict` and does not change the queue; `last_error()` is `"<SystemName> write <Name>"` or `"<SystemName> read <Name>"`. A running system that emits into another world is `"<SystemName> cross-world"`. A read of another world's messages is allowed.
 
 Emitters of the same message type do not write-write conflict, so they may share a wave. An emitter conflicts with a reader of that type. The default unspecified-conflict edge is still lower `SystemId` → higher `SystemId`. In strict mode, two emitters of the same type do not fail `build()`; an emitter and a reader without `DependsOn` do.
 
-During `update`, `emit` appends to that system's pending lane. After the wave joins, pending lanes are merged into the committed queue in `SystemId` order, with each system's own emit order preserved. `each_message` and `message_count` see only the committed queue, so a system does not see its own pending emits or a sibling's. An emit outside a system, including from an observer after the wave, appends to the committed queue immediately.
+During `update`, `emit` appends to that system's pending lane. After the wave joins, pending lanes are merged into the committed queue in `SystemId` order, with each system's own emit order preserved. `each_message` and `message_count` see only the committed queue, so a system does not see its own pending emits or a sibling's. An emit outside a system, including from an observer after the wave, appends to the committed queue immediately. `each_message` snapshots the committed count when the call starts and reloads the payload pointer each step, so an emit from the callback is not visited and does not invalidate the walk.
 
 Messages exist until the end of the current successful `update()`: after all Late systems, their observers, and the OneFrame strip, before `frame++`. They then clear. A failed `update()` that skips the strip (for example `AccessConflict`) leaves the committed queue in place. `emit` during OneFrame cleanup is `Internal` and does not enqueue. `reset` drops queued messages and keeps message type registrations. Messages are not part of save/load. `state_hash()` feeds committed payloads after relation pairs, by message id, then emit order. After a successful `update()` or `reset()` the queue is empty, so that extra feed is absent.
 
@@ -770,7 +770,7 @@ Skip steps 3–5 when the frame stops early (`AccessConflict`, or an observer dr
 
 ## Public headers
 
-Each public type has its own header. The file name matches the type name. Enumerations start with `E`. `ecs/ecs.hpp` is the umbrella. `ecs/macros.hpp` holds the `ECS_COMPONENT*` and `ECS_SYSTEM*` macros and is not a type. `system_pack_count_v` lives in `SystemForEachType.hpp` (it is a variable template, not a second type).
+Each public type has its own header. The file name matches the type name. Enumerations start with `E`. `ecs/ecs.hpp` is the umbrella. `ecs/macros.hpp` holds the `ECS_COMPONENT*`, `ECS_SYSTEM*`, and `ECS_MESSAGE` macros and is not a type. `system_pack_count_v` lives in `SystemForEachType.hpp` (it is a variable template, not a second type).
 
 ```
 ecs/ecs.hpp                  umbrella (also ecs::kLibraryName)
