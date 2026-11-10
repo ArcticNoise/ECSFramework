@@ -636,7 +636,9 @@ namespace ecs
             {
                 Impl::SystemRecord& rec = impl_->systems_[entry.index];
                 apply_system_deferred(entry.index);
+                impl_->playback_record_ = &rec;
                 static_cast<void>(play_commands(&rec.commands));
+                impl_->playback_record_ = nullptr;
                 rec.commands.clear();
 
                 for (const ModifiedMark& m : rec.modified)

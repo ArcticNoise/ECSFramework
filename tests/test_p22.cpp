@@ -43,6 +43,12 @@ struct P22Clock
 };
 ECS_COMPONENT_SINGLETON(P22Clock);
 
+struct P22Hit
+{
+    int damage;
+};
+ECS_COMPONENT_ONEFRAME(P22Hit);
+
 struct P22Missing
 {
     int value;
@@ -300,6 +306,62 @@ namespace
         }
     };
 
+    struct P22AddVel
+    {
+        ECS_SYSTEM(P22AddVel, ecs::EPhase::Update);
+        using Writes = ecs::Writes<P22Vel, P22Likes>;
+
+        static ecs::Entity source;
+        static ecs::Entity target;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            static_cast<void>(ctx.add<P22Vel>(source, {1.f, 2.f}));
+            static_cast<void>(ctx.add_relation<P22Likes>(source, target));
+        }
+    };
+
+    struct P22ClonePos
+    {
+        ECS_SYSTEM(P22ClonePos, ecs::EPhase::Update);
+        using Writes = ecs::Writes<P22Pos>;
+
+        static ecs::Entity source;
+        static ecs::Entity result;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            result = ctx.clone(source);
+        }
+    };
+
+    struct P22RecordAdd
+    {
+        ECS_SYSTEM(P22RecordAdd, ecs::EPhase::Update);
+        using Writes = ecs::Writes<P22Pos>;
+
+        static ecs::Entity entity;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            static_cast<void>(ctx.add<P22Pos>(entity, {1.f, 1.f}));
+        }
+    };
+
+    struct P22RecordLink
+    {
+        ECS_SYSTEM(P22RecordLink, ecs::EPhase::Update);
+        using Writes = ecs::Writes<P22Likes>;
+
+        static ecs::Entity source;
+        static ecs::Entity target;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            static_cast<void>(ctx.add_relation<P22Likes>(source, target));
+        }
+    };
+
     struct P22Counter
     {
         ECS_SYSTEM(P22Counter, ecs::EPhase::Update);
@@ -334,6 +396,13 @@ namespace
     ecs::World* P22ResetOther::other = nullptr;
     ecs::EStatus P22ResetOther::status = ecs::EStatus::Ok;
     int P22Counter::runs = 0;
+    ecs::Entity P22AddVel::source{};
+    ecs::Entity P22AddVel::target{};
+    ecs::Entity P22ClonePos::source{};
+    ecs::Entity P22ClonePos::result{};
+    ecs::Entity P22RecordAdd::entity{};
+    ecs::Entity P22RecordLink::source{};
+    ecs::Entity P22RecordLink::target{};
 
     void register_basics(ecs::World& world)
     {
@@ -860,16 +929,16 @@ TEST(WorldReset, MatchesFreshWorldAndStaysUsable)
     EXPECT_EQ(used.register_relation<P22Likes>(), ecs::EStatus::WorldNotBuilt);
 
     const ecs::Entity again = used.create();
-    const ecs::Entity fresh_entity = fresh.create();
-    EXPECT_EQ(again, fresh_entity);
+    EXPECT_FALSE(used.alive(entity));
+    EXPECT_FALSE(used.alive(other));
+    EXPECT_NE(again, entity);
+    EXPECT_TRUE(used.alive(again));
     ASSERT_EQ(used.add<P22Pos>(again, {3.f, 4.f}), ecs::EStatus::Ok);
-    ASSERT_EQ(fresh.add<P22Pos>(fresh_entity, {3.f, 4.f}), ecs::EStatus::Ok);
-    const ecs::Entity liked = used.create();
-    const ecs::Entity fresh_liked = fresh.create();
-    ASSERT_EQ(used.add_relation<P22Likes>(again, liked), ecs::EStatus::Ok);
-    ASSERT_EQ(fresh.add_relation<P22Likes>(fresh_entity, fresh_liked), ecs::EStatus::Ok);
     EXPECT_EQ(observer_hits, 2);
-    EXPECT_EQ(used.state_hash(), fresh.state_hash());
+    const ecs::PrefabId rebuilt = used.create_prefab();
+    EXPECT_NE(rebuilt, prefab);
+    EXPECT_EQ(used.instantiate(prefab), ecs::kNullEntity);
+    EXPECT_EQ(used.last_status(), ecs::EStatus::NotFound);
     P22Counter::runs = 0;
     ASSERT_EQ(used.set_system_enabled<P22Counter>(true), ecs::EStatus::Ok);
     ASSERT_EQ(used.add<P22Score>(again, {1}), ecs::EStatus::Ok);
@@ -936,4 +1005,205 @@ TEST(WorldReset, RejectsUpdateEachAndForeignWorld)
     EXPECT_EQ(P22ResetOther::status, ecs::EStatus::AccessConflict);
     EXPECT_EQ(other.state_hash(), foreign_hash);
     EXPECT_EQ(other.living_count(), 1u);
+}
+
+TEST(WorldReset, RetiresEntityAndPrefabHandles)
+{
+    ecs::WorldConfig cfg = cfg_threads(1);
+    ecs::World fresh(cfg);
+    register_basics(fresh);
+    ASSERT_EQ(fresh.build(), ecs::EStatus::Ok);
+
+    ecs::World world(cfg);
+    register_basics(world);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::Entity live = world.create();
+    const ecs::Entity destroyed = world.create();
+    ASSERT_EQ(world.destroy(destroyed), ecs::EStatus::Ok);
+    const ecs::Entity recycled = world.create();
+    const ecs::Entity later = world.create();
+    EXPECT_NE(recycled, destroyed);
+    const ecs::PrefabId prefab = world.create_prefab();
+    const ecs::Result<ecs::PrefabId> child = world.prefab_add_node(prefab);
+    ASSERT_TRUE(child.has_value());
+    const ecs::PrefabId dropped = world.create_prefab();
+    ASSERT_EQ(world.destroy_prefab(dropped), ecs::EStatus::Ok);
+    const ecs::PrefabId recycled_prefab = world.create_prefab();
+    EXPECT_NE(recycled_prefab, dropped);
+
+    ASSERT_EQ(world.reset(), ecs::EStatus::Ok);
+    EXPECT_EQ(world.state_hash(), fresh.state_hash());
+    EXPECT_FALSE(world.alive(live));
+    EXPECT_FALSE(world.alive(destroyed));
+    EXPECT_FALSE(world.alive(recycled));
+    EXPECT_FALSE(world.alive(later));
+    EXPECT_EQ(world.instantiate(prefab), ecs::kNullEntity);
+    EXPECT_EQ(world.last_status(), ecs::EStatus::NotFound);
+    EXPECT_EQ(world.instantiate(child.value()), ecs::kNullEntity);
+    EXPECT_EQ(world.instantiate(dropped), ecs::kNullEntity);
+    EXPECT_EQ(world.instantiate(recycled_prefab), ecs::kNullEntity);
+
+    const ecs::Entity created = world.create();
+    const ecs::Entity created_again = world.create();
+    EXPECT_TRUE(world.alive(created));
+    EXPECT_TRUE(world.alive(created_again));
+    EXPECT_FALSE(world.alive(live));
+    EXPECT_FALSE(world.alive(destroyed));
+    EXPECT_FALSE(world.alive(recycled));
+    EXPECT_FALSE(world.alive(later));
+    EXPECT_NE(created, live);
+    EXPECT_NE(created, destroyed);
+    EXPECT_NE(created, recycled);
+    EXPECT_NE(created_again, later);
+
+    const ecs::PrefabId next = world.create_prefab();
+    EXPECT_FALSE(next.is_null());
+    EXPECT_NE(next, prefab);
+    EXPECT_NE(next, child.value());
+    EXPECT_NE(next, dropped);
+    EXPECT_NE(next, recycled_prefab);
+    EXPECT_EQ(world.instantiate(prefab), ecs::kNullEntity);
+    EXPECT_EQ(world.instantiate(dropped), ecs::kNullEntity);
+    EXPECT_EQ(world.instantiate(recycled_prefab), ecs::kNullEntity);
+    EXPECT_FALSE(world.instantiate(next).is_null());
+}
+
+TEST(WorldReset, ObserversCannotReset)
+{
+    ecs::World world = make_built();
+    ecs::EStatus added = ecs::EStatus::Ok;
+    ecs::EStatus removed = ecs::EStatus::Ok;
+    ecs::EStatus linked = ecs::EStatus::Ok;
+    ecs::EStatus unlinked = ecs::EStatus::Ok;
+    ASSERT_TRUE(world
+                    .observer<ecs::OnAdded<P22Pos>>(
+                        [&](ecs::Entity, const P22Pos&)
+                        {
+                            added = world.reset();
+                        })
+                    .has_value());
+    ASSERT_TRUE(world
+                    .observer<ecs::OnRemoved<P22Pos>>(
+                        [&](ecs::Entity, const P22Pos&)
+                        {
+                            removed = world.reset();
+                        })
+                    .has_value());
+    ASSERT_TRUE(world
+                    .observer<ecs::OnRelationAdded<P22Likes>>(
+                        [&](ecs::Entity, ecs::Entity)
+                        {
+                            linked = world.reset();
+                        })
+                    .has_value());
+    ASSERT_TRUE(world
+                    .observer<ecs::OnRelationRemoved<P22Likes>>(
+                        [&](ecs::Entity, ecs::Entity)
+                        {
+                            unlinked = world.reset();
+                        })
+                    .has_value());
+    const ecs::Entity entity = world.create();
+    const ecs::Entity other = world.create();
+    ASSERT_EQ(world.add<P22Pos>(entity, {1.f, 2.f}), ecs::EStatus::Ok);
+    EXPECT_EQ(added, ecs::EStatus::AccessConflict);
+    EXPECT_TRUE(world.has<P22Pos>(entity));
+    EXPECT_EQ(world.living_count(), 2u);
+    ASSERT_EQ(world.add_relation<P22Likes>(entity, other), ecs::EStatus::Ok);
+    EXPECT_EQ(linked, ecs::EStatus::AccessConflict);
+    EXPECT_TRUE(world.has_relation<P22Likes>(entity, other));
+    ASSERT_EQ(world.remove_relation<P22Likes>(entity, other), ecs::EStatus::Ok);
+    EXPECT_EQ(unlinked, ecs::EStatus::AccessConflict);
+    EXPECT_FALSE(world.has_relation<P22Likes>(entity, other));
+    EXPECT_TRUE(world.alive(entity));
+    ASSERT_EQ(world.remove<P22Pos>(entity), ecs::EStatus::Ok);
+    EXPECT_EQ(removed, ecs::EStatus::AccessConflict);
+    EXPECT_FALSE(world.has<P22Pos>(entity));
+    EXPECT_TRUE(world.alive(entity));
+
+    ecs::World recorded(cfg_threads(1));
+    register_basics(recorded);
+    ASSERT_EQ(recorded.register_component<P22Hit>(), ecs::EStatus::Ok);
+    ASSERT_EQ(recorded.register_system<P22RecordAdd>(), ecs::EStatus::Ok);
+    ASSERT_EQ(recorded.register_system<P22RecordLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(recorded.build(), ecs::EStatus::Ok);
+    ecs::EStatus recorded_add = ecs::EStatus::Ok;
+    ecs::EStatus recorded_link = ecs::EStatus::Ok;
+    ecs::EStatus stripped = ecs::EStatus::Ok;
+    ASSERT_TRUE(recorded
+                    .observer<ecs::OnAdded<P22Pos>>(
+                        [&](ecs::Entity, const P22Pos&)
+                        {
+                            recorded_add = recorded.reset();
+                        })
+                    .has_value());
+    ASSERT_TRUE(recorded
+                    .observer<ecs::OnRelationAdded<P22Likes>>(
+                        [&](ecs::Entity, ecs::Entity)
+                        {
+                            recorded_link = recorded.reset();
+                        })
+                    .has_value());
+    ASSERT_TRUE(recorded
+                    .observer<ecs::OnRemoved<P22Hit>>(
+                        [&](ecs::Entity, const P22Hit&)
+                        {
+                            stripped = recorded.reset();
+                        })
+                    .has_value());
+    P22RecordAdd::entity = recorded.create();
+    P22RecordLink::source = P22RecordAdd::entity;
+    P22RecordLink::target = recorded.create();
+    ASSERT_EQ(recorded.add<P22Hit>(P22RecordAdd::entity, {4}), ecs::EStatus::Ok);
+    ASSERT_EQ(recorded.update(0.1f), ecs::EStatus::Ok);
+    EXPECT_EQ(recorded_add, ecs::EStatus::AccessConflict);
+    EXPECT_EQ(recorded_link, ecs::EStatus::AccessConflict);
+    EXPECT_EQ(stripped, ecs::EStatus::AccessConflict);
+    EXPECT_TRUE(recorded.alive(P22RecordAdd::entity));
+    EXPECT_TRUE(recorded.has<P22Pos>(P22RecordAdd::entity));
+    EXPECT_FALSE(recorded.has<P22Hit>(P22RecordAdd::entity));
+    EXPECT_TRUE(recorded.has_relation<P22Likes>(P22RecordLink::source, P22RecordLink::target));
+    EXPECT_EQ(recorded.frame(), 1u);
+}
+
+TEST(BulkCreate, HugeCountDoesNotWrap)
+{
+    ecs::WorldConfig cfg = cfg_threads(1);
+    cfg.max_entities = 8;
+    ecs::World world(cfg);
+    ASSERT_EQ(world.register_component<P22Pos>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::Entity first = world.create();
+    ecs::Entity slot{99, 7};
+    EXPECT_EQ(world.create_n(0xffffffffu, &slot), ecs::EStatus::CapacityExceeded);
+    EXPECT_EQ(world.create_n(0xffffffffu, &slot, P22Pos{1.f, 0.f}), ecs::EStatus::CapacityExceeded);
+    EXPECT_EQ(slot.index, 99u);
+    EXPECT_EQ(slot.generation, 7u);
+    EXPECT_EQ(world.living_count(), 1u);
+    EXPECT_TRUE(world.alive(first));
+}
+
+TEST(CloneEntity, PlaybackRejectsUndeclaredComponents)
+{
+    ecs::World world(cfg_threads(1));
+    ASSERT_EQ(world.register_component<P22Pos>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<P22Vel>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_relation<P22Likes>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<P22AddVel>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<P22ClonePos>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    P22AddVel::source = world.create();
+    P22AddVel::target = world.create();
+    P22ClonePos::source = P22AddVel::source;
+    P22ClonePos::result = ecs::kNullEntity;
+    ASSERT_EQ(world.add<P22Pos>(P22ClonePos::source, {4.f, 5.f}), ecs::EStatus::Ok);
+    EXPECT_EQ(world.update(0.2f), ecs::EStatus::AccessConflict);
+    EXPECT_EQ(world.last_status(), ecs::EStatus::AccessConflict);
+    EXPECT_NE(std::string(world.last_error()).find("P22ClonePos write P22Vel"), std::string::npos);
+    EXPECT_FALSE(world.alive(P22ClonePos::result));
+    EXPECT_EQ(world.living_count(), 2u);
+    EXPECT_TRUE(world.has<P22Vel>(P22AddVel::source));
+    EXPECT_TRUE(world.has_relation<P22Likes>(P22AddVel::source, P22AddVel::target));
+    EXPECT_TRUE(world.has<P22Pos>(P22AddVel::source));
+    EXPECT_EQ(world.frame(), 0u);
 }

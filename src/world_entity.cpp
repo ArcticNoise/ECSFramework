@@ -697,7 +697,7 @@ namespace ecs
         const EntityIndex cap =
             impl_->config_.max_entities < 1 ? 0 : impl_->config_.max_entities - 1;
 
-        if (impl_->pool_.living_count() + count > cap)
+        if (count > cap || impl_->pool_.living_count() > cap - count)
         {
             return EStatus::CapacityExceeded;
         }
@@ -956,6 +956,70 @@ namespace ecs
             return kNullEntity;
         }
 
+        if (Impl::SystemRecord* record = impl_->playback_record_)
+        {
+            const Impl::Location src = impl_->locations_[source.index];
+            const std::vector<ComponentTypeId>& signature = impl_->store_.signature(src.archetype);
+            auto allowed = [&](const void* key)
+            {
+                for (const void* write : record->write_keys)
+                {
+                    if (write == key)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            };
+            auto reject = [&](const char* name)
+            {
+                status = EStatus::AccessConflict;
+
+                if (record->access_status == EStatus::Ok)
+                {
+                    record->access_status = EStatus::AccessConflict;
+                    const char* system_name = record->name != nullptr ? record->name : "system";
+                    const char* component_name =
+                        name != nullptr && name[0] != '\0' ? name : "component";
+                    record->access_error = std::string(system_name) + " write " + component_name;
+                }
+            };
+
+            for (ComponentTypeId type : signature)
+            {
+                const void* key = impl_->components_.key_at(type);
+
+                if (!allowed(key))
+                {
+                    reject(impl_->components_.name_at(type));
+                    return kNullEntity;
+                }
+            }
+
+            if (impl_->relations_ != nullptr)
+            {
+                const std::uint16_t relations = impl_->relations_->type_count();
+
+                for (std::uint16_t id = 0; id < relations; ++id)
+                {
+                    std::vector<Entity> targets;
+                    impl_->relations_->each_from(id, source, &targets, note_target);
+
+                    if (targets.empty())
+                    {
+                        continue;
+                    }
+
+                    if (!allowed(impl_->relations_->key_at(id)))
+                    {
+                        reject(impl_->relations_->name_at(id));
+                        return kNullEntity;
+                    }
+                }
+            }
+        }
+
         const Entity created = impl_->pool_.create();
 
         if (created.is_null())
@@ -1063,7 +1127,8 @@ namespace ecs
         }
 
         if (impl_->in_update_ || impl_->query_depth_ > 0 || impl_->current_commands_ != nullptr ||
-            impl_->draining_ || impl_->stripping_)
+            impl_->draining_ || impl_->relation_draining_ || impl_->invoking_observer_ ||
+            impl_->stripping_)
         {
             note_status(EStatus::AccessConflict, "reset");
             return EStatus::AccessConflict;
@@ -1088,7 +1153,11 @@ namespace ecs
             impl_->relations_->clear_pairs();
         }
 
-        impl_->prefabs_.reset();
+        if (impl_->prefabs_ != nullptr)
+        {
+            impl_->prefabs_->release_all();
+        }
+
         impl_->frame_ = 0;
         impl_->events_.clear();
         impl_->event_data_.clear();

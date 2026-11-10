@@ -196,6 +196,35 @@ namespace ecs::detail
         return EStatus::Ok;
     }
 
+    void PrefabStore::release_all()
+    {
+        std::vector<PrefabId> live;
+
+        for (std::uint32_t graph_index = 0; graph_index < graphs_.size(); ++graph_index)
+        {
+            const Graph& graph = graphs_[graph_index];
+
+            if (!graph.alive || graph.nodes.empty())
+            {
+                continue;
+            }
+
+            const std::uint32_t node_index = graph.nodes.front();
+
+            if (node_index >= nodes_.size() || !nodes_[node_index].alive)
+            {
+                continue;
+            }
+
+            live.push_back(PrefabId{node_index, nodes_[node_index].generation});
+        }
+
+        for (PrefabId id : live)
+        {
+            static_cast<void>(destroy_graph(id));
+        }
+    }
+
     bool PrefabStore::alive(PrefabId id) const
     {
         return node_get(id) != nullptr;

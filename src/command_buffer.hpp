@@ -206,59 +206,60 @@ namespace ecs
                             std::uint32_t type_count = 0;
                         };
                         Header header{};
+                        std::vector<Entity> pendings;
                         const void* bytes = payload(cmd);
 
-                        if (bytes == nullptr || cmd.size < sizeof(Header))
+                        if (!read_raw(bytes, cmd.size, 0, &header, sizeof(Header)) ||
+                            header.count == 0 ||
+                            !read_entities(bytes, cmd.size, sizeof(Header), header.count, pendings))
                         {
                             s = EStatus::CorruptData;
                             break;
                         }
 
-                        std::memcpy(&header, bytes, sizeof(Header));
-                        const std::size_t pending_bytes =
-                            static_cast<std::size_t>(header.count) * sizeof(Entity);
-
-                        if (header.count == 0 || cmd.size < sizeof(Header) + pending_bytes)
-                        {
-                            s = EStatus::CorruptData;
-                            break;
-                        }
-
-                        std::vector<Entity> pendings(header.count);
-                        std::memcpy(pendings.data(),
-                                    static_cast<const std::byte*>(bytes) + sizeof(Header),
-                                    pending_bytes);
                         std::vector<ComponentTypeId> types(header.type_count);
                         std::vector<std::uint32_t> sizes(header.type_count);
                         std::vector<const void*> values(header.type_count);
-                        const auto* cursor =
-                            static_cast<const std::byte*>(bytes) + sizeof(Header) + pending_bytes;
-                        const auto* end = static_cast<const std::byte*>(bytes) +
-                                          static_cast<std::size_t>(cmd.size);
+                        std::uint32_t offset = static_cast<std::uint32_t>(
+                            sizeof(Header) + pendings.size() * sizeof(Entity));
                         bool decoded = true;
 
                         for (std::uint32_t t = 0; t < header.type_count; ++t)
                         {
-                            if (static_cast<std::size_t>(end - cursor) <
-                                sizeof(ComponentTypeId) + sizeof(std::uint32_t))
+                            if (!read_raw(bytes,
+                                          cmd.size,
+                                          offset,
+                                          &types[t],
+                                          sizeof(ComponentTypeId)))
                             {
                                 decoded = false;
                                 break;
                             }
 
-                            std::memcpy(&types[t], cursor, sizeof(ComponentTypeId));
-                            cursor += sizeof(ComponentTypeId);
-                            std::memcpy(&sizes[t], cursor, sizeof(std::uint32_t));
-                            cursor += sizeof(std::uint32_t);
+                            offset += static_cast<std::uint32_t>(sizeof(ComponentTypeId));
 
-                            if (static_cast<std::size_t>(end - cursor) < sizes[t])
+                            if (!read_raw(bytes,
+                                          cmd.size,
+                                          offset,
+                                          &sizes[t],
+                                          sizeof(std::uint32_t)))
                             {
                                 decoded = false;
                                 break;
                             }
 
-                            values[t] = sizes[t] == 0 ? nullptr : cursor;
-                            cursor += sizes[t];
+                            offset += static_cast<std::uint32_t>(sizeof(std::uint32_t));
+
+                            if (offset > cmd.size || sizes[t] > cmd.size - offset)
+                            {
+                                decoded = false;
+                                break;
+                            }
+
+                            values[t] = sizes[t] == 0
+                                            ? nullptr
+                                            : static_cast<const std::byte*>(bytes) + offset;
+                            offset += sizes[t];
                         }
 
                         if (!decoded)
@@ -295,27 +296,18 @@ namespace ecs
                             std::uint32_t count = 0;
                         };
                         Header header{};
+                        std::vector<Entity> pendings;
                         const void* bytes = payload(cmd);
 
-                        if (bytes == nullptr || cmd.size < sizeof(Header))
+                        if (!read_raw(bytes, cmd.size, 0, &header, sizeof(Header)) ||
+                            header.count == 0 ||
+                            !read_entities(bytes, cmd.size, sizeof(Header), header.count, pendings))
                         {
                             s = EStatus::CorruptData;
                             break;
                         }
 
-                        std::memcpy(&header, bytes, sizeof(Header));
-                        const auto* pendings = reinterpret_cast<const Entity*>(
-                            static_cast<const std::byte*>(bytes) + sizeof(Header));
-                        const std::uint32_t bytes_needed = static_cast<std::uint32_t>(
-                            sizeof(Header) + header.count * sizeof(Entity));
-
-                        if (header.count == 0 || cmd.size < bytes_needed)
-                        {
-                            s = EStatus::CorruptData;
-                            break;
-                        }
-
-                        for (std::uint32_t n = 0; n < header.count; ++n)
+                        for (Entity pending : pendings)
                         {
                             Entity real{};
                             const EStatus step =
@@ -327,17 +319,11 @@ namespace ecs
                                 break;
                             }
 
-                            Entity pending{};
-                            std::memcpy(&pending,
-                                        static_cast<const std::byte*>(bytes) + sizeof(Header) +
-                                            n * sizeof(Entity),
-                                        sizeof(Entity));
                             realized_.push_back({pending, real});
                             sink.note_pending(pending, real);
                             s = EStatus::Ok;
                         }
 
-                        static_cast<void>(pendings);
                         break;
                     }
                     }
@@ -386,6 +372,19 @@ namespace ecs
 
             std::uint32_t append_bytes(const void* bytes, std::uint32_t size);
             [[nodiscard]] const void* payload(const Command& cmd) const;
+            static void append_raw(std::vector<std::byte>& blob,
+                                   const void* data,
+                                   std::uint32_t size);
+            [[nodiscard]] static bool read_raw(const void* payload,
+                                               std::uint32_t payload_size,
+                                               std::uint32_t offset,
+                                               void* out,
+                                               std::uint32_t size);
+            [[nodiscard]] static bool read_entities(const void* payload,
+                                                    std::uint32_t payload_size,
+                                                    std::uint32_t offset,
+                                                    std::uint32_t count,
+                                                    std::vector<Entity>& out);
             [[nodiscard]] bool decode_add_span(const Command& cmd,
                                                std::vector<ComponentTypeId>& types,
                                                std::vector<std::uint32_t>& sizes,

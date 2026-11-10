@@ -242,8 +242,7 @@ namespace ecs
                             ids.or_ids,
                             ids.or_id_count,
                             ids.or_groups,
-                            ids.or_group_count,
-                            scratch))
+                            ids.or_group_count))
                 {
                     return i;
                 }

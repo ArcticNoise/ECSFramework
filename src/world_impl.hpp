@@ -577,29 +577,13 @@ namespace ecs
             out_ids.clear();
             out_groups.clear();
 
-            if (ids == nullptr || groups == nullptr || group_count == 0)
+            if (group_count == 0 || ids == nullptr || groups == nullptr)
             {
                 return;
             }
 
-            std::size_t cursor = 0;
-            std::vector<ComponentTypeId> scratch;
-
-            for (std::size_t g = 0; g < group_count; ++g)
-            {
-                const std::uint32_t n = groups[g];
-                scratch.clear();
-
-                if (cursor + n <= id_count)
-                {
-                    scratch.assign(ids + cursor, ids + cursor + n);
-                }
-
-                sort_unique(scratch);
-                out_groups.push_back(static_cast<std::uint32_t>(scratch.size()));
-                out_ids.insert(out_ids.end(), scratch.begin(), scratch.end());
-                cursor += n;
-            }
+            out_ids.assign(ids, ids + id_count);
+            out_groups.assign(groups, groups + group_count);
         }
 
         static bool same_or(const std::vector<ComponentTypeId>& cached_ids,
@@ -607,17 +591,16 @@ namespace ecs
                             const ComponentTypeId* ids,
                             std::size_t id_count,
                             const std::uint32_t* groups,
-                            std::size_t group_count,
-                            std::vector<ComponentTypeId>& scratch)
+                            std::size_t group_count)
         {
-            if (cached_groups.size() != group_count)
+            if (cached_groups.size() != group_count || cached_ids.size() != id_count)
             {
                 return false;
             }
 
             if (group_count == 0)
             {
-                return cached_ids.empty();
+                return true;
             }
 
             if (ids == nullptr || groups == nullptr)
@@ -625,44 +608,17 @@ namespace ecs
                 return false;
             }
 
-            std::size_t cursor = 0;
-            std::size_t cached_cursor = 0;
-
-            for (std::size_t g = 0; g < group_count; ++g)
+            if (std::memcmp(cached_groups.data(), groups, group_count * sizeof(std::uint32_t)) != 0)
             {
-                const std::uint32_t n = groups[g];
-                scratch.clear();
-
-                if (cursor + n <= id_count)
-                {
-                    scratch.assign(ids + cursor, ids + cursor + n);
-                }
-
-                sort_unique(scratch);
-
-                if (scratch.size() != cached_groups[g])
-                {
-                    return false;
-                }
-
-                if (cached_cursor + scratch.size() > cached_ids.size())
-                {
-                    return false;
-                }
-
-                for (std::size_t i = 0; i < scratch.size(); ++i)
-                {
-                    if (cached_ids[cached_cursor + i] != scratch[i])
-                    {
-                        return false;
-                    }
-                }
-
-                cursor += n;
-                cached_cursor += scratch.size();
+                return false;
             }
 
-            return cached_cursor == cached_ids.size() && cursor == id_count;
+            if (id_count == 0)
+            {
+                return true;
+            }
+
+            return std::memcmp(cached_ids.data(), ids, id_count * sizeof(ComponentTypeId)) == 0;
         }
 
         void extend_query(QueryCacheEntry& entry) const
@@ -1072,6 +1028,7 @@ namespace ecs
         bool in_update_ = false;
         bool draining_ = false;
         bool stripping_ = false;
+        SystemRecord* playback_record_ = nullptr;
         struct RelationEvent
         {
             EObserverKind kind = EObserverKind::Added;

@@ -36,6 +36,7 @@
 #include <ecs/SystemWrites.hpp>
 #include <ecs/WorldConfig.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -1246,6 +1247,8 @@ namespace ecs
             return;
         }
 
+        std::sort(raw, raw + raw_count);
+        raw_count = static_cast<std::size_t>(std::unique(raw, raw + raw_count) - raw);
         or_groups[or_group_count++] = static_cast<std::uint32_t>(raw_count);
 
         for (std::size_t i = 0; i < raw_count; ++i)

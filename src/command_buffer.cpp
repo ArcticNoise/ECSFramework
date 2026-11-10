@@ -106,7 +106,8 @@ namespace ecs::detail
             return EStatus::CapacityExceeded;
         }
 
-        if (next_pending_ == 0 || next_pending_ + count >= kPendingFlag)
+        if (next_pending_ == 0 || next_pending_ >= kPendingFlag ||
+            count >= kPendingFlag - next_pending_)
         {
             return EStatus::CapacityExceeded;
         }
@@ -131,11 +132,11 @@ namespace ecs::detail
             std::uint32_t type_count = 0;
         };
         Header header{count, type_count};
-        std::vector<std::byte> blob(sizeof(Header) + pendings.size() * sizeof(Entity));
-        std::memcpy(blob.data(), &header, sizeof(Header));
-        std::memcpy(blob.data() + sizeof(Header),
-                    pendings.data(),
-                    pendings.size() * sizeof(Entity));
+        std::vector<std::byte> blob;
+        append_raw(blob, &header, sizeof(Header));
+        append_raw(blob,
+                   pendings.data(),
+                   static_cast<std::uint32_t>(pendings.size() * sizeof(Entity)));
 
         for (std::uint32_t t = 0; t < type_count; ++t)
         {
@@ -319,7 +320,8 @@ namespace ecs::detail
             return EStatus::CapacityExceeded;
         }
 
-        if (next_pending_ == 0 || next_pending_ + count >= kPendingFlag)
+        if (next_pending_ == 0 || next_pending_ >= kPendingFlag ||
+            count >= kPendingFlag - next_pending_)
         {
             return EStatus::CapacityExceeded;
         }
@@ -346,11 +348,11 @@ namespace ecs::detail
             std::uint32_t count = 0;
         };
         Header header{index, generation, count};
-        std::vector<std::byte> blob(sizeof(Header) + pendings.size() * sizeof(Entity));
-        std::memcpy(blob.data(), &header, sizeof(Header));
-        std::memcpy(blob.data() + sizeof(Header),
-                    pendings.data(),
-                    pendings.size() * sizeof(Entity));
+        std::vector<std::byte> blob;
+        append_raw(blob, &header, sizeof(Header));
+        append_raw(blob,
+                   pendings.data(),
+                   static_cast<std::uint32_t>(pendings.size() * sizeof(Entity)));
         Command cmd;
         cmd.kind = EKind::Instantiate;
         cmd.entity = pendings.front();
@@ -535,5 +537,65 @@ namespace ecs::detail
         }
 
         return entity;
+    }
+
+    void CommandBuffer::append_raw(std::vector<std::byte>& blob,
+                                   const void* data,
+                                   std::uint32_t size)
+    {
+        if (data == nullptr || size == 0)
+        {
+            return;
+        }
+
+        const auto* bytes = static_cast<const std::byte*>(data);
+        blob.insert(blob.end(), bytes, bytes + size);
+    }
+
+    bool CommandBuffer::read_raw(const void* payload,
+                                 std::uint32_t payload_size,
+                                 std::uint32_t offset,
+                                 void* out,
+                                 std::uint32_t size)
+    {
+        if (payload == nullptr || offset > payload_size || size > payload_size - offset)
+        {
+            return false;
+        }
+
+        if (size != 0 && out != nullptr)
+        {
+            std::memcpy(static_cast<std::byte*>(out),
+                        static_cast<const std::byte*>(payload) + offset,
+                        size);
+        }
+
+        return out != nullptr || size == 0;
+    }
+
+    bool CommandBuffer::read_entities(const void* payload,
+                                      std::uint32_t payload_size,
+                                      std::uint32_t offset,
+                                      std::uint32_t count,
+                                      std::vector<Entity>& out)
+    {
+        out.clear();
+
+        if (count == 0)
+        {
+            return true;
+        }
+
+        if (payload == nullptr || offset > payload_size ||
+            count > (payload_size - offset) / sizeof(Entity))
+        {
+            return false;
+        }
+
+        out.resize(count);
+        std::memcpy(out.data(),
+                    static_cast<const std::byte*>(payload) + offset,
+                    static_cast<std::size_t>(count) * sizeof(Entity));
+        return true;
     }
 } // namespace ecs::detail
