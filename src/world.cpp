@@ -476,7 +476,6 @@ namespace ecs
         frame->pending_enables = job->pending_enables;
         frame->pending_track_changed = job->pending_track_changed;
         frame->pending_track_added = job->pending_track_added;
-        frame->pending_relation_tracks = job->pending_relation_tracks;
         frame->enforce_access = true;
 
         if (job->modified != nullptr)
@@ -542,7 +541,6 @@ namespace ecs
                 rec.pending_enables.clear();
                 rec.pending_track_changed.clear();
                 rec.pending_track_added.clear();
-                rec.pending_relation_tracks.clear();
                 rec.access_status = EStatus::Ok;
                 rec.access_error.clear();
 
@@ -570,7 +568,6 @@ namespace ecs
                 job.pending_enables = &rec.pending_enables;
                 job.pending_track_changed = &rec.pending_track_changed;
                 job.pending_track_added = &rec.pending_track_added;
-                job.pending_relation_tracks = &rec.pending_relation_tracks;
                 job.dt = dt;
                 jobs.push_back(job);
             }
@@ -629,26 +626,8 @@ namespace ecs
                     impl_->note_track_added(id);
                 }
 
-                for (const Impl::RelationTrack& mark : rec.pending_relation_tracks)
-                {
-                    if (mark.store == nullptr)
-                    {
-                        continue;
-                    }
-
-                    if (mark.changed)
-                    {
-                        mark.store->set_track_changed(mark.id);
-                    }
-                    else
-                    {
-                        mark.store->set_track_added(mark.id);
-                    }
-                }
-
                 rec.pending_track_changed.clear();
                 rec.pending_track_added.clear();
-                rec.pending_relation_tracks.clear();
             }
 
             ++impl_->defer_observer_drain_;

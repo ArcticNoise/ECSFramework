@@ -59,9 +59,11 @@ if(NOT MSVC)
     target_sources(ecs_tests PRIVATE test_mark_late.cpp)
     # TSAN's runtime needs ~258KB static TLS, so a sanitized plugin fails dlopen.
     add_subdirectory(late_plugin)
-    add_dependencies(ecs_tests ecs_mark_late_plugin)
+    add_dependencies(ecs_tests ecs_mark_late_plugin ecs_relation_track_plugin)
     target_link_options(ecs_tests PRIVATE -rdynamic)
-    target_compile_definitions(ecs_tests PRIVATE ECS_MARK_LATE_PLUGIN="$<TARGET_FILE:ecs_mark_late_plugin>")
+    target_compile_definitions(ecs_tests PRIVATE
+        ECS_MARK_LATE_PLUGIN="$<TARGET_FILE:ecs_mark_late_plugin>"
+        ECS_RELATION_TRACK_PLUGIN="$<TARGET_FILE:ecs_relation_track_plugin>")
 endif()
 
 if(MSVC)
