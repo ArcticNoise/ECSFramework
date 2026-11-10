@@ -407,6 +407,46 @@ namespace
         }
     };
 
+    struct ForeignTrackA
+    {
+        static constexpr const char* ecs_name = "AForeignTrack";
+        using Reads = ecs::Reads<RelSchedLink>;
+        static ecs::World* other;
+
+        void update(ecs::SystemContext&)
+        {
+            wait_for_peer();
+            other->each_relation_added<RelSchedLink>(
+                [](ecs::Entity, ecs::Entity)
+                {
+                });
+            other->each_relation_changed<RelSchedLink>(
+                [](ecs::Entity, ecs::Entity)
+                {
+                });
+        }
+    };
+
+    struct ForeignTrackB
+    {
+        static constexpr const char* ecs_name = "BForeignTrack";
+        using Reads = ecs::Reads<RelSchedLink>;
+        static ecs::World* other;
+
+        void update(ecs::SystemContext&)
+        {
+            wait_for_peer();
+            other->each_relation_added<RelSchedLink>(
+                [](ecs::Entity, ecs::Entity)
+                {
+                });
+            other->each_relation_changed<RelSchedLink>(
+                [](ecs::Entity, ecs::Entity)
+                {
+                });
+        }
+    };
+
     struct HashOther
     {
         static constexpr const char* ecs_name = "CHashOther";
@@ -470,6 +510,8 @@ namespace
     ecs::Entity TrackWrite::target{};
     int TrackSee::added = 0;
     int TrackSee::changed = 0;
+    ecs::World* ForeignTrackA::other = nullptr;
+    ecs::World* ForeignTrackB::other = nullptr;
 
     std::uint64_t hash_ordered(std::uint32_t threads)
     {
@@ -740,6 +782,39 @@ TEST(RelationAccess, ParallelReadersTurnOnRelationMarksWithoutARace)
     EXPECT_TRUE(world.has_relation<RelSchedLink>(TrackWrite::source, TrackWrite::target));
     EXPECT_EQ(TrackSee::added, 1);
     EXPECT_EQ(TrackSee::changed, 0);
+}
+
+TEST(RelationAccess, ParallelReadersDeferForeignRelationMarks)
+{
+    g_arrived.store(0);
+    g_timed_out.store(0);
+    ecs::World other = make_world(1);
+    ASSERT_EQ(other.register_relation<RelSchedLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(other.build(), ecs::EStatus::Ok);
+    ForeignTrackA::other = &other;
+    ForeignTrackB::other = &other;
+
+    ecs::World home = make_world(4);
+    ASSERT_EQ(home.register_relation<RelSchedLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(home.register_system<ForeignTrackB>(), ecs::EStatus::Ok);
+    ASSERT_EQ(home.register_system<ForeignTrackA>(), ecs::EStatus::Ok);
+    ASSERT_EQ(home.build(), ecs::EStatus::Ok);
+
+    ASSERT_EQ(home.update(0.016f), ecs::EStatus::Ok);
+    EXPECT_EQ(g_timed_out.load(), 0);
+    EXPECT_EQ(g_arrived.load(), 2);
+
+    const ecs::Entity source = other.create();
+    const ecs::Entity target = other.create();
+    ASSERT_EQ(other.add_relation<RelSchedLink>(source, target), ecs::EStatus::Ok);
+    int added = 0;
+    other.each_relation_added<RelSchedLink>(
+        [&](ecs::Entity, ecs::Entity)
+        {
+            ++added;
+        });
+    EXPECT_EQ(added, 1);
+    EXPECT_TRUE(other.has_relation<RelSchedLink>(source, target));
 }
 
 TEST(RelationAccess, ThreadCountDoesNotChangeHash)

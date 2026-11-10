@@ -318,6 +318,13 @@ namespace ecs
             }
         };
 
+        struct RelationTrack
+        {
+            detail::RelationStore* store = nullptr;
+            std::uint16_t id = 0;
+            bool changed = false;
+        };
+
         struct SystemRecord
         {
             const void* key = nullptr;
@@ -341,8 +348,7 @@ namespace ecs
             std::vector<std::pair<const void*, bool>> pending_enables;
             std::vector<ComponentTypeId> pending_track_changed;
             std::vector<ComponentTypeId> pending_track_added;
-            std::vector<std::uint16_t> pending_relation_track_changed;
-            std::vector<std::uint16_t> pending_relation_track_added;
+            std::vector<RelationTrack> pending_relation_tracks;
             EStatus access_status = EStatus::Ok;
             std::string access_error;
             bool enabled = true;
@@ -368,8 +374,7 @@ namespace ecs
             std::vector<std::pair<const void*, bool>>* pending_enables = nullptr;
             std::vector<ComponentTypeId>* pending_track_changed = nullptr;
             std::vector<ComponentTypeId>* pending_track_added = nullptr;
-            std::vector<std::uint16_t>* pending_relation_track_changed = nullptr;
-            std::vector<std::uint16_t>* pending_relation_track_added = nullptr;
+            std::vector<RelationTrack>* pending_relation_tracks = nullptr;
             float dt = 0.f;
         };
 
@@ -390,8 +395,7 @@ namespace ecs
             std::vector<std::pair<const void*, bool>>* pending_enables = nullptr;
             std::vector<ComponentTypeId>* pending_track_changed = nullptr;
             std::vector<ComponentTypeId>* pending_track_added = nullptr;
-            std::vector<std::uint16_t>* pending_relation_track_changed = nullptr;
-            std::vector<std::uint16_t>* pending_relation_track_added = nullptr;
+            std::vector<RelationTrack>* pending_relation_tracks = nullptr;
             bool enforce_access = false;
         };
 
@@ -862,23 +866,22 @@ namespace ecs
 
         void queue_relation_track(std::uint16_t id, bool changed)
         {
-            ThreadFrame* frame = thread_frame();
-
-            if (frame != nullptr)
-            {
-                std::vector<std::uint16_t>* pending = changed
-                                                          ? frame->pending_relation_track_changed
-                                                          : frame->pending_relation_track_added;
-
-                if (pending != nullptr)
-                {
-                    pending->push_back(id);
-                    return;
-                }
-            }
-
             if (relations_ == nullptr)
             {
+                return;
+            }
+
+            ThreadFrame* frame = thread_frame();
+
+            if (frame == nullptr)
+            {
+                frame = current_thread_frame();
+            }
+
+            if (frame != nullptr && frame->pending_relation_tracks != nullptr)
+            {
+                frame->pending_relation_tracks->push_back(
+                    RelationTrack{relations_.get(), id, changed});
                 return;
             }
 
