@@ -250,7 +250,7 @@ TEST(ComponentSpan, SingletonInThePackDoesNotLandOnTheEntity)
     EXPECT_FALSE(world.has_singleton<SpanClock>());
     EXPECT_TRUE(world.has<SpanAye>(entity));
     EXPECT_EQ(world.get<SpanAye>(entity)->value, 1);
-    EXPECT_EQ((world.add<SpanAye, SpanMissing>(entity, {2}, {3})), ecs::EStatus::InvalidComponent);
+    EXPECT_EQ((world.add<SpanAye, SpanMissing>(entity, {2}, {3})), ecs::EStatus::AlreadyExists);
     EXPECT_EQ(world.get<SpanAye>(entity)->value, 1);
 }
 
@@ -434,6 +434,98 @@ TEST(ComponentSpan, UndeclaredWriteRejectsTheWholeSet)
     EXPECT_FALSE(world.has<SpanAye>(SpanDenySys::target));
     EXPECT_FALSE(world.has<SpanZed>(SpanDenySys::target));
     EXPECT_NE(std::string(world.last_error()).find("write SpanZed"), std::string::npos);
+}
+
+TEST(ComponentSpan, PackOrderStatusPrecedesALaterResolveFailure)
+{
+    auto world = make_world();
+    const ecs::Entity entity = world.create();
+    ASSERT_EQ(world.add<SpanAye>(entity, {9}), ecs::EStatus::Ok);
+
+    EXPECT_EQ((world.add<SpanAye, SpanMissing>(entity, {1}, {3})), ecs::EStatus::AlreadyExists);
+    EXPECT_EQ(world.get<SpanAye>(entity)->value, 9);
+    EXPECT_EQ((world.add<SpanMissing, SpanAye>(entity, {3}, {1})), ecs::EStatus::InvalidComponent);
+
+    EXPECT_EQ((world.remove<SpanZed, SpanMissing>(entity)), ecs::EStatus::NotFound);
+    EXPECT_TRUE(world.has<SpanAye>(entity));
+    EXPECT_EQ((world.remove<SpanMissing, SpanZed>(entity)), ecs::EStatus::InvalidComponent);
+}
+
+TEST(ComponentSpan, QueryEachPlaysObserversInComponentIdOrder)
+{
+    auto world = make_world();
+    const ecs::Entity entity = world.create();
+    ASSERT_EQ(world.add<SpanKeep>(entity, {5}), ecs::EStatus::Ok);
+    std::vector<char> order;
+    ASSERT_EQ(world
+                  .observer<ecs::OnAdded<SpanZed>>(
+                      [&](ecs::Entity, const SpanZed&)
+                      {
+                          order.push_back('Z');
+                      })
+                  .status(),
+              ecs::EStatus::Ok);
+    ASSERT_EQ(world
+                  .observer<ecs::OnAdded<SpanAye>>(
+                      [&](ecs::Entity, const SpanAye&)
+                      {
+                          order.push_back('A');
+                      })
+                  .status(),
+              ecs::EStatus::Ok);
+
+    world.query<SpanKeep>().each(
+        [&](ecs::Entity ent, SpanKeep&)
+        {
+            EXPECT_EQ((world.add<SpanZed, SpanAye>(ent, {4}, {1})), ecs::EStatus::Ok);
+        });
+
+    ASSERT_EQ(order.size(), 2u);
+    EXPECT_EQ(order[0], 'A');
+    EXPECT_EQ(order[1], 'Z');
+    EXPECT_EQ(world.get<SpanAye>(entity)->value, 1);
+    EXPECT_EQ(world.get<SpanZed>(entity)->value, 4);
+}
+
+TEST(ComponentSpan, ObserverRecordsPackInComponentIdOrder)
+{
+    auto world = make_world();
+    const ecs::Entity entity = world.create();
+    std::vector<char> order;
+    ASSERT_EQ(world
+                  .observer<ecs::OnAdded<SpanAye>>(
+                      [&](ecs::Entity ent, const SpanAye&)
+                      {
+                          order.push_back('A');
+                          EXPECT_EQ((world.add<SpanZed, SpanCee>(ent, {4}, {3})), ecs::EStatus::Ok);
+                      })
+                  .status(),
+              ecs::EStatus::Ok);
+    ASSERT_EQ(world
+                  .observer<ecs::OnAdded<SpanCee>>(
+                      [&](ecs::Entity, const SpanCee&)
+                      {
+                          order.push_back('C');
+                      })
+                  .status(),
+              ecs::EStatus::Ok);
+    ASSERT_EQ(world
+                  .observer<ecs::OnAdded<SpanZed>>(
+                      [&](ecs::Entity, const SpanZed&)
+                      {
+                          order.push_back('Z');
+                      })
+                  .status(),
+              ecs::EStatus::Ok);
+
+    ASSERT_EQ(world.add<SpanAye>(entity, {1}), ecs::EStatus::Ok);
+
+    ASSERT_EQ(order.size(), 3u);
+    EXPECT_EQ(order[0], 'A');
+    EXPECT_EQ(order[1], 'C');
+    EXPECT_EQ(order[2], 'Z');
+    EXPECT_EQ(world.get<SpanCee>(entity)->value, 3);
+    EXPECT_EQ(world.get<SpanZed>(entity)->value, 4);
 }
 
 TEST(ComponentSpan, QueryEachDefersTheSetUntilTheIterationReturns)

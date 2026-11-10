@@ -256,6 +256,7 @@ namespace ecs
 
         EStatus first = EStatus::Ok;
         std::uint32_t kept = 0;
+        const detail::ArchetypeId src = impl_->locations_[entity.index].archetype;
 
         for (std::uint32_t i = 0; i < count; ++i)
         {
@@ -277,6 +278,30 @@ namespace ecs
                 if (first == EStatus::Ok)
                 {
                     first = EStatus::Internal;
+                }
+
+                continue;
+            }
+
+            bool present = impl_->store_.has_type(src, id);
+
+            if (!present)
+            {
+                for (std::uint32_t k = 0; k < kept; ++k)
+                {
+                    if (ids[k] == id)
+                    {
+                        present = true;
+                        break;
+                    }
+                }
+            }
+
+            if (present)
+            {
+                if (first == EStatus::Ok)
+                {
+                    first = EStatus::AlreadyExists;
                 }
 
                 continue;
@@ -815,6 +840,7 @@ namespace ecs
 
         EStatus first = EStatus::Ok;
         std::uint32_t kept = 0;
+        const detail::ArchetypeId src = impl_->locations_[entity.index].archetype;
 
         for (std::uint32_t i = 0; i < count; ++i)
         {
@@ -826,6 +852,30 @@ namespace ecs
                 if (first == EStatus::Ok)
                 {
                     first = status;
+                }
+
+                continue;
+            }
+
+            bool absent = !impl_->store_.has_type(src, id);
+
+            if (!absent)
+            {
+                for (std::uint32_t k = 0; k < kept; ++k)
+                {
+                    if (ids[k] == id)
+                    {
+                        absent = true;
+                        break;
+                    }
+                }
+            }
+
+            if (absent)
+            {
+                if (first == EStatus::Ok)
+                {
+                    first = EStatus::NotFound;
                 }
 
                 continue;
