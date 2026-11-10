@@ -269,6 +269,21 @@ namespace ecs
         return nullptr;
     }
 
+    World::Impl::SerializerEntry& World::Impl::serializer_entry(const void* key)
+    {
+        for (SerializerEntry& entry : serializers_)
+        {
+            if (entry.key == key)
+            {
+                return entry;
+            }
+        }
+
+        SerializerEntry& entry = serializers_.emplace_back();
+        entry.key = key;
+        return entry;
+    }
+
     EStatus World::set_serializer_impl(const void* key, const ComponentSerializer& serializer)
     {
         if (key == nullptr)
@@ -276,20 +291,70 @@ namespace ecs
             return EStatus::InvalidComponent;
         }
 
-        for (Impl::SerializerEntry& entry : impl_->serializers_)
+        impl_->serializer_entry(key).serializer = serializer;
+        return EStatus::Ok;
+    }
+
+    EStatus World::set_entity_offsets_impl(const void* key,
+                                           std::uint32_t stored_size,
+                                           const std::uint32_t* offsets,
+                                           std::uint32_t count)
+    {
+        if (key == nullptr || offsets == nullptr || count == 0)
         {
-            if (entry.key == key)
+            return EStatus::InvalidComponent;
+        }
+
+        const std::uint32_t entity_size = static_cast<std::uint32_t>(sizeof(Entity));
+        const std::uint32_t entity_align = static_cast<std::uint32_t>(alignof(Entity));
+
+        if (stored_size < entity_size || count > stored_size / entity_size)
+        {
+            return EStatus::InvalidComponent;
+        }
+
+        if (count > Impl::kMaxEntityOffsets)
+        {
+            return EStatus::CapacityExceeded;
+        }
+
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const std::uint32_t offset = offsets[i];
+
+            if (offset % entity_align != 0 || offset > stored_size - entity_size)
             {
-                entry.serializer = serializer;
-                return EStatus::Ok;
+                return EStatus::InvalidComponent;
+            }
+
+            for (std::uint32_t j = 0; j < i; ++j)
+            {
+                const std::uint32_t prior = offsets[j];
+
+                if (!(offset + entity_size <= prior || prior + entity_size <= offset))
+                {
+                    return EStatus::InvalidComponent;
+                }
             }
         }
 
-        Impl::SerializerEntry entry;
-        entry.key = key;
-        entry.serializer = serializer;
-        impl_->serializers_.push_back(entry);
+        Impl::SerializerEntry& entry = impl_->serializer_entry(key);
+        std::copy(offsets, offsets + count, entry.entity_offsets);
+        entry.entity_offset_count = count;
         return EStatus::Ok;
+    }
+
+    std::span<const std::uint32_t> World::entity_offsets_for(const void* key) const
+    {
+        for (const Impl::SerializerEntry& entry : impl_->serializers_)
+        {
+            if (entry.key == key)
+            {
+                return {entry.entity_offsets, entry.entity_offset_count};
+            }
+        }
+
+        return {};
     }
 
     EStatus World::place_restored_entity(Entity entity)
@@ -1506,24 +1571,6 @@ namespace ecs
             impl_->prefabs_ = std::make_unique<detail::PrefabStore>();
         }
 
-        for (const detail::PrefabStore::SavedGraph& graph : prefabs)
-        {
-            const EStatus imported = impl_->prefabs_->import_graph(graph);
-
-            if (imported != EStatus::Ok)
-            {
-                rollback();
-                note_status(imported, "load");
-                return imported;
-            }
-
-            if (!graph.nodes.empty())
-            {
-                imported_prefabs.push_back(
-                    PrefabId{graph.nodes.front().index, graph.nodes.front().generation});
-            }
-        }
-
         std::vector<Entity> remap_of(ids.size());
 
         if (mode == ELoadMode::RestoreIds)
@@ -1594,13 +1641,63 @@ namespace ecs
             }
         }
 
+        const auto remap_handle = [&](Entity stored) -> Entity
+        {
+            if (stored.is_null() || !known(stored))
+            {
+                return kNullEntity;
+            }
+
+            return remap_of[stored.index];
+        };
+
+        const auto remap_fields = [&](std::vector<std::byte>& bytes, const void* key)
+        {
+            if (mode != ELoadMode::Append || bytes.empty())
+            {
+                return;
+            }
+
+            for (std::uint32_t offset : entity_offsets_for(key))
+            {
+                Entity stored{};
+                std::memcpy(&stored, bytes.data() + offset, sizeof(Entity));
+                const Entity mapped = remap_handle(stored);
+                std::memcpy(bytes.data() + offset, &mapped, sizeof(Entity));
+            }
+        };
+
+        for (detail::PrefabStore::SavedGraph& graph : prefabs)
+        {
+            for (detail::PrefabStore::SavedNode& node : graph.nodes)
+            {
+                for (detail::PrefabStore::ComponentBlob& blob : node.components)
+                {
+                    remap_fields(blob.bytes, impl_->components_.key_at(blob.type));
+                }
+            }
+
+            const EStatus imported = impl_->prefabs_->import_graph(graph);
+
+            if (imported != EStatus::Ok)
+            {
+                rollback();
+                note_status(imported, "load");
+                return imported;
+            }
+
+            imported_prefabs.push_back(
+                PrefabId{graph.nodes.front().index, graph.nodes.front().generation});
+        }
+
         for (std::size_t record_index = 0; record_index < records.size(); ++record_index)
         {
             const Entity real = remap_of[records[record_index].entity.index];
 
-            for (const Field& field : records[record_index].fields)
+            for (Field& field : records[record_index].fields)
             {
                 const auto info = impl_->components_.type_at(directory[field.dir].id);
+                remap_fields(field.bytes, impl_->components_.key_at(directory[field.dir].id));
                 const EStatus added = apply_add(real,
                                                 directory[field.dir].id,
                                                 field.bytes.empty() ? nullptr : field.bytes.data(),
@@ -1615,9 +1712,10 @@ namespace ecs
             }
         }
 
-        for (const SingRec& record : singletons)
+        for (SingRec& record : singletons)
         {
             const auto info = impl_->components_.type_at(directory[record.dir].id);
+            remap_fields(record.bytes, impl_->components_.key_at(directory[record.dir].id));
             PreviousSingleton previous;
             previous.id = directory[record.dir].id;
 
@@ -1645,7 +1743,7 @@ namespace ecs
             previous_singletons.push_back(std::move(previous));
         }
 
-        for (const RelRec& record : relations)
+        for (RelRec& record : relations)
         {
             const Entity source =
                 record.source.index < remap_of.size() ? remap_of[record.source.index] : kNullEntity;
@@ -1667,6 +1765,11 @@ namespace ecs
                 rollback();
                 note_status(EStatus::CorruptData, "CorruptData");
                 return EStatus::CorruptData;
+            }
+
+            if (stored == expected)
+            {
+                remap_fields(record.payload, impl_->relations_->key_at(record.relation));
             }
 
             const void* bytes =
