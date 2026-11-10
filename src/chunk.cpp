@@ -224,8 +224,8 @@ namespace ecs::detail
 
             if (components[i].size == 0)
             {
-                columns_[i] = const_cast<std::byte*>(
-                    static_cast<const std::byte*>(empty_component_sentinel()));
+                columns_[i] =
+                    const_cast<void*>(static_cast<const void*>(empty_component_sentinel()));
             }
             else
             {

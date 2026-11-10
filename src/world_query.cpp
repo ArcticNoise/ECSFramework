@@ -411,16 +411,6 @@ namespace ecs
 
             if (base == nullptr)
             {
-                if (impl_->store_.component_size(archetype, columns[i]) == 0)
-                {
-                    if (bases != nullptr)
-                    {
-                        bases[i] = const_cast<void*>(detail::empty_component_sentinel());
-                    }
-
-                    continue;
-                }
-
                 return false;
             }
 

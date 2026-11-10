@@ -251,7 +251,7 @@ namespace ecs
 
             if constexpr (std::is_empty_v<T>)
             {
-                return &empty_value<T>();
+                return &shared_empty<T>();
             }
 
             return static_cast<const T*>(ptr);
@@ -269,7 +269,7 @@ namespace ecs
 
             if constexpr (std::is_empty_v<T>)
             {
-                return &empty_value<T>();
+                return &shared_empty<T>();
             }
 
             return static_cast<T*>(ptr);
@@ -305,7 +305,7 @@ namespace ecs
 
             if constexpr (std::is_empty_v<T>)
             {
-                return &empty_value<T>();
+                return &shared_empty<T>();
             }
 
             return static_cast<const T*>(ptr);
@@ -323,7 +323,7 @@ namespace ecs
 
             if constexpr (std::is_empty_v<T>)
             {
-                return &empty_value<T>();
+                return &shared_empty<T>();
             }
 
             return static_cast<T*>(ptr);
@@ -720,7 +720,7 @@ namespace ecs
         {
             if constexpr (std::is_empty_v<C>)
             {
-                (*static_cast<D*>(fn))(e, empty_value<C>());
+                (*static_cast<D*>(fn))(e, shared_empty<C>());
             }
             else
             {
@@ -838,9 +838,8 @@ namespace ecs
         [[nodiscard]] std::uint32_t testing_chunk_capacity(Entity entity) const;
         [[nodiscard]] std::uint32_t testing_row_bytes(Entity entity) const;
 
-        // A tag has no fields, so every reader shares one value and a query can still bind T&.
         template <typename T>
-        static T& empty_value()
+        static T& shared_empty()
         {
             static T value{};
             return value;
@@ -1001,7 +1000,7 @@ namespace ecs
             {
                 if (bases[index] != nullptr)
                 {
-                    ptr = &empty_value<C>();
+                    ptr = &shared_empty<C>();
                 }
             }
             else
@@ -1060,7 +1059,7 @@ namespace ecs
 
             if constexpr (std::is_empty_v<C>)
             {
-                row_ptr = &empty_value<C>();
+                row_ptr = &shared_empty<C>();
             }
             else
             {

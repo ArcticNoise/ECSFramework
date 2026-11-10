@@ -12,10 +12,13 @@
 
 namespace ecs::detail
 {
-    // Address meaning "this row has a tag". Not a component object and not chunk storage.
-    [[nodiscard]] inline const void* empty_component_sentinel()
+    struct EmptyPresence
     {
-        alignas(16) static const char value{};
+    };
+
+    [[nodiscard]] inline const EmptyPresence* empty_component_sentinel()
+    {
+        static const EmptyPresence value{};
         return &value;
     }
 
