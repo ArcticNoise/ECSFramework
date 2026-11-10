@@ -138,6 +138,8 @@ namespace
     ecs::World* g_plain = nullptr;
     ecs::World* g_pair = nullptr;
     ecs::World* g_changed = nullptr;
+    ecs::World* g_changed_sparse = nullptr;
+    double g_changed_sparse_sum = 0;
     ecs::World* g_optional = nullptr;
     ecs::World* g_tags = nullptr;
     std::vector<ecs::Entity>* g_tag_entities = nullptr;
@@ -386,6 +388,27 @@ namespace
 
         g_changed = &changed;
 
+        static ecs::World changed_sparse = make_world();
+        static_cast<void>(changed_sparse.register_component<BenchDelta>());
+        static_cast<void>(changed_sparse.build());
+
+        for (int i = 0; i < kPlainEntities; ++i)
+        {
+            const ecs::Entity entity = changed_sparse.create();
+            static_cast<void>(
+                changed_sparse.add<BenchDelta>(entity, {static_cast<float>(i), 1.f, 2.f}));
+
+            // Contiguous prefix, so only the leading chunks carry a Changed mark.
+            if (i < kPlainEntities / 100)
+            {
+                static_cast<void>(
+                    changed_sparse.set<BenchDelta>(entity,
+                                                   {static_cast<float>(i) + 1.f, 1.f, 2.f}));
+            }
+        }
+
+        g_changed_sparse = &changed_sparse;
+
         static ecs::World optional = make_world();
         static_cast<void>(optional.register_component<BenchPosition>());
         static_cast<void>(optional.register_component<BenchVelocity>());
@@ -509,6 +532,15 @@ namespace
             });
     }
 
+    void run_changed_sparse()
+    {
+        g_changed_sparse->query<ecs::Changed<const BenchDelta>>().each(
+            [](ecs::Entity, const BenchDelta& delta)
+            {
+                g_changed_sparse_sum += static_cast<double>(delta.x);
+            });
+    }
+
     void run_optional()
     {
         g_optional->query<BenchPosition, ecs::Optional<const BenchVelocity>>().each(
@@ -618,6 +650,7 @@ int main()
         {"plain_read", &prepare_plain, &run_plain_read},
         {"pair_rw", &prepare_plain, &run_pair},
         {"changed", &prepare_plain, &run_changed},
+        {"changed_sparse", &prepare_plain, &run_changed_sparse},
         {"optional", &prepare_plain, &run_optional},
 #if defined(ECS_BENCH_FEATURES)
         {"relation_add_remove", &prepare_features, &run_relation},
@@ -715,6 +748,7 @@ int main()
             : 0;
     std::cout << "checksum " << checksum << " stripped " << stripped << " living "
               << g_structural->living_count() << " span_clear " << span_clear << " tag_clear "
-              << tag_clear << " tag_errors " << g_tag_errors << '\n';
+              << tag_clear << " tag_errors " << g_tag_errors << " sparse_sum "
+              << g_changed_sparse_sum << '\n';
     return tag_clear == 1 ? 0 : 1;
 }

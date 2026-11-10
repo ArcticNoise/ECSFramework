@@ -638,6 +638,11 @@ namespace ecs
                                             std::uint32_t column,
                                             std::uint32_t local,
                                             bool added) const;
+        [[nodiscard]] bool query_chunk_has_marks(std::uint32_t archetype,
+                                                 std::uint32_t chunk,
+                                                 const std::uint32_t* columns,
+                                                 std::size_t count,
+                                                 bool added) const;
 
         template <typename... Cs>
         [[nodiscard]] bool collect_query_ids(ComponentTypeId* writes,
@@ -1281,6 +1286,12 @@ namespace ecs
 
                 for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
                 {
+                    if (!query_chunk_has_marks(archetype, chunk, changed_cols, nchanged, false) ||
+                        !query_chunk_has_marks(archetype, chunk, added_cols, nadded, true))
+                    {
+                        continue;
+                    }
+
                     const Entity* entities = nullptr;
                     std::uint32_t nrows = 0;
 
@@ -1504,6 +1515,16 @@ namespace ecs
 
                     for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
                     {
+                        if (!query_chunk_has_marks(archetype,
+                                                   chunk,
+                                                   changed_cols,
+                                                   nchanged,
+                                                   false) ||
+                            !query_chunk_has_marks(archetype, chunk, added_cols, nadded, true))
+                        {
+                            continue;
+                        }
+
                         void* bases[kPack + 1]{};
                         const Entity* entities = nullptr;
                         std::uint32_t nrows = 0;

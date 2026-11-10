@@ -914,6 +914,26 @@ namespace ecs::detail
         return slot->test_mark(component_index, local, mark, mark_page(id, chunk, false));
     }
 
+    bool ArchetypeStore::column_has_marks(ArchetypeId id,
+                                          std::uint32_t chunk,
+                                          std::uint32_t component_index,
+                                          EColumnMark mark) const
+    {
+        if (component_index == 0xffffffffu)
+        {
+            return false;
+        }
+
+        const Chunk::MarkStorage* storage = mark_page(id, chunk, false);
+
+        if (storage == nullptr)
+        {
+            return false;
+        }
+
+        return Chunk::column_live(*storage, mark, component_index);
+    }
+
     void ArchetypeStore::copy_mark_range(ArchetypeId src,
                                          std::uint32_t src_chunk,
                                          std::uint32_t src_column,
@@ -985,6 +1005,8 @@ namespace ecs::detail
                     std::fill(storage->added_live.begin(),
                               storage->added_live.end(),
                               static_cast<std::uint8_t>(0));
+                    std::fill(storage->changed_set.begin(), storage->changed_set.end(), 0u);
+                    std::fill(storage->added_set.begin(), storage->added_set.end(), 0u);
                     std::fill(storage->changed_filled.begin(), storage->changed_filled.end(), 0u);
                 }
             }

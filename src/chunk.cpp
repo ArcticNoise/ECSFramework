@@ -124,23 +124,24 @@ namespace
 
     void clear_bit_span(std::uint8_t* bits, std::uint32_t begin, std::uint32_t end)
     {
-        while (begin < end && (begin & 7u) != 0u)
-        {
-            write_bit(bits, begin, false);
-            ++begin;
-        }
+        std::uint32_t index = begin;
 
-        const std::uint32_t byte_begin = begin >> 3u;
-        const std::uint32_t byte_end = end >> 3u;
-
-        if (byte_end > byte_begin)
-        {
-            std::memset(bits + byte_begin, 0, static_cast<std::size_t>(byte_end - byte_begin));
-        }
-
-        for (std::uint32_t index = byte_end << 3u; index < end; ++index)
+        while (index < end && (index & 7u) != 0u)
         {
             write_bit(bits, index, false);
+            ++index;
+        }
+
+        while (index + 8u <= end)
+        {
+            bits[index >> 3u] = 0;
+            index += 8u;
+        }
+
+        while (index < end)
+        {
+            write_bit(bits, index, false);
+            ++index;
         }
     }
 
@@ -494,12 +495,26 @@ namespace ecs::detail
         {
             if (storage.changed_live[column] != 0)
             {
-                clear_bit_span(column_bits(storage, EColumnMark::Changed, column), begin, end);
+                std::uint8_t* bits = column_bits(storage, EColumnMark::Changed, column);
+                const std::uint32_t removed = count_set_bits(bits, begin, end);
+                clear_bit_span(bits, begin, end);
+
+                if (removed != 0)
+                {
+                    adjust_set_count(storage, EColumnMark::Changed, column, removed, 0u);
+                }
             }
 
             if (storage.added_live[column] != 0)
             {
-                clear_bit_span(column_bits(storage, EColumnMark::Added, column), begin, end);
+                std::uint8_t* bits = column_bits(storage, EColumnMark::Added, column);
+                const std::uint32_t removed = count_set_bits(bits, begin, end);
+                clear_bit_span(bits, begin, end);
+
+                if (removed != 0)
+                {
+                    adjust_set_count(storage, EColumnMark::Added, column, removed, 0u);
+                }
             }
         }
     }
@@ -514,18 +529,22 @@ namespace ecs::detail
                                 MarkStorage& dst_storage,
                                 EColumnMark mark) const
     {
-        if (count == 0 || src_column >= columns_.size() || dst_column >= dst.columns_.size() ||
-            !column_live(src_storage, mark, src_column))
+        if (count == 0 || src_column >= columns_.size() || dst_column >= dst.columns_.size())
         {
             return;
         }
 
-        copy_bit_span(column_bits(src_storage, mark, src_column),
-                      src_local,
-                      column_bits(dst_storage, mark, dst_column),
-                      dst_local,
-                      count);
-        live_flags(dst_storage, mark)[dst_column] = 1;
+        if (!column_live(src_storage, mark, src_column))
+        {
+            return;
+        }
+
+        std::uint8_t* dst_bits = column_bits(dst_storage, mark, dst_column);
+        const std::uint8_t* src_bits = column_bits(src_storage, mark, src_column);
+        const std::uint32_t removed = count_set_bits(dst_bits, dst_local, dst_local + count);
+        const std::uint32_t added = count_set_bits(src_bits, src_local, src_local + count);
+        copy_bit_span(src_bits, src_local, dst_bits, dst_local, count);
+        adjust_set_count(dst_storage, mark, dst_column, removed, added);
 
         if (mark == EColumnMark::Changed && dst_column < dst_storage.changed_filled.size())
         {
@@ -568,6 +587,8 @@ namespace ecs::detail
         std::fill(storage.added_live.begin(),
                   storage.added_live.end(),
                   static_cast<std::uint8_t>(0));
+        std::fill(storage.changed_set.begin(), storage.changed_set.end(), 0u);
+        std::fill(storage.added_set.begin(), storage.added_set.end(), 0u);
         std::fill(storage.changed_filled.begin(), storage.changed_filled.end(), 0u);
     }
 } // namespace ecs::detail
