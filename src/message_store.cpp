@@ -33,8 +33,7 @@ namespace ecs::detail
             }
         }
 
-        entries_.push_back(
-            Entry{desc.key, desc.name, 0, desc.size, desc.align == 0 ? 1u : desc.align});
+        entries_.push_back(Entry{desc.key, desc.name, 0, desc.size});
         built_ = false;
         return EStatus::Ok;
     }

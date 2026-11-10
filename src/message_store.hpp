@@ -18,7 +18,6 @@ namespace ecs::detail
             const void* key = nullptr;
             const char* name = nullptr;
             std::uint32_t size = 0;
-            std::uint32_t align = 0;
         };
 
         EStatus register_type(const Desc& desc);
@@ -50,7 +49,6 @@ namespace ecs::detail
             const char* name = "";
             std::uint16_t id = 0;
             std::uint32_t size = 0;
-            std::uint32_t align = 0;
         };
 
         struct Queue

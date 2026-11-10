@@ -2,10 +2,7 @@
 
 namespace ecs
 {
-    EStatus World::register_message_impl(const void* type_key,
-                                         const char* name,
-                                         std::uint32_t size,
-                                         std::uint32_t align)
+    EStatus World::register_message_impl(const void* type_key, const char* name, std::uint32_t size)
     {
         if (impl_->built_)
         {
@@ -21,7 +18,6 @@ namespace ecs
         desc.key = type_key;
         desc.name = name;
         desc.size = size;
-        desc.align = align;
         const EStatus status = impl_->messages_->register_type(desc);
 
         if (status == EStatus::Ok)

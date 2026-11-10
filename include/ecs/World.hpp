@@ -516,8 +516,7 @@ namespace ecs
             static_assert(std::is_trivially_destructible_v<T>);
             return register_message_impl(component_type_key<T>(),
                                          MessageTraits<T>::name(),
-                                         static_cast<std::uint32_t>(sizeof(T)),
-                                         static_cast<std::uint32_t>(alignof(T)));
+                                         static_cast<std::uint32_t>(sizeof(T)));
         }
 
         template <typename T>
@@ -941,10 +940,7 @@ namespace ecs
                                        const char* name,
                                        ERelationCleanup cleanup,
                                        ERelationFlags flags);
-        EStatus register_message_impl(const void* type_key,
-                                      const char* name,
-                                      std::uint32_t size,
-                                      std::uint32_t align);
+        EStatus register_message_impl(const void* type_key, const char* name, std::uint32_t size);
         EStatus emit_impl(const void* type_key, const void* bytes, std::uint32_t size);
         [[nodiscard]] std::uint32_t message_count_impl(const void* type_key) const;
         void each_message_impl(const void* type_key,
