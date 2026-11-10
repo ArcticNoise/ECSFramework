@@ -20,6 +20,7 @@ add_executable(ecs_tests
     test_world_components.cpp
     test_component_span.cpp
     test_query.cpp
+    test_column_span.cpp
     test_singleton.cpp
     test_command_buffer.cpp
     test_oneframe.cpp

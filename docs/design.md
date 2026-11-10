@@ -341,6 +341,12 @@ auto q = world.query<Position, const Velocity, Exclude<Disabled>>();
 q.each([](Entity e, Position& p, const Velocity& v) { /* p is mutable → modified */ });
 
 std::size_t n = q.count();
+
+q.each_chunk([](std::uint32_t count, ColumnSpan<Position> positions, ColumnSpan<const Velocity> velocities) {
+    for (std::uint32_t i = 0; i < count; ++i) {
+        positions[i].x += velocities[i].x;
+    }
+});
 ```
 
 Rules:
@@ -350,6 +356,10 @@ Rules:
 - `Changed<T>` / `Added<T>` (and their `const` forms) require the column, then keep rows whose mark is set. Several of these terms are AND. `count` counts those rows. Const is a read. Mutable is a write and marks modified. Wrappers do not nest. Tracking for `T` starts at `build()` when the program instantiates the term. A resolved query after `build()` turns tracking on immediately when no system is running. Inside `update`, a system that resolves the term queues the request, and the wave applies it after the systems join; marks for that type start on the next wave. Earlier adds and writes are not reconstructed. A type the program never names this way is untracked and does not fill or copy mark bits. The bits are owned by that `World`'s archetype store. Another `World` on another thread has its own pages. A query with no `Changed` or `Added` term does not test marks inside the row loop.
 - Singleton types in a query are illegal (`IsSingleton`); use `world.singleton`. `count()` is 0 and `each` does not run. This includes `const T` and `Exclude<T>`. Outside a system, `last_status()` is `IsSingleton` and `last_error()` is `"IsSingleton"`. If any system is running on the calling thread, the status is stored on that innermost system's slot instead, even when the query targets another `World`. The queried world's `last_status()` / `last_error()` stay unchanged. After the wave, `update()` returns `IsSingleton`, `last_status()` is `IsSingleton`, and `last_error()` is `"<SystemName> IsSingleton"`. If several systems in the wave fail, the one earliest in that wave is reported (wave order is `SystemId` ascending). Later waves, OneFrame strip, and the frame increment are skipped, same as `AccessConflict`. An unregistered term still matches nothing and does not report `IsSingleton`.
 - Empty match (0 archetypes, or 0 entities): `each` is a no-op, `count()==0`. Tested.
+`each_chunk` walks the same archetypes, in the same order, as `each`. It invokes the callable once per contiguous run of matching rows. With no `Changed` or `Added` term, a run is one non-empty chunk. The first argument is that run's row count. Each following argument is a `ColumnSpan` for one non-exclude term, in query order. `Exclude` is not passed. `Optional` is passed: `data()` is null and `size()` is 0 when that archetype has no column, while the row-count argument is still the run length.
+
+`ColumnSpan<T>` is the column view: `data()` is the first element, `size()` is the row count, and `stride()` is the stored element size in bytes. `operator[]` addresses `data + index * stride`. For a component with stored size greater than zero, `stride()` is `sizeof(T)`. An empty component stores no column, so `stride()` is 0, `size()` is the run length, and `data()` is the same shared value `get` returns; every index names that one object. A mutable span (`T`, not `const T`) is a write. Handing it out marks every row of the run `Changed` when that type is tracked, the same as a mutable `each` reference, and records `OnModified` when such an observer exists. `ColumnSpan<const T>` is a read and marks nothing. Declared access, excludes, singletons, cross-world rejection, and structural edits deferred until the iteration returns are the same rules as `each`.
+
 - Queries cached by the sorted write/read/exclude id lists. Each entry stores the archetype ids that match and how many archetypes have already been considered. A later lookup appends only archetypes created since that count (ids are append-only). A steady-state lookup — the signature is cached and no archetype has been created — copies the match ids into caller storage and does not allocate. That copy is the iteration snapshot. The cache lock allows concurrent readers in one wave; structural changes wait until the wave's workers join.
 
 ## Systems
@@ -741,6 +751,7 @@ ecs/Changed.hpp              Changed
 ecs/Added.hpp                Added
 ecs/QueryTerm.hpp            QueryTerm
 ecs/Query.hpp                Query
+ecs/ColumnSpan.hpp           ColumnSpan
 ecs/ObserverId.hpp           ObserverId, kNullObserver
 ecs/OnAdded.hpp              OnAdded
 ecs/OnModified.hpp           OnModified

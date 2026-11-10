@@ -1353,6 +1353,16 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
+### Task 29: Column spans
+
+**Files:** `include/ecs/ColumnSpan.hpp`, `include/ecs/Query.hpp`, `include/ecs/World.hpp`, `include/ecs/ecs.hpp`, `tests/test_column_span.cpp`, `bench/main.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `Query::each_chunk` yields a row count and one `ColumnSpan` per non-exclude term, once per contiguous matching run (one non-empty chunk when the query has no `Changed` or `Added` term). `stride()` is the stored size, 0 for an empty component. A mutable span marks `Changed`. Access checks match `each`.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
 ## Self-review
 
 | Spec section | Task |
@@ -1375,6 +1385,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Relationships | 26 |
 | Serialization | 27 |
 | Prefabs | 28 |
+| Column spans | 29 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |
