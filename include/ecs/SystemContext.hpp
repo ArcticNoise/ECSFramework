@@ -49,7 +49,10 @@ namespace ecs
         EStatus remove(Entity entity);
 
         template <typename R>
-        EStatus add_relation(Entity source, Entity target);
+        EStatus add_relation(Entity source, Entity target, const R& payload = {});
+
+        template <typename R>
+        EStatus set_relation(Entity source, Entity target, const R& payload);
 
         template <typename R>
         EStatus remove_relation(Entity source, Entity target);

@@ -5,7 +5,9 @@ namespace ecs
     EStatus World::register_relation_impl(const void* type_key,
                                           const char* name,
                                           ERelationCleanup cleanup,
-                                          ERelationFlags flags)
+                                          ERelationFlags flags,
+                                          std::uint32_t payload_size,
+                                          std::uint32_t payload_align)
     {
         if (impl_->built_)
         {
@@ -26,13 +28,19 @@ namespace ecs
 
         if (status == EStatus::Ok)
         {
+            static_cast<void>(
+                impl_->relations_->set_payload_layout(type_key, payload_size, payload_align));
             impl_->built_ = false;
         }
 
         return status;
     }
 
-    EStatus World::apply_add_relation(ComponentTypeId relation, Entity source, Entity target)
+    EStatus World::apply_add_relation(ComponentTypeId relation,
+                                      Entity source,
+                                      Entity target,
+                                      const void* payload,
+                                      std::uint32_t payload_size)
     {
         if (impl_->relations_ == nullptr || !impl_->relations_->built())
         {
@@ -46,8 +54,26 @@ namespace ecs
             return EStatus::InvalidEntity;
         }
 
+        const std::uint32_t expected = impl_->relations_->payload_size_at(relation);
+
+        if (payload_size != 0 && payload_size != expected)
+        {
+            return EStatus::InvalidComponent;
+        }
+
+        const void* bytes = payload_size == 0 ? nullptr : payload;
         const detail::RelationStore::AddOutcome outcome =
             impl_->relations_->add(relation, source, target);
+
+        if (outcome.status == EStatus::Ok)
+        {
+            if (outcome.replaced)
+            {
+                impl_->relations_->erase_payload(relation, source, outcome.previous);
+            }
+
+            impl_->relations_->write_payload(relation, source, target, bytes);
+        }
 
         if (outcome.status != EStatus::Ok)
         {
@@ -94,6 +120,7 @@ namespace ecs
             return status;
         }
 
+        impl_->relations_->erase_payload(relation, source, target);
         impl_->fire_relation(EObserverKind::Removed,
                              impl_->relations_->key_at(relation),
                              source,
@@ -186,7 +213,11 @@ namespace ecs
         return impl_->relations_->testing_retained_bytes();
     }
 
-    EStatus World::add_relation_impl(const void* type_key, Entity source, Entity target)
+    EStatus World::add_relation_impl(const void* type_key,
+                                     Entity source,
+                                     Entity target,
+                                     const void* payload,
+                                     std::uint32_t payload_size)
     {
         if (foreign_running())
         {
@@ -218,13 +249,13 @@ namespace ecs
                 return EStatus::InvalidEntity;
             }
 
-            buf->add_relation(source, target, relation);
+            buf->add_relation(source, target, relation, payload, payload_size);
             return EStatus::Ok;
         }
 
         source = resolve_pending(source);
         target = resolve_pending(target);
-        return apply_add_relation(relation, source, target);
+        return apply_add_relation(relation, source, target, payload, payload_size);
     }
 
     EStatus World::remove_relation_impl(const void* type_key, Entity source, Entity target)
@@ -515,6 +546,7 @@ namespace ecs
                 return status;
             }
 
+            impl_->relations_->erase_payload(touch.relation, touch.source, touch.target);
             impl_->fire_relation(EObserverKind::Removed,
                                  impl_->relations_->key_at(touch.relation),
                                  touch.source,
@@ -636,5 +668,45 @@ namespace ecs
         {
             drain_relation_events();
         }
+    }
+
+    EStatus World::clone_outgoing_relation(ComponentTypeId relation,
+                                           Entity source,
+                                           Entity original_target,
+                                           Entity created,
+                                           Entity target)
+    {
+        const void* bytes = impl_->relations_->payload_ptr(relation, source, original_target);
+        const std::uint32_t size = impl_->relations_->payload_size_at(relation);
+        return apply_add_relation(relation, created, target, bytes, size);
+    }
+
+    void World::read_relation_payload(std::uint16_t id,
+                                      Entity source,
+                                      Entity target,
+                                      const void*& bytes,
+                                      std::uint32_t& size) const
+    {
+        bytes = nullptr;
+        size = 0;
+
+        if (impl_->relations_ == nullptr)
+        {
+            return;
+        }
+
+        size = impl_->relations_->payload_size_at(id);
+        bytes = impl_->relations_->payload_ptr(id, source, target);
+    }
+
+    void World::reset_relation_pairs()
+    {
+        if (impl_->relations_ == nullptr)
+        {
+            return;
+        }
+
+        impl_->relations_->clear_pairs();
+        impl_->relations_->clear_payloads();
     }
 } // namespace ecs

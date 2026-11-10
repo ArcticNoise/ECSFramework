@@ -47,7 +47,11 @@ namespace ecs
             void remove_span(Entity entity, const ComponentTypeId* types, std::uint32_t count);
             void set_singleton(ComponentTypeId type, const void* bytes, std::uint32_t size);
             void remove_singleton(ComponentTypeId type);
-            void add_relation(Entity source, Entity target, ComponentTypeId relation);
+            void add_relation(Entity source,
+                              Entity target,
+                              ComponentTypeId relation,
+                              const void* payload = nullptr,
+                              std::uint32_t payload_size = 0);
             void remove_relation(Entity source, Entity target, ComponentTypeId relation);
             EStatus instantiate(World& world,
                                 std::uint32_t index,
@@ -149,7 +153,18 @@ namespace ecs
                         else
                         {
                             std::memcpy(&target, bytes, sizeof(Entity));
-                            s = sink.add_relation(remap(cmd.entity), remap(target), cmd.type);
+                            const std::uint32_t extra =
+                                cmd.size > sizeof(Entity)
+                                    ? cmd.size - static_cast<std::uint32_t>(sizeof(Entity))
+                                    : 0u;
+                            const void* rel_payload =
+                                extra == 0 ? nullptr
+                                           : static_cast<const std::byte*>(bytes) + sizeof(Entity);
+                            s = sink.add_relation(remap(cmd.entity),
+                                                  remap(target),
+                                                  cmd.type,
+                                                  rel_payload,
+                                                  extra);
                         }
 
                         break;

@@ -8,7 +8,8 @@
 namespace
 {
     constexpr std::uint32_t kMagic = 0x31534345u;
-    constexpr std::uint32_t kVersion = 1;
+    constexpr std::uint32_t kVersion1 = 1;
+    constexpr std::uint32_t kVersion2 = 2;
     constexpr std::uint32_t kFlagPool = 1u;
     constexpr std::uint32_t kMaxName = 4096;
     constexpr std::uint32_t kMaxBlobField = 16u * 1024u * 1024u;
@@ -131,6 +132,7 @@ namespace
         std::uint16_t relation = 0;
         ecs::Entity source{};
         ecs::Entity target{};
+        std::vector<std::byte> payload;
     };
 
     struct SingRec
@@ -423,6 +425,16 @@ namespace ecs
                     record.name = state->store->name_at(id);
                     record.source = source;
                     record.target = target;
+                    record.relation = id;
+                    const std::uint32_t size = state->store->payload_size_at(id);
+                    const void* bytes = state->store->payload_ptr(id, source, target);
+
+                    if (bytes != nullptr && size != 0)
+                    {
+                        const auto* raw = static_cast<const std::byte*>(bytes);
+                        record.payload.assign(raw, raw + size);
+                    }
+
                     state->relations->push_back(std::move(record));
                 });
         }
@@ -452,9 +464,20 @@ namespace ecs
         const std::uint32_t slot_count =
             full_pool && next > 0 ? static_cast<std::uint32_t>(next - 1) : 0;
         const std::uint32_t free_count = full_pool ? impl_->pool_.free_count() : 0;
+        bool write_payloads = false;
+
+        for (const RelRec& record : relations)
+        {
+            if (!record.payload.empty())
+            {
+                write_payloads = true;
+                break;
+            }
+        }
+
         Writer out;
         out.u32(kMagic);
-        out.u32(kVersion);
+        out.u32(write_payloads ? kVersion2 : kVersion1);
         out.u32(full_pool ? kFlagPool : 0);
         out.u32(static_cast<std::uint32_t>(type_count));
         out.u32(slot_count);
@@ -581,6 +604,12 @@ namespace ecs
             out.u32(record.source.generation);
             out.u32(record.target.index);
             out.u32(record.target.generation);
+
+            if (write_payloads)
+            {
+                out.u32(static_cast<std::uint32_t>(record.payload.size()));
+                out.raw(record.payload.data(), static_cast<std::uint32_t>(record.payload.size()));
+            }
         }
 
         for (const detail::PrefabStore::SavedGraph& graph : prefabs)
@@ -658,7 +687,7 @@ namespace ecs
         const std::uint32_t magic = in.u32();
         const std::uint32_t version = in.u32();
 
-        if (!in.ok || magic != kMagic || version != kVersion)
+        if (!in.ok || magic != kMagic || (version != kVersion1 && version != kVersion2))
         {
             note_status(EStatus::CorruptData, "CorruptData");
             return EStatus::CorruptData;
@@ -954,6 +983,25 @@ namespace ecs
             record.source.generation = in.u32();
             record.target.index = in.u32();
             record.target.generation = in.u32();
+
+            if (version == kVersion2)
+            {
+                const std::uint32_t size = in.u32();
+
+                if (!in.ok || size > kMaxBlobField || size > in.left())
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                record.payload.resize(size);
+
+                if (size != 0 && !in.take(record.payload.data(), size))
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+            }
 
             if (!in.ok)
             {
@@ -1403,6 +1451,7 @@ namespace ecs
                 const Linked& item = linked[i];
                 static_cast<void>(
                     impl_->relations_->remove(item.relation, item.source, item.target));
+                impl_->relations_->erase_payload(item.relation, item.source, item.target);
             }
 
             for (std::size_t i = previous_singletons.size(); i-- > 0;)
@@ -1610,7 +1659,23 @@ namespace ecs
                 return EStatus::CorruptData;
             }
 
-            const EStatus linked_status = apply_add_relation(record.relation, source, target);
+            const std::uint32_t expected = impl_->relations_->payload_size_at(record.relation);
+            const std::uint32_t stored = static_cast<std::uint32_t>(record.payload.size());
+
+            if (stored != 0 && expected != 0 && stored != expected)
+            {
+                rollback();
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            const void* bytes =
+                stored == expected && expected != 0 ? record.payload.data() : nullptr;
+            const EStatus linked_status = apply_add_relation(record.relation,
+                                                             source,
+                                                             target,
+                                                             bytes,
+                                                             expected != 0 ? expected : 0);
 
             if (linked_status != EStatus::Ok)
             {

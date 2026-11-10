@@ -417,16 +417,51 @@ namespace ecs
         {
             static_assert(std::is_trivially_copyable_v<R>);
             static_assert(std::is_trivially_destructible_v<R>);
-            return register_relation_impl(component_type_key<R>(),
-                                          RelationTraits<R>::name(),
-                                          RelationTraits<R>::cleanup(),
-                                          RelationTraits<R>::flags());
+            return register_relation_impl(
+                component_type_key<R>(),
+                RelationTraits<R>::name(),
+                RelationTraits<R>::cleanup(),
+                RelationTraits<R>::flags(),
+                component_stored_size<R>(),
+                std::is_empty_v<R> ? 0u : static_cast<std::uint32_t>(alignof(R)));
         }
 
         template <typename R>
-        EStatus add_relation(Entity source, Entity target)
+        EStatus add_relation(Entity source, Entity target, const R& payload = {})
         {
-            return add_relation_impl(component_type_key<R>(), source, target);
+            return add_relation_impl(component_type_key<R>(),
+                                     source,
+                                     target,
+                                     &payload,
+                                     component_stored_size<R>());
+        }
+
+        template <typename R>
+        EStatus set_relation(Entity source, Entity target, const R& payload)
+        {
+            return set_relation_impl(component_type_key<R>(),
+                                     source,
+                                     target,
+                                     &payload,
+                                     component_stored_size<R>());
+        }
+
+        template <typename R>
+        [[nodiscard]] const R* get_relation(Entity source, Entity target) const
+        {
+            const void* ptr = get_relation_impl(component_type_key<R>(), source, target);
+
+            if (ptr == nullptr)
+            {
+                return nullptr;
+            }
+
+            if constexpr (std::is_empty_v<R>)
+            {
+                return &shared_empty<R>();
+            }
+
+            return static_cast<const R*>(ptr);
         }
 
         template <typename R>
@@ -481,6 +516,30 @@ namespace ecs
                                     {
                                         (*static_cast<std::remove_reference_t<Fn>*>(user))(target);
                                     });
+        }
+
+        template <typename R, typename Fn>
+        void each_descendants(Entity root, Fn&& fn) const
+        {
+            each_descendants_impl(component_type_key<R>(),
+                                  root,
+                                  &fn,
+                                  [](void* user, Entity child)
+                                  {
+                                      (*static_cast<std::remove_reference_t<Fn>*>(user))(child);
+                                  });
+        }
+
+        template <typename R, typename Fn>
+        void each_ancestors(Entity child, Fn&& fn) const
+        {
+            each_ancestors_impl(component_type_key<R>(),
+                                child,
+                                &fn,
+                                [](void* user, Entity parent)
+                                {
+                                    (*static_cast<std::remove_reference_t<Fn>*>(user))(parent);
+                                });
         }
 
         template <typename R, typename Fn>
@@ -939,14 +998,28 @@ namespace ecs
         EStatus register_relation_impl(const void* type_key,
                                        const char* name,
                                        ERelationCleanup cleanup,
-                                       ERelationFlags flags);
+                                       ERelationFlags flags,
+                                       std::uint32_t payload_size,
+                                       std::uint32_t payload_align);
         EStatus register_message_impl(const void* type_key, const char* name, std::uint32_t size);
         EStatus emit_impl(const void* type_key, const void* bytes, std::uint32_t size);
         [[nodiscard]] std::uint32_t message_count_impl(const void* type_key) const;
         void each_message_impl(const void* type_key,
                                void* user,
                                void (*fn)(void*, const void*)) const;
-        EStatus add_relation_impl(const void* type_key, Entity source, Entity target);
+        EStatus add_relation_impl(const void* type_key,
+                                  Entity source,
+                                  Entity target,
+                                  const void* payload,
+                                  std::uint32_t payload_size);
+        EStatus set_relation_impl(const void* type_key,
+                                  Entity source,
+                                  Entity target,
+                                  const void* payload,
+                                  std::uint32_t payload_size);
+        [[nodiscard]] const void* get_relation_impl(const void* type_key,
+                                                    Entity source,
+                                                    Entity target) const;
         EStatus remove_relation_impl(const void* type_key, Entity source, Entity target);
         [[nodiscard]] bool has_relation_impl(const void* type_key,
                                              Entity source,
@@ -981,6 +1054,14 @@ namespace ecs
                                      Entity source,
                                      void* user,
                                      void (*fn)(void*, Entity)) const;
+        void each_descendants_impl(const void* type_key,
+                                   Entity root,
+                                   void* user,
+                                   void (*fn)(void*, Entity)) const;
+        void each_ancestors_impl(const void* type_key,
+                                 Entity child,
+                                 void* user,
+                                 void (*fn)(void*, Entity)) const;
         void each_relation_added_impl(const void* type_key,
                                       void* user,
                                       void (*fn)(void*, Entity, Entity));
@@ -990,8 +1071,23 @@ namespace ecs
         EStatus cleanup_relations(Entity entity);
         void plan_relation_cascade(Entity root, std::vector<Entity>& order);
         EStatus destroy_components(Entity entity);
-        EStatus apply_add_relation(ComponentTypeId relation, Entity source, Entity target);
+        EStatus apply_add_relation(ComponentTypeId relation,
+                                   Entity source,
+                                   Entity target,
+                                   const void* payload = nullptr,
+                                   std::uint32_t payload_size = 0);
         EStatus apply_remove_relation(ComponentTypeId relation, Entity source, Entity target);
+        EStatus clone_outgoing_relation(ComponentTypeId relation,
+                                        Entity source,
+                                        Entity original_target,
+                                        Entity created,
+                                        Entity target);
+        void read_relation_payload(std::uint16_t id,
+                                   Entity source,
+                                   Entity target,
+                                   const void*& bytes,
+                                   std::uint32_t& size) const;
+        void reset_relation_pairs();
         [[nodiscard]] bool relation_mark_interested(const void* key,
                                                     bool changed,
                                                     bool added) const;
@@ -2076,14 +2172,25 @@ namespace ecs
     }
 
     template <typename R>
-    EStatus SystemContext::add_relation(Entity source, Entity target)
+    EStatus SystemContext::add_relation(Entity source, Entity target, const R& payload)
     {
         if (world_ == nullptr)
         {
             return EStatus::Internal;
         }
 
-        return world_->add_relation<R>(source, target);
+        return world_->add_relation<R>(source, target, payload);
+    }
+
+    template <typename R>
+    EStatus SystemContext::set_relation(Entity source, Entity target, const R& payload)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->set_relation<R>(source, target, payload);
     }
 
     template <typename R>

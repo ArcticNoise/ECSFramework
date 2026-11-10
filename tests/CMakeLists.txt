@@ -48,6 +48,7 @@ add_executable(ecs_tests
     test_chunk_skip.cpp
     test_p22.cpp
     test_messages.cpp
+    test_p24.cpp
     test_relation_scale.cpp
     test_load_fuzz.cpp
 )

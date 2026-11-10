@@ -339,9 +339,13 @@ namespace ecs
         world_->note_pending(pending, real);
     }
 
-    EStatus World::CommandSink::add_relation(Entity source, Entity target, ComponentTypeId relation)
+    EStatus World::CommandSink::add_relation(Entity source,
+                                             Entity target,
+                                             ComponentTypeId relation,
+                                             const void* payload,
+                                             std::uint32_t payload_size)
     {
-        return world_->apply_add_relation(relation, source, target);
+        return world_->apply_add_relation(relation, source, target, payload, payload_size);
     }
 
     EStatus World::CommandSink::remove_relation(Entity source,
@@ -564,8 +568,9 @@ namespace ecs
             struct Feed
             {
                 std::uint64_t* hash = nullptr;
+                const World* world = nullptr;
             };
-            Feed feed{&hash};
+            Feed feed{&hash, this};
             impl_->relations_->visit_pairs(
                 &feed,
                 [](void* user, std::uint16_t id, Entity source, Entity target)
@@ -576,6 +581,14 @@ namespace ecs
                     fnv1a_feed(*state->hash, &source.generation, sizeof(source.generation));
                     fnv1a_feed(*state->hash, &target.index, sizeof(target.index));
                     fnv1a_feed(*state->hash, &target.generation, sizeof(target.generation));
+                    const void* bytes = nullptr;
+                    std::uint32_t size = 0;
+                    state->world->read_relation_payload(id, source, target, bytes, size);
+
+                    if (bytes != nullptr && size != 0)
+                    {
+                        fnv1a_feed(*state->hash, bytes, size);
+                    }
                 });
         }
 
@@ -1104,12 +1117,15 @@ namespace ecs
 
                 for (Entity target : targets)
                 {
+                    const Entity original_target = target;
+
                     if (target == source)
                     {
                         target = created;
                     }
 
-                    const EStatus linked = apply_add_relation(id, created, target);
+                    const EStatus linked =
+                        clone_outgoing_relation(id, source, original_target, created, target);
 
                     if (linked != EStatus::Ok && status == EStatus::Ok)
                     {
@@ -1176,7 +1192,7 @@ namespace ecs
 
         if (impl_->relations_ != nullptr)
         {
-            impl_->relations_->clear_pairs();
+            reset_relation_pairs();
         }
 
         if (impl_->messages_ != nullptr)
