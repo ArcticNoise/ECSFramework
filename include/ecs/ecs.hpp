@@ -43,7 +43,6 @@
 #include <ecs/SystemReads.hpp>
 #include <ecs/SystemTraits.hpp>
 #include <ecs/SystemWrites.hpp>
-#include <ecs/TickIndex.hpp>
 #include <ecs/World.hpp>
 #include <ecs/WorldConfig.hpp>
 #include <ecs/Writes.hpp>

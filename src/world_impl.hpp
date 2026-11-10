@@ -863,6 +863,13 @@ namespace ecs
                 return;
             }
 
+            // A system on another world is on this thread. Resizing here races,
+            // and a pointer kept past the call dangles if that system destroys this world.
+            if (current_thread_frame() != nullptr)
+            {
+                return;
+            }
+
             if (track_changed_.size() <= id)
             {
                 track_changed_.resize(static_cast<std::size_t>(id) + 1u, 0);
@@ -884,6 +891,12 @@ namespace ecs
                 frame != nullptr && frame->pending_track_added != nullptr)
             {
                 frame->pending_track_added->push_back(id);
+                return;
+            }
+
+            // Same constraint as note_track_changed: do not write this world from a foreign system.
+            if (current_thread_frame() != nullptr)
+            {
                 return;
             }
 

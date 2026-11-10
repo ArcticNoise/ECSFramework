@@ -30,6 +30,13 @@ target_include_directories(ecs_mark_late_plugin PRIVATE "${CMAKE_SOURCE_DIR}/inc
 target_compile_features(ecs_mark_late_plugin PRIVATE cxx_std_20)
 target_compile_options(ecs_mark_late_plugin PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
+add_library(ecs_cold_pos_plugin SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../cold_pos_plugin.cpp")
+target_include_directories(ecs_cold_pos_plugin PRIVATE
+    "${CMAKE_SOURCE_DIR}/include"
+    "${CMAKE_SOURCE_DIR}/tests")
+target_compile_features(ecs_cold_pos_plugin PRIVATE cxx_std_20)
+target_compile_options(ecs_cold_pos_plugin PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
 add_library(ecs_relation_track_plugin SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../relation_track_plugin.cpp")
 target_include_directories(ecs_relation_track_plugin PRIVATE
     "${CMAKE_SOURCE_DIR}/include"
