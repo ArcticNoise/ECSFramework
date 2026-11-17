@@ -1083,19 +1083,29 @@ namespace ecs
             }
         }
 
-        template <bool RowMarks, int Mode, typename Fn>
-        void query_emit_filtered(Fn&& on_run,
-                                 std::uint32_t archetype,
-                                 std::uint32_t chunk,
-                                 void* const* bases,
-                                 const ComponentTypeId* types,
-                                 const Entity* entities,
-                                 std::uint32_t nrows,
-                                 bool track,
-                                 const std::uint32_t* changed_cols,
-                                 std::size_t nchanged,
-                                 const std::uint32_t* added_cols,
-                                 std::size_t nadded);
+        template <int Mode, typename Fn>
+        void query_emit_runs(Fn&& on_run,
+                             std::uint32_t archetype,
+                             std::uint32_t chunk,
+                             void* const* bases,
+                             const ComponentTypeId* types,
+                             const Entity* entities,
+                             std::uint32_t nrows,
+                             bool track,
+                             bool filter);
+
+        template <int Mode, typename Fn>
+        void query_emit_marked(Fn&& on_run,
+                               std::uint32_t archetype,
+                               std::uint32_t chunk,
+                               void* const* bases,
+                               const ComponentTypeId* types,
+                               const Entity* entities,
+                               std::uint32_t nrows,
+                               const std::uint32_t* changed_cols,
+                               std::size_t nchanged,
+                               const std::uint32_t* added_cols,
+                               std::size_t nadded);
 
         template <typename... Cs, typename Fn>
         void query_visit_runs(Fn&& on_run);
@@ -1849,47 +1859,62 @@ namespace ecs
         return total;
     }
 
-    template <bool RowMarks, int Mode, typename Fn>
-    void World::query_emit_filtered(Fn&& on_run,
-                                    std::uint32_t archetype,
-                                    std::uint32_t chunk,
-                                    void* const* bases,
-                                    const ComponentTypeId* types,
-                                    const Entity* entities,
-                                    std::uint32_t nrows,
-                                    bool track,
-                                    const std::uint32_t* changed_cols,
-                                    std::size_t nchanged,
-                                    const std::uint32_t* added_cols,
-                                    std::size_t nadded)
+    template <int Mode, typename Fn>
+    void World::query_emit_runs(Fn&& on_run,
+                                std::uint32_t archetype,
+                                std::uint32_t chunk,
+                                void* const* bases,
+                                const ComponentTypeId* types,
+                                const Entity* entities,
+                                std::uint32_t nrows,
+                                bool track,
+                                bool filter)
     {
-        const std::uint64_t* disabled =
-            Mode == 1 ? nullptr : query_disabled_words(archetype, chunk);
+        const std::uint64_t* disabled = nullptr;
+        std::uint32_t begin = 0;
 
-        if (disabled == nullptr)
+        if (filter) [[unlikely]]
         {
-            if constexpr (Mode == 2)
+            disabled = query_disabled_words(archetype, chunk);
+
+            if (disabled != nullptr)
             {
-                return;
+                begin = next_row_with(disabled, 0, nrows, Mode == 2);
             }
-            else if constexpr (!RowMarks)
+            else if constexpr (Mode == 2)
             {
-                on_run(bases, types, entities, 0, nrows, track);
                 return;
             }
         }
 
-        if constexpr (!RowMarks)
+        // One call site, so the callback is inlined once.
+        while (begin < nrows)
         {
-            std::uint32_t begin = next_row_with(disabled, 0, nrows, Mode == 2);
+            const std::uint32_t end =
+                disabled == nullptr ? nrows : next_row_with(disabled, begin, nrows, Mode != 2);
+            on_run(bases, types, entities, begin, end - begin, track);
+            begin = disabled == nullptr ? nrows : next_row_with(disabled, end, nrows, Mode == 2);
+        }
+    }
 
-            while (begin < nrows)
-            {
-                const std::uint32_t end = next_row_with(disabled, begin, nrows, Mode != 2);
-                on_run(bases, types, entities, begin, end - begin, track);
-                begin = next_row_with(disabled, end, nrows, Mode == 2);
-            }
+    template <int Mode, typename Fn>
+    void World::query_emit_marked(Fn&& on_run,
+                                  std::uint32_t archetype,
+                                  std::uint32_t chunk,
+                                  void* const* bases,
+                                  const ComponentTypeId* types,
+                                  const Entity* entities,
+                                  std::uint32_t nrows,
+                                  const std::uint32_t* changed_cols,
+                                  std::size_t nchanged,
+                                  const std::uint32_t* added_cols,
+                                  std::size_t nadded)
+    {
+        const std::uint64_t* disabled =
+            Mode == 1 ? nullptr : query_disabled_words(archetype, chunk);
 
+        if (Mode == 2 && disabled == nullptr)
+        {
             return;
         }
 
@@ -1900,24 +1925,21 @@ namespace ecs
         {
             bool keep = row_disabled(disabled, local) == (Mode == 2);
 
-            if constexpr (RowMarks)
+            for (std::size_t i = 0; keep && i < nchanged; ++i)
             {
-                for (std::size_t i = 0; keep && i < nchanged; ++i)
-                {
-                    keep = query_row_marked(archetype, chunk, changed_cols[i], local, false);
-                }
+                keep = query_row_marked(archetype, chunk, changed_cols[i], local, false);
+            }
 
-                for (std::size_t i = 0; keep && i < nadded; ++i)
-                {
-                    keep = query_row_marked(archetype, chunk, added_cols[i], local, true);
-                }
+            for (std::size_t i = 0; keep && i < nadded; ++i)
+            {
+                keep = query_row_marked(archetype, chunk, added_cols[i], local, true);
             }
 
             if (!keep)
             {
                 if (run_count != 0)
                 {
-                    on_run(bases, types, entities, run_begin, run_count, RowMarks || track);
+                    on_run(bases, types, entities, run_begin, run_count, true);
                     run_count = 0;
                 }
 
@@ -1934,7 +1956,7 @@ namespace ecs
 
         if (run_count != 0)
         {
-            on_run(bases, types, entities, run_begin, run_count, RowMarks || track);
+            on_run(bases, types, entities, run_begin, run_count, true);
         }
     }
 
@@ -2134,24 +2156,15 @@ namespace ecs
                             continue;
                         }
 
-                        if (filter_enable) [[unlikely]]
-                        {
-                            query_emit_filtered<false, kEnableMode>(on_run,
-                                                                    archetype,
-                                                                    chunk,
-                                                                    bases,
-                                                                    term_types,
-                                                                    entities,
-                                                                    nrows,
-                                                                    track,
-                                                                    nullptr,
-                                                                    0,
-                                                                    nullptr,
-                                                                    0);
-                            continue;
-                        }
-
-                        on_run(bases, term_types, entities, 0, nrows, track);
+                        query_emit_runs<kEnableMode>(on_run,
+                                                     archetype,
+                                                     chunk,
+                                                     bases,
+                                                     term_types,
+                                                     entities,
+                                                     nrows,
+                                                     track,
+                                                     filter_enable);
                     }
                 }
                 else
@@ -2209,18 +2222,17 @@ namespace ecs
                             continue;
                         }
 
-                        query_emit_filtered<true, kEnableMode>(on_run,
-                                                               archetype,
-                                                               chunk,
-                                                               bases,
-                                                               term_types,
-                                                               entities,
-                                                               nrows,
-                                                               track,
-                                                               changed_cols,
-                                                               nchanged,
-                                                               added_cols,
-                                                               nadded);
+                        query_emit_marked<kEnableMode>(on_run,
+                                                       archetype,
+                                                       chunk,
+                                                       bases,
+                                                       term_types,
+                                                       entities,
+                                                       nrows,
+                                                       changed_cols,
+                                                       nchanged,
+                                                       added_cols,
+                                                       nadded);
                     }
                 }
             });
@@ -2570,24 +2582,15 @@ namespace ecs
                     return;
                 }
 
-                if (filter_enable) [[unlikely]]
-                {
-                    query_emit_filtered<false, kEnableMode>(on_run,
-                                                            archetype,
-                                                            chunk,
-                                                            bases,
-                                                            term_types,
-                                                            entities,
-                                                            nrows,
-                                                            track,
-                                                            nullptr,
-                                                            0,
-                                                            nullptr,
-                                                            0);
-                    return;
-                }
-
-                on_run(bases, term_types, entities, 0, nrows, track);
+                query_emit_runs<kEnableMode>(on_run,
+                                             archetype,
+                                             chunk,
+                                             bases,
+                                             term_types,
+                                             entities,
+                                             nrows,
+                                             track,
+                                             filter_enable);
                 return;
             }
 
@@ -2611,18 +2614,17 @@ namespace ecs
                 return;
             }
 
-            query_emit_filtered<true, kEnableMode>(on_run,
-                                                   archetype,
-                                                   chunk,
-                                                   bases,
-                                                   term_types,
-                                                   entities,
-                                                   nrows,
-                                                   track,
-                                                   changed_cols,
-                                                   nchanged,
-                                                   added_cols,
-                                                   nadded);
+            query_emit_marked<kEnableMode>(on_run,
+                                           archetype,
+                                           chunk,
+                                           bases,
+                                           term_types,
+                                           entities,
+                                           nrows,
+                                           changed_cols,
+                                           nchanged,
+                                           added_cols,
+                                           nadded);
         };
         parallel_run(work.data(),
                      static_cast<std::uint32_t>(work.size()),

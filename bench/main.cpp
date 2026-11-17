@@ -905,9 +905,12 @@ int main()
     const Case parallel_cases[] = {
         {"parallel_each_1m", &prepare_parallel, &run_parallel_each},
     };
-    const Case late_cases[] = {
+    const Case rel_cases[] = {
         {"relation_term_100k", &prepare_rel_query, &run_rel_term},
         {"relation_walk_100k", &prepare_rel_query, &run_rel_walk},
+    };
+    // Its own group, after the others, so the 1,000,000-row world is built after their rounds.
+    const Case disabled_cases[] = {
         {"disabled_10pct", &prepare_disabled, &run_disabled},
     };
 
@@ -921,7 +924,8 @@ int main()
     }
 
     std::vector<Sample> samples(std::size(cases) + std::size(tag_cases) +
-                                std::size(parallel_cases) + std::size(late_cases));
+                                std::size(parallel_cases) + std::size(rel_cases) +
+                                std::size(disabled_cases));
 
     for (int round = 0; round < kRounds; ++round)
     {
@@ -982,7 +986,7 @@ int main()
 
     for (int warm = 0; warm < 1; ++warm)
     {
-        for (const Case& item : late_cases)
+        for (const Case& item : rel_cases)
         {
             item.prepare();
             item.run();
@@ -991,13 +995,34 @@ int main()
 
     for (int round = 0; round < kRounds; ++round)
     {
-        for (std::size_t i = 0; i < std::size(late_cases); ++i)
+        for (std::size_t i = 0; i < std::size(rel_cases); ++i)
         {
-            late_cases[i].prepare();
+            rel_cases[i].prepare();
             const auto t0 = std::chrono::steady_clock::now();
-            late_cases[i].run();
+            rel_cases[i].run();
             const auto t1 = std::chrono::steady_clock::now();
             samples[std::size(cases) + std::size(tag_cases) + std::size(parallel_cases) + i]
+                .ns.push_back(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+        }
+    }
+
+    for (const Case& item : disabled_cases)
+    {
+        item.prepare();
+        item.run();
+    }
+
+    for (int round = 0; round < kRounds; ++round)
+    {
+        for (std::size_t i = 0; i < std::size(disabled_cases); ++i)
+        {
+            disabled_cases[i].prepare();
+            const auto t0 = std::chrono::steady_clock::now();
+            disabled_cases[i].run();
+            const auto t1 = std::chrono::steady_clock::now();
+            samples[std::size(cases) + std::size(tag_cases) + std::size(parallel_cases) +
+                    std::size(rel_cases) + i]
                 .ns.push_back(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
         }
@@ -1032,14 +1057,25 @@ int main()
                   << " max_ns=" << *hi << '\n';
     }
 
-    for (std::size_t i = 0; i < std::size(late_cases); ++i)
+    for (std::size_t i = 0; i < std::size(rel_cases); ++i)
     {
         const std::size_t sample_i =
             std::size(cases) + std::size(tag_cases) + std::size(parallel_cases) + i;
         const long long med = median_of(samples[sample_i].ns);
         const auto [lo, hi] =
             std::minmax_element(samples[sample_i].ns.begin(), samples[sample_i].ns.end());
-        std::cout << "case=" << late_cases[i].name << " median_ns=" << med << " min_ns=" << *lo
+        std::cout << "case=" << rel_cases[i].name << " median_ns=" << med << " min_ns=" << *lo
+                  << " max_ns=" << *hi << '\n';
+    }
+
+    for (std::size_t i = 0; i < std::size(disabled_cases); ++i)
+    {
+        const std::size_t sample_i = std::size(cases) + std::size(tag_cases) +
+                                     std::size(parallel_cases) + std::size(rel_cases) + i;
+        const long long med = median_of(samples[sample_i].ns);
+        const auto [lo, hi] =
+            std::minmax_element(samples[sample_i].ns.begin(), samples[sample_i].ns.end());
+        std::cout << "case=" << disabled_cases[i].name << " median_ns=" << med << " min_ns=" << *lo
                   << " max_ns=" << *hi << '\n';
     }
 
