@@ -140,6 +140,7 @@ namespace
     };
 
     ecs::World* g_query = nullptr;
+    ecs::World* g_parallel = nullptr;
     ecs::World* g_column = nullptr;
     ecs::World* g_structural = nullptr;
     std::vector<ecs::Entity>* g_structural_entities = nullptr;
@@ -167,6 +168,48 @@ namespace
     void run_query()
     {
         g_query->query<BenchPosition, const BenchVelocity, const BenchHealth>().each(
+            [](ecs::Entity,
+               BenchPosition& position,
+               const BenchVelocity& velocity,
+               const BenchHealth& health)
+            {
+                position.x += velocity.x;
+                position.y += velocity.y;
+                position.z += static_cast<float>(health.value & 1);
+            });
+    }
+
+    // Built after the other cases are timed so those rows are not resident during them.
+    void prepare_parallel()
+    {
+        if (g_parallel != nullptr)
+        {
+            return;
+        }
+
+        ecs::WorldConfig cfg{};
+        cfg.thread_count = 0;
+        static ecs::World parallel{cfg};
+        static_cast<void>(parallel.register_component<BenchPosition>());
+        static_cast<void>(parallel.register_component<BenchVelocity>());
+        static_cast<void>(parallel.register_component<BenchHealth>());
+        static_cast<void>(parallel.build());
+
+        for (int i = 0; i < kQueryEntities; ++i)
+        {
+            const ecs::Entity entity = parallel.create();
+            static_cast<void>(
+                parallel.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
+            static_cast<void>(parallel.add<BenchVelocity>(entity, {0.5f, 0.25f, 0.125f}));
+            static_cast<void>(parallel.add<BenchHealth>(entity, {i}));
+        }
+
+        g_parallel = &parallel;
+    }
+
+    void run_parallel_each()
+    {
+        g_parallel->query<BenchPosition, const BenchVelocity, const BenchHealth>().parallel_each(
             [](ecs::Entity,
                BenchPosition& position,
                const BenchVelocity& velocity,
@@ -817,6 +860,9 @@ int main()
     const Case tag_cases[] = {
         {"tag_move_100k", &prepare_tags, &run_tags},
     };
+    const Case parallel_cases[] = {
+        {"parallel_each_1m", &prepare_parallel, &run_parallel_each},
+    };
     const Case rel_cases[] = {
         {"relation_term_100k", &prepare_rel_query, &run_rel_term},
         {"relation_walk_100k", &prepare_rel_query, &run_rel_walk},
@@ -831,7 +877,8 @@ int main()
         }
     }
 
-    std::vector<Sample> samples(std::size(cases) + std::size(tag_cases) + std::size(rel_cases));
+    std::vector<Sample> samples(std::size(cases) + std::size(tag_cases) +
+                                std::size(parallel_cases) + std::size(rel_cases));
 
     for (int round = 0; round < kRounds; ++round)
     {
@@ -870,6 +917,28 @@ int main()
 
     for (int warm = 0; warm < 1; ++warm)
     {
+        for (const Case& item : parallel_cases)
+        {
+            item.prepare();
+            item.run();
+        }
+    }
+
+    for (int round = 0; round < kRounds; ++round)
+    {
+        for (std::size_t i = 0; i < std::size(parallel_cases); ++i)
+        {
+            parallel_cases[i].prepare();
+            const auto t0 = std::chrono::steady_clock::now();
+            parallel_cases[i].run();
+            const auto t1 = std::chrono::steady_clock::now();
+            samples[std::size(cases) + std::size(tag_cases) + i].ns.push_back(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+        }
+    }
+
+    for (int warm = 0; warm < 1; ++warm)
+    {
         for (const Case& item : rel_cases)
         {
             item.prepare();
@@ -885,8 +954,9 @@ int main()
             const auto t0 = std::chrono::steady_clock::now();
             rel_cases[i].run();
             const auto t1 = std::chrono::steady_clock::now();
-            samples[std::size(cases) + std::size(tag_cases) + i].ns.push_back(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+            samples[std::size(cases) + std::size(tag_cases) + std::size(parallel_cases) + i]
+                .ns.push_back(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
         }
     }
 
@@ -909,9 +979,20 @@ int main()
                   << " max_ns=" << *hi << '\n';
     }
 
-    for (std::size_t i = 0; i < std::size(rel_cases); ++i)
+    for (std::size_t i = 0; i < std::size(parallel_cases); ++i)
     {
         const std::size_t sample_i = std::size(cases) + std::size(tag_cases) + i;
+        const long long med = median_of(samples[sample_i].ns);
+        const auto [lo, hi] =
+            std::minmax_element(samples[sample_i].ns.begin(), samples[sample_i].ns.end());
+        std::cout << "case=" << parallel_cases[i].name << " median_ns=" << med << " min_ns=" << *lo
+                  << " max_ns=" << *hi << '\n';
+    }
+
+    for (std::size_t i = 0; i < std::size(rel_cases); ++i)
+    {
+        const std::size_t sample_i =
+            std::size(cases) + std::size(tag_cases) + std::size(parallel_cases) + i;
         const long long med = median_of(samples[sample_i].ns);
         const auto [lo, hi] =
             std::minmax_element(samples[sample_i].ns.begin(), samples[sample_i].ns.end());
@@ -921,7 +1002,9 @@ int main()
 
     const ecs::Entity first{1, 0};
     const BenchPosition* sample = g_query->get<BenchPosition>(first);
+    const BenchPosition* parallel_sample = g_parallel->get<BenchPosition>(first);
     const float checksum = sample != nullptr ? sample->x : 0.f;
+    const float parallel_checksum = parallel_sample != nullptr ? parallel_sample->x : 0.f;
     const ecs::Entity hit = g_oneframe_entities->front();
     const int stripped =
         (!g_oneframe->has<BenchHit>(hit) && g_oneframe->has<BenchPosition>(hit)) ? 1 : 0;
@@ -939,10 +1022,10 @@ int main()
             ? 1
             : 0;
     const int rel_match = (g_rel_term_sum != 0 && g_rel_term_sum == g_rel_walk_sum) ? 1 : 0;
-    std::cout << "checksum " << checksum << " stripped " << stripped << " living "
-              << g_structural->living_count() << " span_clear " << span_clear << " tag_clear "
-              << tag_clear << " tag_errors " << g_tag_errors << " sparse_sum "
-              << g_changed_sparse_sum << " plain_read_sum " << g_plain_read_sum << " rel_sum "
-              << g_rel_term_sum << '\n';
+    std::cout << "checksum " << checksum << " parallel_checksum " << parallel_checksum
+              << " stripped " << stripped << " living " << g_structural->living_count()
+              << " span_clear " << span_clear << " tag_clear " << tag_clear << " tag_errors "
+              << g_tag_errors << " sparse_sum " << g_changed_sparse_sum << " plain_read_sum "
+              << g_plain_read_sum << " rel_sum " << g_rel_term_sum << '\n';
     return (tag_clear == 1 && rel_match == 1) ? 0 : 1;
 }

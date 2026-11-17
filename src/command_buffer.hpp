@@ -357,6 +357,18 @@ namespace ecs
             [[nodiscard]] std::size_t size() const;
             [[nodiscard]] EStatus status_at(std::size_t index) const;
             void clear();
+            [[nodiscard]] EntityIndex pending_cursor() const
+            {
+                return next_pending_;
+            }
+            [[nodiscard]] EntityIndex pending_creates() const
+            {
+                return pending_creates_;
+            }
+            [[nodiscard]] SystemId pending_origin() const
+            {
+                return origin_;
+            }
 
         private:
             enum class EKind : std::uint8_t
@@ -415,6 +427,160 @@ namespace ecs
             SystemId origin_ = 0;
             EntityIndex next_pending_ = 1;
             EntityIndex pending_creates_ = 0;
+
+            [[nodiscard]] static Entity remap_part_id(Entity entity,
+                                                      EntityIndex base,
+                                                      EntityIndex src_next,
+                                                      EntityIndex dest_base)
+            {
+                if (!is_pending(entity))
+                {
+                    return entity;
+                }
+
+                const EntityIndex raw = entity.index & ~kPendingFlag;
+
+                if (raw < base || raw >= src_next)
+                {
+                    return entity;
+                }
+
+                entity.index = kPendingFlag | (dest_base + (raw - base));
+                return entity;
+            }
+
+            void remap_part_payload(Command& cmd,
+                                    EntityIndex base,
+                                    EntityIndex src_next,
+                                    EntityIndex dest_base)
+            {
+                if (cmd.size < sizeof(Entity) || cmd.data_offset >= data_.size())
+                {
+                    return;
+                }
+
+                std::byte* bytes = data_.data() + cmd.data_offset;
+
+                if (cmd.kind == EKind::Clone || cmd.kind == EKind::AddRelation ||
+                    cmd.kind == EKind::RemoveRelation)
+                {
+                    Entity stored{};
+                    std::memcpy(&stored, bytes, sizeof(Entity));
+                    stored = remap_part_id(stored, base, src_next, dest_base);
+                    std::memcpy(bytes, &stored, sizeof(Entity));
+                    return;
+                }
+
+                if (cmd.kind != EKind::CreateN && cmd.kind != EKind::Instantiate)
+                {
+                    return;
+                }
+
+                std::uint32_t count = 0;
+                std::uint32_t header = 0;
+
+                if (cmd.kind == EKind::CreateN)
+                {
+                    struct Header
+                    {
+                        std::uint32_t count = 0;
+                        std::uint32_t type_count = 0;
+                    };
+                    Header decoded{};
+
+                    if (cmd.size < sizeof(Header))
+                    {
+                        return;
+                    }
+
+                    std::memcpy(&decoded, bytes, sizeof(Header));
+                    count = decoded.count;
+                    header = static_cast<std::uint32_t>(sizeof(Header));
+                }
+                else
+                {
+                    struct Header
+                    {
+                        std::uint32_t index = 0;
+                        std::uint32_t generation = 0;
+                        std::uint32_t count = 0;
+                    };
+                    Header decoded{};
+
+                    if (cmd.size < sizeof(Header))
+                    {
+                        return;
+                    }
+
+                    std::memcpy(&decoded, bytes, sizeof(Header));
+                    count = decoded.count;
+                    header = static_cast<std::uint32_t>(sizeof(Header));
+                }
+
+                if (count == 0)
+                {
+                    return;
+                }
+
+                const std::uint32_t bytes_needed =
+                    header + count * static_cast<std::uint32_t>(sizeof(Entity));
+
+                if (bytes_needed > cmd.size || cmd.data_offset > data_.size() ||
+                    bytes_needed > data_.size() - cmd.data_offset)
+                {
+                    return;
+                }
+
+                for (std::uint32_t i = 0; i < count; ++i)
+                {
+                    Entity stored{};
+                    std::byte* slot = bytes + header + static_cast<std::size_t>(i) * sizeof(Entity);
+                    std::memcpy(&stored, slot, sizeof(Entity));
+                    stored = remap_part_id(stored, base, src_next, dest_base);
+                    std::memcpy(slot, &stored, sizeof(Entity));
+                }
+            }
+
+        public:
+            void arm_part(EntityIndex base, EntityIndex already_pending)
+            {
+                next_pending_ = base == 0 ? static_cast<EntityIndex>(1) : base;
+                pending_creates_ = already_pending;
+            }
+
+            void take_from(CommandBuffer& src, EntityIndex base, EntityIndex already_pending)
+            {
+                const EntityIndex src_next = src.next_pending_;
+                const EntityIndex local_count = src_next > base ? src_next - base : 0;
+                const EntityIndex created = src.pending_creates_ > already_pending
+                                                ? src.pending_creates_ - already_pending
+                                                : 0;
+
+                if (!src.commands_.empty())
+                {
+                    const auto shift = static_cast<std::uint32_t>(data_.size());
+                    const EntityIndex dest_base = next_pending_;
+                    data_.insert(data_.end(), src.data_.begin(), src.data_.end());
+
+                    for (Command cmd : src.commands_)
+                    {
+                        if (cmd.size != 0)
+                        {
+                            cmd.data_offset += shift;
+                        }
+
+                        cmd.entity = remap_part_id(cmd.entity, base, src_next, dest_base);
+                        commands_.push_back(cmd);
+                        remap_part_payload(commands_.back(), base, src_next, dest_base);
+                    }
+
+                    pending_creates_ += created;
+                    next_pending_ += local_count;
+                }
+
+                src.clear();
+                src.next_pending_ = 1;
+            }
         };
     } // namespace detail
 

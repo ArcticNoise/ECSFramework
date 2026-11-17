@@ -1361,9 +1361,17 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 - [x] Failing tests, then implementation, then green.
 
+### Task 30: In-system parallel each
+
+**Files:** `include/ecs/Query.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/World.hpp`, `src/world_parallel.cpp`, `src/part_emit.hpp`, `tests/test_parallel_each.cpp`, `bench/main.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `parallel_each` / `parallel_each_chunk` split one query across the world's existing worker pool, by chunk, and return after every part finishes. The callback writes only the current entity. Commands and messages merge in part order. `state_hash()` does not depend on `thread_count`. One thread, one chunk, a busy pool, or a mutable empty component runs as one part on the caller, under the same rules.
+
+- [x] Failing tests, then implementation, then green.
+
 ---
 
-### Task 30: Relation query terms
+### Task 31: Relation query terms
 
 **Files:** `include/ecs/RelationTo.hpp`, `include/ecs/RelationAny.hpp`, `include/ecs/RelationQuery.hpp`, `include/ecs/QueryTerm.hpp`, `include/ecs/World.hpp`, `include/ecs/ecs.hpp`, `src/world_relation_query.cpp`, `src/world_impl.hpp`, `tests/test_relation_query.cpp`, `bench/main.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
 
@@ -1396,7 +1404,8 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Serialization | 27 |
 | Prefabs | 28 |
 | Column spans | 29 |
-| Relation query terms | 30 |
+| Parallel each | 30 |
+| Relation query terms | 31 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |

@@ -26,6 +26,11 @@ namespace ecs::detail
 
         void run(Task* tasks, std::size_t count);
 
+        [[nodiscard]] bool busy() const
+        {
+            return remaining_.load(std::memory_order_acquire) != 0;
+        }
+
     private:
         void worker_loop();
 

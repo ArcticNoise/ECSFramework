@@ -179,6 +179,7 @@ Given the same sequence of public API calls, the same registered types in the sa
 5. Changing `thread_count` (including 1 vs N) must not change (4).
 6. The library never reads wall-clock time, `rand`, `std::hash` on pointers, or unordered containers for simulation state. `std::unordered_*` is forbidden for anything that affects iteration, ids, or baked schedule order.
 7. Parallel command-buffer playback is merged in `SystemId` ascending order, then entity index ascending within a system.
+8. `parallel_each` and `parallel_each_chunk` split chunks in archetype-id order, then chunk index. After the call returns, component bytes, played commands, and message order match the serial `each` / `each_chunk` of that same query. Pending entity id bit patterns observed inside the callback are not part of this guarantee.
 
 Type identity: a component/system type is identified by a stable string name supplied at registration (`"Position"`), not by `typeid` (MSVC `typeid` is stable enough in one binary but not a contract). Dense `ComponentTypeId` values are assigned by sorting registered names lexicographically at `World::build()` so TU registration order does not affect ids. Registration is a recording phase: until the first successful `build()`, `register_component` / `register_system` may be called freely. After the first successful `build()`, further `register_*` is rejected with `WorldNotBuilt` (ids and the baked schedule stay frozen). A second `build()` with the same registered set may still succeed and **preserves singleton values**.
 
@@ -350,6 +351,10 @@ public:
     std::size_t query_count() const;      // World owns matching; Query::count forwards here
     template <typename... Cs, typename Fn>
     void query_each(Fn&&);                // World owns iteration; Query::each forwards here
+    template <typename... Cs, typename Fn>
+    void query_parallel_each(Fn&&);       // same rows; chunks may run on the world pool
+    template <typename... Cs, typename Fn>
+    void query_parallel_each_chunk(Fn&&);
 
     template <typename Event, typename Fn>
     Result<ObserverId> observer(Fn&&);     // Event = OnAdded<T> / OnModified<T> / OnRemoved<T>
@@ -404,6 +409,16 @@ Rules:
 `each_chunk` walks the same archetypes, in the same order, as `each`. It invokes the callable once per contiguous run of matching rows. With no `Changed` or `Added` term, a run is one non-empty chunk. The first argument is that run's row count. Each following argument is a `ColumnSpan` for one non-exclude term, in query order. `Exclude` is not passed. `Optional` is passed: `data()` is null and `size()` is 0 when that archetype has no column, while the row-count argument is still the run length. A query that names `RelationTo` or `RelationAny` is not this walk: see the relation-term rule.
 
 `ColumnSpan<T>` is the column view: `data()` is the first element, `size()` is the row count, and `stride()` is the stored element size in bytes. `operator[]` addresses `data + index * stride`. For a component with stored size greater than zero, `stride()` is `sizeof(T)`. An empty component stores no column, so `stride()` is 0, `size()` is the run length, and `data()` is the same shared value `get` returns; every index names that one object. A mutable span (`T`, not `const T`) is a write. Handing it out marks every row of the run `Changed` when that type is tracked, the same as a mutable `each` reference, and records `OnModified` when such an observer exists. `ColumnSpan<const T>` is a read and marks nothing. Declared access, excludes, singletons, cross-world rejection, and structural edits deferred until the iteration returns are the same rules as `each`. A `ColumnSpan` and its `data()` / `operator[]` are valid only until `each_chunk` returns.
+
+`parallel_each` and `parallel_each_chunk` visit the same rows, in the same per-chunk order, as `each` and `each_chunk`. The world's existing worker pool runs the chunks. There is no second pool. Non-empty matching chunks are ordered by archetype id, then chunk index. Part `i` of `P` receives the half-open range `[i * N / P, (i + 1) * N / P)`. `P` is the minimum of the pool's worker count and `N`. The call returns only after every part has finished. The whole range runs as one part on the calling thread when `thread_count` resolves to 1, when fewer than two chunks match, when the pool is already running (a wave, or an outer `parallel_each`), when any mutable term is an empty component (one shared value), or when the command buffer cannot give each part a disjoint pending-id range below the pending flag. One part follows the same rules as several, so the result does not depend on which path ran.
+
+The callback may write only components of the current entity, and only types the system already declares as writes. It must not write another entity, a singleton, or any scratch shared with another part. Structural changes go through the command buffer, as they do for `each`. Each part records into its own buffer. After the join those buffers append in part order, which is chunk order, and part-local pending ids are rewritten into one dense range that continues the parent buffer. Playback then matches a serial `each`. The pending `Entity` values the callback observes are not the serial bit patterns: later parts start at a higher base. Do not store a pending handle in a component. Those bytes are not rewritten. Real ids assigned at playback still match serial `each` when the same creates happen in chunk order. A part does not see creates recorded by other parts, so near `max_entities` a part can return a pending id where serial `each` returns `kNullEntity`. Playback runs the merged creates in chunk order, and the ones that do not fit fail there with `CapacityExceeded`. The world after the call matches serial `each` when the callback does not branch on the returned id.
+
+A mutable term with no `Changed` or `Added` filter fills `Changed` for every matched archetype on the caller before any part starts. That is the fill serial `each` does, but serial `each` reaches a later archetype only after the earlier ones, so during the callback a later archetype already shows its bits. After the call, the bits and the per-column set-bit counts match serial `each`. `Added` is not set by the write. A query with a `Changed` or `Added` term marks per row, and each row's chunk page belongs to the part that owns the chunk. Pages for the visited chunks are created on the caller before the parts run, so no part resizes the page list.
+
+`emit`, `create`, `destroy`, `add`, and `remove` from a part are safe. Messages recorded on a part are replayed in part order when the call joins. Inside a system they join that system's pending lane: `message_count` and `each_message` still do not see the system's own emits until the wave commits. Outside a system, an `emit` from the callback is visible when `parallel_each` returns, in the same order as serial `each`, for every `thread_count`; serial `each` makes it visible immediately. `remove_observer` and `set_system_enabled` from the callback outside a system also apply when the call returns, in chunk order. The callback cannot call another `World`, even outside a system and even on the calling thread: that call is `AccessConflict`. Outside a system the first error in chunk order becomes `last_status()`, with `last_error()` `"parallel_each <detail>"`, for example `"parallel_each cross-world"`. A nested `parallel_each` runs as one part inside the outer part, and its commands and emits join the outer part in chunk order. `state_hash()` does not change with `thread_count`.
+
+`SystemContext::parallel_each` uses the same callable rules as `each`, including an optional leading `Entity` and `T*` as `Optional`. There is no `SystemContext::parallel_each_chunk`. A system calls `ctx.world().query<...>().parallel_each_chunk`. Excludes on that query are still the system's excludes.
 
 - Queries cached by the sorted write/read/exclude id lists, the `Or` groups, and, when the query names a relation term, a suffix after the `Or` ids. Each group is sorted and made unique when the query ids are collected; the cache compares those bytes with `memcmp` and does not sort again on lookup. Group order is the order of the `Or` terms. The suffix is three ids per relation term, in pack order: a marker that is not a component id (`0xFFFF`), the relation id, and a kind (target read, target write, or any target). It is not an `Or` group. Archetype matching reads only the groups, so the suffix does not change which archetypes match, and the target entity is not part of the key. Two queries that differ only by relation id or kind do not share an entry. A query that never names a relation term stores no suffix. Each entry stores the archetype ids that match and how many archetypes have already been considered. A later lookup appends only archetypes created since that count (ids are append-only). A steady-state lookup — the signature is cached and no archetype has been created — copies the match ids into caller storage and does not allocate. That copy is the iteration snapshot. The cache lock allows concurrent readers in one wave; structural changes wait until the wave's workers join.
 
@@ -482,7 +497,7 @@ If two systems conflict and have **no** explicit `DependsOn` either way:
 
 Parallelism: a wave may run on the worker pool. `thread_count == 1` still uses the same wave decomposition (tests compare 1 vs N).
 
-Workers never allocate from a shared heap in a racing way for simulation data: each system gets a command buffer in thread-local state keyed by that `World`. A system of world A that calls world B uses B's slot (or B's immediate path), not A's buffer, excludes, modified set, or access sets.
+Workers never allocate from a shared heap in a racing way for simulation data: each system gets a command buffer in thread-local state keyed by that `World`. A system of world A that calls world B uses B's slot (or B's immediate path), not A's buffer, excludes, modified set, or access sets. `parallel_each` uses this same pool. While a wave is running, the pool is busy and `parallel_each` stays on the system thread.
 
 After each wave: merge command buffers in `SystemId` order, apply structural changes, fire structural observers (`OnAdded`/`OnRemoved`), then proceed.
 
@@ -512,6 +527,8 @@ public:
     void each_message(Fn&&) const;
     template <typename Fn>
     void each(Fn&&);         // declared Reads/Writes/Excludes; Entity parameter optional
+    template <typename Fn>
+    void parallel_each(Fn&&); // same callable rules as each; chunks may run on the world pool
 };
 ```
 
@@ -867,6 +884,7 @@ Every public API has tests. Required boundary classes:
 - Serialization: full save/load restores `state_hash`; `Append` remaps relation targets and declared `Entity` offsets; truncated, bad magic, unknown version, and unknown component names return `CorruptData` or `InvalidComponent` without mutating the world.
 - Determinism: 100 repeated runs, same hash; hash independent of thread count.
 - `query.each` on empty world; exclude-only; write marks modified; read does not.
+- `parallel_each`: same component bytes as serial `each` at several `thread_count` values; `Changed` / `Added` counts after a parallel write; `state_hash` identical; empty query; a single chunk; command-buffer and message order; creates near `max_entities`; pending ids inside relation, clone, `create_n`, and prefab commands; `OnModified` with a `Changed` filter; nested calls and their emits; cross-world rejection at one and several threads.
 
 No test may use wall-clock as an oracle for simulation values.
 
