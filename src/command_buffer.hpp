@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -23,14 +24,6 @@ namespace ecs
         {
             return (entity.index & kPendingFlag) != 0;
         }
-
-        // One offset walk for Append load and command playback.
-        void rewrite_entity_fields(std::byte* bytes,
-                                   std::uint32_t size,
-                                   const std::uint32_t* offsets,
-                                   std::uint32_t count,
-                                   Entity (*map)(Entity stored, const void* user),
-                                   const void* user);
 
         class CommandBuffer
         {
@@ -74,17 +67,11 @@ namespace ecs
                                 Entity* out);
             // Adds per-call overrides to the Instantiate command just recorded.
             void patch_instantiate(const World::PrefabPatch* patches, std::uint32_t count);
-            // Records declared Entity offsets for the command just written. count == 0 is a no-op.
-            void note_value_fields(std::uint32_t payload_at,
-                                   std::uint32_t value_size,
-                                   const std::uint32_t* offsets,
-                                   std::uint32_t count);
-            void note_last_span_fields(std::uint32_t index,
-                                       const std::uint32_t* offsets,
-                                       std::uint32_t count);
-            void note_last_patch_fields(std::uint32_t patch_index,
-                                        const std::uint32_t* offsets,
-                                        std::uint32_t count);
+            // Notes each declared Entity field of value `slot` in the command just recorded that
+            // holds a pending id, so playback resolves it. Slot 0 is the value of an add, a
+            // singleton set, or a relation payload; a span, create_n, or override list counts from
+            // 0 in recorded order. No-op when no such field holds a pending id.
+            void note_pending_fields(std::uint32_t slot, std::span<const std::uint32_t> offsets);
             void set_pending_origin(SystemId origin);
 
             template <typename Sink>
@@ -99,9 +86,9 @@ namespace ecs
                     const Command& cmd = commands_[i];
                     EStatus s = EStatus::Internal;
 
-                    if (cmd.entity_fields != 0)
+                    if (cmd.pending_fields != 0)
                     {
-                        remap_playback_value_fields(cmd);
+                        resolve_pending_fields(cmd);
                     }
 
                     switch (cmd.kind)
@@ -493,9 +480,10 @@ namespace ecs
             struct Command
             {
                 EKind kind = EKind::Create;
-                // Occupies padding after kind so sizeof(Command) stays 24 and World::Impl does not
-                // grow.
-                std::uint8_t entity_fields = 0;
+                // Set when a trailer after the payload lists Entity fields recorded holding a
+                // pending id. It sits in the padding after kind, so Command and Impl keep their
+                // size.
+                std::uint8_t pending_fields = 0;
                 Entity entity{};
                 ComponentTypeId type = 0;
                 std::uint32_t size = 0;
@@ -503,8 +491,6 @@ namespace ecs
             };
 
             static_assert(sizeof(Command) == 24);
-            static_assert(offsetof(Command, size) == 16);
-            static_assert(offsetof(Command, data_offset) == 20);
 
             std::uint32_t append_bytes(const void* bytes, std::uint32_t size);
             [[nodiscard]] const void* payload(const Command& cmd) const;
@@ -528,16 +514,16 @@ namespace ecs
             [[nodiscard]] bool decode_remove_span(const Command& cmd,
                                                   std::vector<ComponentTypeId>& types) const;
             [[nodiscard]] Entity remap(Entity entity) const;
-            void remap_playback_value_fields(const Command& cmd);
-            void remap_merged_value_fields(Command& cmd,
-                                           EntityIndex base,
-                                           EntityIndex src_next,
-                                           EntityIndex dest_base);
-            void remap_tagged_fields(const Command& cmd,
-                                     Entity (*map)(Entity stored, const void* user),
-                                     const void* user);
-            [[nodiscard]] static Entity map_part_entity(Entity stored, const void* user);
-            [[nodiscard]] static Entity map_playback_entity(Entity stored, const void* user);
+            [[nodiscard]] bool last_value(std::uint32_t slot,
+                                          std::uint32_t& at,
+                                          std::uint32_t& size) const;
+            void resolve_pending_fields(const Command& cmd);
+            void renumber_pending_fields(const Command& cmd,
+                                         EntityIndex base,
+                                         EntityIndex src_next,
+                                         EntityIndex dest_base);
+            template <typename Map>
+            void map_pending_fields(const Command& cmd, Map map);
             [[nodiscard]] static bool read_patches(const void* payload,
                                                    std::uint32_t payload_size,
                                                    std::size_t offset,
@@ -697,9 +683,9 @@ namespace ecs
                         commands_.push_back(cmd);
                         remap_part_payload(commands_.back(), base, src_next, dest_base);
 
-                        if (commands_.back().entity_fields != 0)
+                        if (cmd.pending_fields != 0)
                         {
-                            remap_merged_value_fields(commands_.back(), base, src_next, dest_base);
+                            renumber_pending_fields(cmd, base, src_next, dest_base);
                         }
                     }
 

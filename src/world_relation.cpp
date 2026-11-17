@@ -250,6 +250,7 @@ namespace ecs
             }
 
             buf->add_relation(source, target, relation, payload, payload_size);
+            buf->note_pending_fields(0, entity_offsets_for(type_key));
             return EStatus::Ok;
         }
 
