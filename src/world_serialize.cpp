@@ -12,6 +12,13 @@ namespace
     constexpr std::uint32_t kVersion2 = 2;
     constexpr std::uint32_t kVersion3 = 3;
     constexpr std::uint32_t kVersion4 = 4;
+    constexpr std::uint32_t kVersion5 = 5;
+
+    struct SavedNameRec
+    {
+        ecs::Entity entity{};
+        std::string text;
+    };
 
     struct SavedArrayBlob
     {
@@ -485,6 +492,34 @@ namespace ecs
         }
 
         const bool write_arrays = !saved_entity_arrays.empty();
+        std::vector<SavedNameRec> saved_names;
+        const bool name_subset = selection.entities != nullptr;
+        Entity name_none{};
+        const Entity* name_filter = nullptr;
+        std::uint32_t name_filter_count = 0;
+
+        if (name_subset)
+        {
+            name_filter = entities.empty() ? &name_none : entities.data();
+            name_filter_count = static_cast<std::uint32_t>(entities.size());
+        }
+
+        export_names(name_filter,
+                     name_filter_count,
+                     &saved_names,
+                     [](void* user, Entity entity, const char* bytes, std::uint32_t size)
+                     {
+                         auto* out = static_cast<std::vector<SavedNameRec>*>(user);
+                         SavedNameRec record;
+                         record.entity = entity;
+
+                         if (bytes != nullptr && size != 0)
+                         {
+                             record.text.assign(bytes, size);
+                         }
+
+                         out->push_back(std::move(record));
+                     });
 
         bool write_disabled = false;
 
@@ -504,7 +539,11 @@ namespace ecs
 
         std::uint32_t version = kVersion1;
 
-        if (write_arrays)
+        if (!saved_names.empty())
+        {
+            version = kVersion5;
+        }
+        else if (write_arrays)
         {
             version = kVersion4;
         }
@@ -695,7 +734,7 @@ namespace ecs
             }
         }
 
-        if (write_arrays)
+        if (version == kVersion4 || version == kVersion5)
         {
             out.u32(static_cast<std::uint32_t>(saved_entity_arrays.size()));
 
@@ -710,6 +749,20 @@ namespace ecs
                 out.u32(row.count);
                 out.u32(static_cast<std::uint32_t>(row.bytes.size()));
                 out.raw(row.bytes.data(), static_cast<std::uint32_t>(row.bytes.size()));
+            }
+        }
+
+        if (version == kVersion5)
+        {
+            out.u32(static_cast<std::uint32_t>(saved_names.size()));
+
+            for (const SavedNameRec& record : saved_names)
+            {
+                const auto length = static_cast<std::uint16_t>(record.text.size());
+                out.u16(length);
+                out.raw(record.text.data(), length);
+                out.u32(record.entity.index);
+                out.u32(record.entity.generation);
             }
         }
 
@@ -754,7 +807,7 @@ namespace ecs
         const std::uint32_t magic = in.u32();
         const std::uint32_t version = in.u32();
 
-        if (!in.ok || magic != kMagic || version < kVersion1 || version > kVersion4)
+        if (!in.ok || magic != kMagic || version < kVersion1 || version > kVersion5)
         {
             note_status(EStatus::CorruptData, "CorruptData");
             return EStatus::CorruptData;
@@ -1220,7 +1273,7 @@ namespace ecs
 
         std::vector<SavedArrayBlob> loaded_entity_arrays;
 
-        if (version == kVersion4)
+        if (version == kVersion4 || version == kVersion5)
         {
             const std::uint32_t entity_array_count = in.u32();
 
@@ -1280,6 +1333,53 @@ namespace ecs
                 }
 
                 loaded_entity_arrays.push_back(std::move(row));
+            }
+        }
+
+        std::vector<SavedNameRec> loaded_names;
+
+        if (version == kVersion5)
+        {
+            const std::uint32_t name_count = in.u32();
+
+            if (!in.ok || !count_fits(name_count, 11, in.left()))
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            loaded_names.reserve(name_count);
+
+            for (std::uint32_t i = 0; i < name_count; ++i)
+            {
+                const std::uint16_t length = in.u16();
+
+                if (!in.ok || length == 0 || length > kMaxEntityName || length > in.left())
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                SavedNameRec record;
+                record.text.assign(length, '\0');
+
+                if (!in.take(record.text.data(), length))
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                record.entity.index = in.u32();
+                record.entity.generation = in.u32();
+
+                if (!in.ok || record.entity.index == 0 ||
+                    record.entity.index >= impl_->config_.max_entities)
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                loaded_names.push_back(std::move(record));
             }
         }
 
@@ -1536,6 +1636,68 @@ namespace ecs
             }
         }
 
+        std::vector<std::uint32_t> name_by_text(loaded_names.size());
+        std::vector<std::uint32_t> name_by_entity(loaded_names.size());
+
+        for (std::uint32_t i = 0; i < loaded_names.size(); ++i)
+        {
+            name_by_text[i] = i;
+            name_by_entity[i] = i;
+
+            if (!known(loaded_names[i].entity))
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+        }
+
+        std::sort(name_by_text.begin(),
+                  name_by_text.end(),
+                  [&](std::uint32_t left, std::uint32_t right)
+                  {
+                      if (loaded_names[left].text != loaded_names[right].text)
+                      {
+                          return loaded_names[left].text < loaded_names[right].text;
+                      }
+
+                      return loaded_names[left].entity.index < loaded_names[right].entity.index;
+                  });
+
+        for (std::size_t i = 1; i < name_by_text.size(); ++i)
+        {
+            if (loaded_names[name_by_text[i]].text == loaded_names[name_by_text[i - 1]].text)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+        }
+
+        std::sort(name_by_entity.begin(),
+                  name_by_entity.end(),
+                  [&](std::uint32_t left, std::uint32_t right)
+                  {
+                      return loaded_names[left].entity.index < loaded_names[right].entity.index;
+                  });
+
+        for (std::size_t i = 1; i < name_by_entity.size(); ++i)
+        {
+            if (loaded_names[name_by_entity[i]].entity.index ==
+                loaded_names[name_by_entity[i - 1]].entity.index)
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+        }
+
+        for (const SavedNameRec& record : loaded_names)
+        {
+            if (!find_by_name(record.text).is_null())
+            {
+                note_status(EStatus::AlreadyExists, "AlreadyExists");
+                return EStatus::AlreadyExists;
+            }
+        }
+
         const bool made_prefabs = impl_->prefabs_ == nullptr && !prefabs.empty();
         const detail::EntityPool::Image pool_image = impl_->pool_.capture();
 
@@ -1560,6 +1722,8 @@ namespace ecs
             Entity target{};
         };
         std::vector<Linked> linked;
+        std::vector<Entity> assigned_names;
+        const bool had_names = impl_->names_ != nullptr;
         const std::size_t event_mark = impl_->events_.size();
         const std::size_t event_bytes = impl_->event_data_.size;
         const std::size_t modified_mark = impl_->modified_.size();
@@ -1597,6 +1761,18 @@ namespace ecs
         };
         const auto rollback = [&]()
         {
+            for (Entity named : assigned_names)
+            {
+                static_cast<void>(clear_name_now(named));
+            }
+
+            assigned_names.clear();
+
+            if (!had_names)
+            {
+                impl_->free_names();
+            }
+
             if (impl_->arrays_ != nullptr)
             {
                 arrays_load_rollback();
@@ -1987,6 +2163,35 @@ namespace ecs
                 note_status(committed, "load");
                 return committed;
             }
+        }
+
+        for (const SavedNameRec& record : loaded_names)
+        {
+            Entity dest = record.entity;
+
+            if (mode == ELoadMode::Append)
+            {
+                dest = record.entity.index < remap_of.size() ? remap_of[record.entity.index]
+                                                             : kNullEntity;
+            }
+
+            if (dest.is_null())
+            {
+                rollback();
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            const EStatus named = set_name_now(dest, record.text);
+
+            if (named != EStatus::Ok)
+            {
+                rollback();
+                note_status(named, "load");
+                return named;
+            }
+
+            assigned_names.push_back(dest);
         }
 
         if (impl_->defer_observer_drain_ > 0)

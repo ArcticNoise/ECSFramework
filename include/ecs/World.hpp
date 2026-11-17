@@ -51,12 +51,15 @@
 #include <memory>
 #include <new>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace ecs
 {
+    inline constexpr std::uint32_t kMaxEntityName = 64;
+
     class World
     {
     public:
@@ -202,6 +205,10 @@ namespace ecs
         [[nodiscard]] Entity clone(Entity source);
         EStatus set_enabled(Entity entity, bool enabled);
         [[nodiscard]] bool is_enabled(Entity entity) const;
+        EStatus set_name(Entity entity, std::string_view name);
+        EStatus clear_name(Entity entity);
+        [[nodiscard]] std::string_view name(Entity entity) const;
+        [[nodiscard]] Entity find_by_name(std::string_view name) const;
         EStatus reset();
         EStatus destroy(Entity entity);
         [[nodiscard]] bool alive(Entity entity) const;
@@ -1385,6 +1392,7 @@ namespace ecs
         [[nodiscard]] std::size_t relation_retained_bytes() const;
         [[nodiscard]] std::uint32_t testing_chunk_capacity(Entity entity) const;
         [[nodiscard]] std::uint32_t testing_row_bytes(Entity entity) const;
+        [[nodiscard]] bool testing_names_allocated() const;
 
         template <typename T>
         static T& shared_empty()
@@ -1400,7 +1408,7 @@ namespace ecs
         }
 
         template <typename T>
-        static std::uint32_t entity_member_offset(Entity T::* member)
+        static std::uint32_t entity_member_offset(Entity T::*member)
         {
             static_assert(std::is_standard_layout_v<T>);
             alignas(T) unsigned char storage[sizeof(T)]{};
@@ -1522,6 +1530,14 @@ namespace ecs
         void arrays_load_rollback();
         EStatus arrays_load_commit();
         void arrays_clear_entities();
+        EStatus set_name_now(Entity entity, std::string_view name);
+        EStatus clear_name_now(Entity entity);
+        EStatus apply_recorded_name(Entity entity, const void* bytes, std::uint32_t size);
+        void export_names(
+            const Entity* filter,
+            std::uint32_t filter_count,
+            void* user,
+            void (*emit)(void* user, Entity entity, const char* bytes, std::uint32_t size)) const;
         void copy_array_names(std::vector<const char*>& out) const;
         [[nodiscard]] bool array_layout(const char* name,
                                         const void*& key,
@@ -3614,6 +3630,41 @@ namespace ecs
     inline bool SystemContext::is_enabled(Entity entity) const
     {
         return world_ != nullptr && world_->is_enabled(entity);
+    }
+
+    inline EStatus SystemContext::set_name(Entity entity, std::string_view name)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->set_name(entity, name);
+    }
+
+    inline EStatus SystemContext::clear_name(Entity entity)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->clear_name(entity);
+    }
+
+    inline std::string_view SystemContext::name(Entity entity) const
+    {
+        if (world_ == nullptr)
+        {
+            return {};
+        }
+
+        return world_->name(entity);
+    }
+
+    inline Entity SystemContext::find_by_name(std::string_view name) const
+    {
+        return world_ != nullptr ? world_->find_by_name(name) : kNullEntity;
     }
 
     inline EStatus SystemContext::create_n(std::uint32_t count, Entity* out)

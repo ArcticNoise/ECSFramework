@@ -462,6 +462,21 @@ namespace ecs::detail
         commands_.push_back(cmd);
     }
 
+    void CommandBuffer::set_name(Entity entity, const void* bytes, std::uint32_t size)
+    {
+        Command cmd;
+        cmd.kind = EKind::SetName;
+        cmd.entity = entity;
+        cmd.size = size;
+
+        if (size != 0)
+        {
+            cmd.data_offset = append_bytes(bytes, size);
+        }
+
+        commands_.push_back(cmd);
+    }
+
     void CommandBuffer::remove_relation(Entity source, Entity target, ComponentTypeId relation)
     {
         Command cmd;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ecs/CommandSink.hpp>
 #include <ecs/ComponentTypeId.hpp>
 #include <ecs/EStatus.hpp>
 #include <ecs/Entity.hpp>
@@ -55,6 +56,7 @@ namespace ecs
             void remove_relation(Entity source, Entity target, ComponentTypeId relation);
             void set_enabled(Entity entity, bool enabled);
             void array_resize(Entity entity, std::uint16_t array_id, std::uint32_t count);
+            void set_name(Entity entity, const void* bytes, std::uint32_t size);
             EStatus instantiate(World& world,
                                 std::uint32_t index,
                                 std::uint32_t generation,
@@ -378,6 +380,11 @@ namespace ecs
 
                         break;
                     }
+                    case EKind::SetName:
+                        s = sink.set_name(remap(cmd.entity),
+                                          cmd.size == 0 ? nullptr : payload(cmd),
+                                          cmd.size);
+                        break;
                     }
 
                     statuses_[i] = s;
@@ -425,6 +432,7 @@ namespace ecs
                 CreateN,
                 SetEnabled,
                 ArrayResize,
+                SetName,
             };
 
             struct Command
@@ -626,9 +634,24 @@ namespace ecs
                 src.next_pending_ = 1;
             }
         };
+
+        using NameApplyFn = EStatus (World::*)(Entity, const void*, std::uint32_t);
+        inline NameApplyFn name_apply = nullptr;
     } // namespace detail
 
     class World::Commands : public detail::CommandBuffer
     {
     };
+
+    inline EStatus World::CommandSink::set_name(Entity entity,
+                                                const void* bytes,
+                                                std::uint32_t size)
+    {
+        if (detail::name_apply == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return (world_->*detail::name_apply)(entity, bytes, size);
+    }
 } // namespace ecs

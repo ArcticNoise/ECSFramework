@@ -489,6 +489,8 @@ namespace ecs
             return EStatus::InvalidEntity;
         }
 
+        impl_->release_name(entity);
+
         if (!impl_->has_kind(EObserverKind::Removed))
         {
             impl_->detach(entity);
@@ -657,6 +659,7 @@ namespace ecs
             arrays_feed_hash(hash, &fnv1a_feed);
         }
 
+        impl_->feed_names(hash, &fnv1a_feed);
         return hash;
     }
 
@@ -1270,6 +1273,7 @@ namespace ecs
             arrays_reset();
         }
 
+        impl_->free_names();
         impl_->frame_ = 0;
         impl_->events_.clear();
         impl_->event_data_.clear();

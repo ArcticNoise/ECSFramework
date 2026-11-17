@@ -50,6 +50,11 @@ namespace ecs
         {
             return world.testing_row_bytes(entity);
         }
+
+        static bool names_allocated(const World& world)
+        {
+            return world.testing_names_allocated();
+        }
     };
 
     namespace testing
@@ -84,6 +89,11 @@ namespace ecs
         inline std::uint32_t row_bytes(const World& world, Entity entity)
         {
             return World::TestAccess::row_bytes(world, entity);
+        }
+
+        inline bool names_allocated(const World& world)
+        {
+            return World::TestAccess::names_allocated(world);
         }
     } // namespace testing
 } // namespace ecs

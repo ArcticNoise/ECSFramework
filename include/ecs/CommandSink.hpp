@@ -46,6 +46,7 @@ namespace ecs
                          const std::uint32_t* sizes,
                          std::uint32_t type_count);
         EStatus set_enabled(Entity entity, bool enabled);
+        EStatus set_name(Entity entity, const void* bytes, std::uint32_t size);
         void note_pending(Entity pending, Entity real);
 
     private:

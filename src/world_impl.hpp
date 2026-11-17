@@ -1065,9 +1065,77 @@ namespace ecs
         };
 
         std::vector<SerializerEntry> serializers_;
-        // Owned ArrayStore (world_array.cpp), freed by ~World. Raw and last, so neither ~Impl
-        // nor the offset of any other member changes.
+        // Owned ArrayStore (world_array.cpp), freed by ~World. Raw, so ~Impl does not run it
+        // and earlier member offsets stay put.
         void* arrays_ = nullptr;
+
+        // Name table (world_name.cpp). Null until the first stored name. The block starts with
+        // free / release / feed function pointers; memcpy keeps this file from naming that type.
+        void* names_ = nullptr;
+
+        void free_names()
+        {
+            if (names_ == nullptr)
+            {
+                return;
+            }
+
+            void (*free_store)(void*) = nullptr;
+            std::memcpy(&free_store, names_, sizeof(free_store));
+            void* store = names_;
+            names_ = nullptr;
+
+            if (free_store != nullptr)
+            {
+                free_store(store);
+            }
+        }
+
+        void release_name(Entity entity)
+        {
+            if (names_ == nullptr)
+            {
+                return;
+            }
+
+            struct Prefix
+            {
+                void (*free_store)(void*);
+                void (*release_entity)(void*, Entity);
+            };
+            Prefix prefix{};
+            std::memcpy(&prefix, names_, sizeof(prefix));
+
+            if (prefix.release_entity != nullptr)
+            {
+                prefix.release_entity(names_, entity);
+            }
+        }
+
+        void feed_names(std::uint64_t& hash,
+                        void (*feed)(std::uint64_t&, const void*, std::size_t)) const
+        {
+            if (names_ == nullptr || feed == nullptr)
+            {
+                return;
+            }
+
+            struct Prefix
+            {
+                void (*free_store)(void*);
+                void (*release_entity)(void*, Entity);
+                void (*feed_hash)(void*,
+                                  std::uint64_t*,
+                                  void (*)(std::uint64_t&, const void*, std::size_t));
+            };
+            Prefix prefix{};
+            std::memcpy(&prefix, names_, sizeof(prefix));
+
+            if (prefix.feed_hash != nullptr)
+            {
+                prefix.feed_hash(names_, &hash, feed);
+            }
+        }
 
         SerializerEntry& serializer_entry(const void* key);
 

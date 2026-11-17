@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -77,6 +78,10 @@ namespace ecs
         [[nodiscard]] Entity clone(Entity source);
         EStatus set_enabled(Entity entity, bool enabled);
         [[nodiscard]] bool is_enabled(Entity entity) const;
+        EStatus set_name(Entity entity, std::string_view name);
+        EStatus clear_name(Entity entity);
+        [[nodiscard]] std::string_view name(Entity entity) const;
+        [[nodiscard]] Entity find_by_name(std::string_view name) const;
         EStatus create_n(std::uint32_t count, Entity* out);
 
         template <typename T, typename... Rest>
