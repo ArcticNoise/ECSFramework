@@ -144,7 +144,9 @@ namespace
     ecs::World* g_column = nullptr;
     ecs::World* g_structural = nullptr;
     std::vector<ecs::Entity>* g_structural_entities = nullptr;
+#if defined(ECS_BENCH_FEATURES)
     ecs::World* g_playback = nullptr;
+#endif
     ecs::World* g_span = nullptr;
     std::vector<ecs::Entity>* g_span_entities = nullptr;
     ecs::World* g_oneframe = nullptr;
@@ -243,6 +245,7 @@ namespace
     {
     }
 
+#if defined(ECS_BENCH_FEATURES)
     void prepare_playback()
     {
     }
@@ -260,6 +263,7 @@ namespace
                 static_cast<void>(g_playback->remove<BenchVelocity>(entity));
             });
     }
+#endif
 
     void run_structural()
     {
@@ -403,6 +407,7 @@ namespace
         g_structural = &structural;
         g_structural_entities = &structural_entities;
 
+#if defined(ECS_BENCH_FEATURES)
         static ecs::World playback = make_world();
         static_cast<void>(playback.register_component<BenchPosition>());
         static_cast<void>(playback.register_component<BenchVelocity>());
@@ -415,6 +420,7 @@ namespace
         }
 
         g_playback = &playback;
+#endif
 
         static ecs::World span = make_world();
         static_cast<void>(span.register_component<BenchPosition>());
@@ -1039,7 +1045,6 @@ int main()
         {"query_1m", &prepare_query, &run_query},
         {"column_span_1m", &prepare_query, &run_column_span},
         {"structural_100k", &prepare_structural, &run_structural},
-        {"command_playback_100k", &prepare_playback, &run_playback},
         {"span_batch_100k", &prepare_span, &run_span_batch},
         {"span_singles_100k", &prepare_span, &run_span_singles},
         {"oneframe_250k", &prepare_oneframe, &run_oneframe},
@@ -1053,6 +1058,7 @@ int main()
         {"bulk_create_100k", &prepare_bulk, &run_bulk},
         {"bulk_singles_100k", &prepare_singles, &run_singles},
 #if defined(ECS_BENCH_FEATURES)
+        {"command_playback_100k", &prepare_playback, &run_playback},
         {"relation_add_remove", &prepare_features, &run_relation},
         {"prefab_instantiate", &prepare_features, &run_prefab},
         {"save_roundtrip", &prepare_features, &run_save},
