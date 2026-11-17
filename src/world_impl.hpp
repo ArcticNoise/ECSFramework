@@ -15,6 +15,7 @@
 #include <ecs/World.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -31,6 +32,20 @@
 
 namespace ecs
 {
+    namespace detail
+    {
+        // The invoke of the internal observer that carries every watch of one (kind, type)
+        // (world_watch.cpp). observer_impl orders type-wide observers before it.
+        void watch_dispatch(void* fn, Entity entity, const void* payload);
+    } // namespace detail
+
+    // Optional features, each owned by its own TU and null until first use.
+    struct Extras
+    {
+        void* names = nullptr;   // NameTable (world_name.cpp)
+        void* watches = nullptr; // WatchTable (world_watch.cpp)
+    };
+
     struct ModifiedMark
     {
         Entity entity{};
@@ -722,8 +737,6 @@ namespace ecs
             ComponentTypeId type = 0;
             std::uint32_t size = 0;
             std::uint32_t offset = 0;
-            // Watches inserted after this value do not see the event.
-            std::uint32_t ticket = 0;
         };
 
         ~Impl()
@@ -804,17 +817,6 @@ namespace ecs
             return info.value().id == type;
         }
 
-        void queue_watched(EObserverKind kind,
-                           Entity entity,
-                           ComponentTypeId type,
-                           const void* bytes);
-        [[nodiscard]] std::uint32_t watch_ticket() const;
-        void invoke_watches(EObserverKind kind,
-                            Entity entity,
-                            ComponentTypeId type,
-                            const void* bytes,
-                            std::uint32_t ticket);
-
         void queue_event(EObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes)
         {
             if (!has_kind(kind))
@@ -840,15 +842,8 @@ namespace ecs
                 }
             }
 
-            // One null check. The store exists only after the first per-entity watch.
             if (!any)
             {
-                if (watches_ == nullptr)
-                {
-                    return;
-                }
-
-                queue_watched(kind, entity, type, bytes);
                 return;
             }
 
@@ -861,7 +856,6 @@ namespace ecs
             ev.type = type;
             ev.size = info.size;
             ev.offset = static_cast<std::uint32_t>(offset);
-            ev.ticket = watches_ == nullptr ? 0u : watch_ticket();
             events_.push_back(ev);
         }
 
@@ -882,11 +876,7 @@ namespace ecs
             }
         }
 
-        void fire(EObserverKind kind,
-                  Entity entity,
-                  ComponentTypeId type,
-                  const void* bytes,
-                  std::uint32_t ticket)
+        void fire(EObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes)
         {
             alignas(64) unsigned char dummy[64]{};
             const void* payload = bytes != nullptr ? bytes : &dummy;
@@ -927,11 +917,6 @@ namespace ecs
                 o.invoke(o.fn, entity, payload);
                 invoking_observer_ = false;
                 flush_deferred_observers();
-            }
-
-            if (watches_ != nullptr)
-            {
-                invoke_watches(kind, entity, type, payload, ticket);
             }
         }
 
@@ -1098,10 +1083,17 @@ namespace ecs
         // Owned ArrayStore (world_array.cpp), freed by ~World. Raw and at the end, so neither
         // ~Impl nor the offset of any earlier member changes.
         void* arrays_ = nullptr;
-        // Per-entity watches (world_watch.cpp). Null until the first observe. Raw, same reason.
-        void* watches_ = nullptr;
-        // Owned NameTable (world_name.cpp), freed by ~World and reset. Raw for the same reason.
-        void* names_ = nullptr;
+        // Owned Extras, freed by ~World and reset: every lazily created optional feature (names,
+        // per-entity watches) behind one pointer, so a new feature does not grow Impl. Atomic
+        // because a parallel `observe` can create it while another part reads names.
+        std::atomic<Extras*> extras_{nullptr};
+
+        [[nodiscard]] Extras* extras() const
+        {
+            return extras_.load(std::memory_order_acquire);
+        }
+
+        Extras& ensure_extras();
 
         SerializerEntry& serializer_entry(const void* key);
 

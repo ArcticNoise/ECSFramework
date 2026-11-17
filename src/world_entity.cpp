@@ -362,6 +362,13 @@ namespace ecs
             return EStatus::Internal;
         }
 
+        // Hooks for watches recorded since the last playback go in first, so an event this
+        // playback queues reaches a watch whatever the command order.
+        if (const Extras* extras = impl_->extras(); extras != nullptr && extras->watches != nullptr)
+        {
+            watches_prepare();
+        }
+
         CommandSink sink{*this};
         return commands->playback(sink);
     }
@@ -489,18 +496,23 @@ namespace ecs
             return EStatus::InvalidEntity;
         }
 
-        if (impl_->names_ != nullptr)
+        if (const Extras* extras = impl_->extras())
         {
-            names_release(entity);
+            if (extras->names != nullptr)
+            {
+                names_release(entity);
+            }
+
+            // With an OnRemoved observer the watches stay until that batch has fired; the
+            // destroy loop in drain_observers drops them.
+            if (extras->watches != nullptr && !impl_->has_kind(EObserverKind::Removed))
+            {
+                watches_drop(entity);
+            }
         }
 
         if (!impl_->has_kind(EObserverKind::Removed))
         {
-            if (impl_->watches_ != nullptr)
-            {
-                drop_watches(entity);
-            }
-
             impl_->detach(entity);
             const EStatus s = impl_->pool_.destroy(entity);
             forget_pending_for(entity);
@@ -667,7 +679,7 @@ namespace ecs
             arrays_feed_hash(hash, &fnv1a_feed);
         }
 
-        if (impl_->names_ != nullptr)
+        if (const Extras* extras = impl_->extras(); extras != nullptr && extras->names != nullptr)
         {
             names_feed_hash(hash, &fnv1a_feed);
         }
@@ -1285,14 +1297,9 @@ namespace ecs
             arrays_reset();
         }
 
-        if (impl_->watches_ != nullptr)
+        if (impl_->extras() != nullptr)
         {
-            release_watches();
-        }
-
-        if (impl_->names_ != nullptr)
-        {
-            names_free();
+            extras_free();
         }
 
         impl_->frame_ = 0;

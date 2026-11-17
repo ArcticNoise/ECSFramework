@@ -135,6 +135,25 @@ namespace
         }
     };
 
+    struct WatchSetAfter
+    {
+        static constexpr const char* ecs_name = "WatchSetAfter";
+        using Writes = ecs::Writes<WatchPos>;
+        static ecs::Entity entity;
+        static int* fires;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            const auto id = ctx.observe<ecs::OnModified<WatchPos>>(entity,
+                                                                   [](ecs::Entity, const WatchPos&)
+                                                                   {
+                                                                       ++*WatchSetAfter::fires;
+                                                                   });
+            EXPECT_TRUE(id.has_value());
+            EXPECT_EQ(ctx.world().set<WatchPos>(entity, {6.f}), ecs::EStatus::Ok);
+        }
+    };
+
     struct WatchSpawn
     {
         static constexpr const char* ecs_name = "WatchSpawn";
@@ -142,7 +161,6 @@ namespace
         static int* fires;
         static ecs::Entity* seen;
         static ecs::EntityObserverId* id;
-        static bool pending_during_update;
 
         void update(ecs::SystemContext& ctx)
         {
@@ -157,7 +175,6 @@ namespace
                                                     });
             ASSERT_TRUE(watch.has_value());
             *WatchSpawn::id = watch.value();
-            pending_during_update = (watch.value().index & 0x80000000u) != 0;
             EXPECT_EQ(ctx.add<WatchPos>(created, {6.f}), ecs::EStatus::Ok);
         }
     };
@@ -224,7 +241,7 @@ namespace
     {
         static constexpr const char* ecs_name = "WatchFanout";
         using Writes = ecs::Writes<WatchTag, WatchPos>;
-        static std::vector<ecs::EntityIndex>* hits;
+        static std::vector<std::pair<int, ecs::EntityIndex>>* hits;
 
         void update(ecs::SystemContext& ctx)
         {
@@ -235,9 +252,17 @@ namespace
                         entity,
                         [](ecs::Entity watched, const WatchPos&)
                         {
-                            WatchFanout::hits->push_back(watched.index);
+                            WatchFanout::hits->emplace_back(1, watched.index);
                         });
                     EXPECT_TRUE(id.has_value());
+                    const auto second = ctx.observe<ecs::OnAdded<WatchPos>>(
+                        entity,
+                        [](ecs::Entity watched, const WatchPos& pos)
+                        {
+                            WatchFanout::hits->emplace_back(2 + static_cast<int>(pos.x),
+                                                            watched.index);
+                        });
+                    EXPECT_TRUE(second.has_value());
 
                     if ((entity.index % 2u) == 0u)
                     {
@@ -253,12 +278,13 @@ namespace
 
     ecs::Entity WatchTouch::entity{};
     int* WatchTouch::fires = nullptr;
+    ecs::Entity WatchSetAfter::entity{};
+    int* WatchSetAfter::fires = nullptr;
     ecs::Entity WatchTouchWide::entity{};
     int* WatchTouchWide::fires = nullptr;
     int* WatchSpawn::fires = nullptr;
     ecs::Entity* WatchSpawn::seen = nullptr;
     ecs::EntityObserverId* WatchSpawn::id = nullptr;
-    bool WatchSpawn::pending_during_update = false;
     int* WatchSpawnDestroy::destroyed = nullptr;
     ecs::EntityObserverId* WatchSpawnDestroy::id = nullptr;
     ecs::Entity WatchLateAdd::entity{};
@@ -267,7 +293,7 @@ namespace
     ecs::Entity WatchCross::foreign{};
     int* WatchCross::destroyed = nullptr;
     ecs::EStatus WatchCross::status = ecs::EStatus::Ok;
-    std::vector<ecs::EntityIndex>* WatchFanout::hits = nullptr;
+    std::vector<std::pair<int, ecs::EntityIndex>>* WatchFanout::hits = nullptr;
 } // namespace
 
 TEST(EntityObserver, OnlyTheWatchedEntityAndKind)
@@ -352,8 +378,16 @@ TEST(EntityObserver, TypeWideThenEntityInRegistrationOrder)
                                                      })
                     .has_value());
 
+    ASSERT_TRUE(world
+                    .observer<ecs::OnAdded<WatchPos>>(
+                        [&](ecs::Entity, const WatchPos&)
+                        {
+                            order.push_back(5);
+                        })
+                    .has_value());
+
     ASSERT_EQ(world.add<WatchPos>(entity, {1.f}), ecs::EStatus::Ok);
-    EXPECT_EQ(order, (std::vector<int>{1, 2, 3, 4}));
+    EXPECT_EQ(order, (std::vector<int>{1, 2, 5, 3, 4}));
 }
 
 TEST(EntityObserver, RejectsNullUnregisteredAndSingleton)
@@ -501,7 +535,7 @@ TEST(EntityObserver, RegisteredDuringCallbackMissesThatEvent)
     EXPECT_EQ(late, 1);
 }
 
-TEST(EntityObserver, SameBufferAddAndObserveOrder)
+TEST(EntityObserver, SameBufferSeesTheAddInEitherOrder)
 {
     ecs::World world = make_world();
     const ecs::Entity entity = world.create();
@@ -537,7 +571,7 @@ TEST(EntityObserver, SameBufferAddAndObserveOrder)
                             .has_value());
         });
 
-    EXPECT_EQ(seen, (std::vector<int>{7}));
+    EXPECT_EQ(seen, (std::vector<int>{7, 9}));
 }
 
 TEST(EntityObserver, DeferredModifiedMissesTheRegisteringSystem)
@@ -556,7 +590,7 @@ TEST(EntityObserver, DeferredModifiedMissesTheRegisteringSystem)
     EXPECT_EQ(fires, 1);
 }
 
-TEST(EntityObserver, DeferredModifiedSeesMarksWhenTypeWideAlreadyExists)
+TEST(EntityObserver, DeferredModifiedWaitsForTheNextStepEvenWithTypeWide)
 {
     ecs::World world = make_world(1, 16 * 1024, false);
     ASSERT_EQ(world.register_system<WatchTouchWide>(), ecs::EStatus::Ok);
@@ -577,7 +611,27 @@ TEST(EntityObserver, DeferredModifiedSeesMarksWhenTypeWideAlreadyExists)
     WatchTouchWide::fires = &watch_fires;
     ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
     EXPECT_EQ(type_fires, 1);
+    EXPECT_EQ(watch_fires, 0);
+    ASSERT_EQ(world.set<WatchPos>(entity, {8.f}), ecs::EStatus::Ok);
+    EXPECT_EQ(type_fires, 2);
     EXPECT_EQ(watch_fires, 1);
+}
+
+TEST(EntityObserver, DeferredModifiedSkipsCommandWritesOfItsStep)
+{
+    ecs::World world = make_world(1, 16 * 1024, false);
+    ASSERT_EQ(world.register_system<WatchSetAfter>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::Entity entity = world.create();
+    ASSERT_EQ(world.add<WatchPos>(entity, {1.f}), ecs::EStatus::Ok);
+    int fires = 0;
+    WatchSetAfter::entity = entity;
+    WatchSetAfter::fires = &fires;
+    ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
+    EXPECT_EQ(world.get<WatchPos>(entity)->x, 6.f);
+    EXPECT_EQ(fires, 0);
+    ASSERT_EQ(world.set<WatchPos>(entity, {8.f}), ecs::EStatus::Ok);
+    EXPECT_EQ(fires, 1);
 }
 
 TEST(EntityObserver, PendingEntityObserveThenAdd)
@@ -590,11 +644,9 @@ TEST(EntityObserver, PendingEntityObserveThenAdd)
     WatchSpawn::fires = &fires;
     WatchSpawn::seen = &seen;
     WatchSpawn::id = &id;
-    WatchSpawn::pending_during_update = false;
     ASSERT_EQ(world.register_system<WatchSpawn>(), ecs::EStatus::Ok);
     ASSERT_EQ(world.build(), ecs::EStatus::Ok);
     ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
-    EXPECT_TRUE(WatchSpawn::pending_during_update);
     EXPECT_EQ(fires, 6);
     EXPECT_TRUE(world.alive(seen));
     EXPECT_EQ(world.unobserve(id), ecs::EStatus::Ok);
@@ -842,7 +894,7 @@ TEST(EntityObserver, StateHashIgnoresWatches)
     EXPECT_EQ(watched.state_hash(), plain.state_hash());
 }
 
-TEST(EntityObserver, SuccessfulLoadDropsWatches)
+TEST(EntityObserver, LoadKeepsWatchesAndDoesNotReviveADestroyedHandle)
 {
     ecs::World source = make_world();
     const ecs::Entity saved_entity = source.create();
@@ -853,65 +905,40 @@ TEST(EntityObserver, SuccessfulLoadDropsWatches)
     const auto saved = source.save(selection);
     ASSERT_TRUE(saved.has_value());
 
-    ecs::World world = make_world();
-    const ecs::Entity blocker = world.create();
-    const ecs::Entity watched = world.create();
-    ASSERT_EQ(world.destroy(blocker), ecs::EStatus::Ok);
-    ASSERT_EQ(world.add<WatchPos>(watched, {3.f}), ecs::EStatus::Ok);
-    int type_fires = 0;
-    int watch_fires = 0;
-    ASSERT_TRUE(world
-                    .observer<ecs::OnAdded<WatchPos>>(
-                        [&](ecs::Entity, const WatchPos&)
-                        {
-                            ++type_fires;
-                        })
-                    .has_value());
-    const auto id = world.observe<ecs::OnModified<WatchPos>>(watched,
-                                                             [&](ecs::Entity, const WatchPos&)
-                                                             {
-                                                                 ++watch_fires;
-                                                             });
-    ASSERT_TRUE(id.has_value());
-    ASSERT_EQ(world.load(saved.value(), ecs::ELoadMode::RestoreIds), ecs::EStatus::Ok);
-    EXPECT_GT(type_fires, 0);
-    EXPECT_EQ(watch_fires, 0);
-    ASSERT_TRUE(world.alive(watched));
-    ASSERT_EQ(world.set<WatchPos>(watched, {8.f}), ecs::EStatus::Ok);
-    EXPECT_EQ(watch_fires, 0);
-    EXPECT_EQ(world.unobserve(id.value()), ecs::EStatus::NotFound);
+    for (const ecs::ELoadMode mode : {ecs::ELoadMode::RestoreIds, ecs::ELoadMode::Append})
+    {
+        ecs::World world = make_world();
+        const ecs::Entity blocker = world.create();
+        const ecs::Entity watched = world.create();
+        ASSERT_EQ(blocker, saved_entity);
+        ASSERT_EQ(world.add<WatchPos>(watched, {3.f}), ecs::EStatus::Ok);
+        int watch_fires = 0;
+        int stale_fires = 0;
+        const auto id = world.observe<ecs::OnModified<WatchPos>>(watched,
+                                                                 [&](ecs::Entity, const WatchPos&)
+                                                                 {
+                                                                     ++watch_fires;
+                                                                 });
+        const auto stale = world.observe<ecs::OnAdded<WatchPos>>(blocker,
+                                                                 [&](ecs::Entity, const WatchPos&)
+                                                                 {
+                                                                     ++stale_fires;
+                                                                 });
+        ASSERT_TRUE(id.has_value());
+        ASSERT_TRUE(stale.has_value());
+        ASSERT_EQ(world.destroy(blocker), ecs::EStatus::Ok);
+        EXPECT_EQ(world.unobserve(stale.value()), ecs::EStatus::NotFound);
 
-    ecs::World collision = make_world();
-    const ecs::Entity occupied = collision.create();
-    ASSERT_EQ(collision.add<WatchPos>(occupied, {1.f}), ecs::EStatus::Ok);
-    int kept_fires = 0;
-    const auto kept = collision.observe<ecs::OnModified<WatchPos>>(occupied,
-                                                                   [&](ecs::Entity, const WatchPos&)
-                                                                   {
-                                                                       ++kept_fires;
-                                                                   });
-    ASSERT_TRUE(kept.has_value());
-    EXPECT_EQ(collision.load(saved.value(), ecs::ELoadMode::RestoreIds),
-              ecs::EStatus::AlreadyExists);
-    ASSERT_EQ(collision.set<WatchPos>(occupied, {9.f}), ecs::EStatus::Ok);
-    EXPECT_EQ(kept_fires, 1);
-    EXPECT_EQ(collision.unobserve(kept.value()), ecs::EStatus::Ok);
-
-    ecs::World append_world = make_world();
-    const ecs::Entity kept_entity = append_world.create();
-    ASSERT_EQ(append_world.add<WatchPos>(kept_entity, {1.f}), ecs::EStatus::Ok);
-    int append_fires = 0;
-    const auto append_id =
-        append_world.observe<ecs::OnModified<WatchPos>>(kept_entity,
-                                                        [&](ecs::Entity, const WatchPos&)
-                                                        {
-                                                            ++append_fires;
-                                                        });
-    ASSERT_TRUE(append_id.has_value());
-    ASSERT_EQ(append_world.load(saved.value(), ecs::ELoadMode::Append), ecs::EStatus::Ok);
-    ASSERT_EQ(append_world.set<WatchPos>(kept_entity, {2.f}), ecs::EStatus::Ok);
-    EXPECT_EQ(append_fires, 0);
-    EXPECT_EQ(append_world.unobserve(append_id.value()), ecs::EStatus::NotFound);
+        // RestoreIds puts the saved entity back at the blocker's index; neither mode may let
+        // the blocker's dropped watch see it.
+        ASSERT_EQ(world.load(saved.value(), mode), ecs::EStatus::Ok);
+        EXPECT_EQ(stale_fires, 0);
+        ASSERT_TRUE(world.alive(watched));
+        EXPECT_EQ(watch_fires, 0);
+        ASSERT_EQ(world.set<WatchPos>(watched, {8.f}), ecs::EStatus::Ok);
+        EXPECT_EQ(watch_fires, 1);
+        EXPECT_EQ(world.unobserve(id.value()), ecs::EStatus::Ok);
+    }
 }
 
 TEST(EntityObserver, FailedLoadKeepsWatches)
@@ -957,28 +984,60 @@ TEST(EntityObserver, AddDuringCallbackThenRemoveIsNotTheSameEvent)
     EXPECT_TRUE(world.has<WatchVel>(entity));
 }
 
-TEST(EntityObserver, StructuralTicketSkipsWatchRegisteredAfterTheAdd)
+TEST(EntityObserver, SystemWatchSeesItsEarlierAddWithOrWithoutTypeWide)
 {
-    ecs::World world = make_world(1, 16 * 1024, false);
-    ASSERT_EQ(world.register_system<WatchLateAdd>(), ecs::EStatus::Ok);
-    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
-    const ecs::Entity entity = world.create();
-    ASSERT_EQ(world.add<WatchTag>(entity, {1}), ecs::EStatus::Ok);
-    int type_fires = 0;
-    int watch_fires = 0;
-    ASSERT_TRUE(world
-                    .observer<ecs::OnAdded<WatchPos>>(
-                        [&](ecs::Entity, const WatchPos&)
-                        {
-                            ++type_fires;
-                        })
-                    .has_value());
+    for (const bool type_wide : {false, true})
+    {
+        ecs::World world = make_world(1, 16 * 1024, false);
+        ASSERT_EQ(world.register_system<WatchLateAdd>(), ecs::EStatus::Ok);
+        ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+        const ecs::Entity entity = world.create();
+        ASSERT_EQ(world.add<WatchTag>(entity, {1}), ecs::EStatus::Ok);
+        int type_fires = 0;
+        int watch_fires = 0;
 
-    WatchLateAdd::entity = entity;
-    WatchLateAdd::fires = &watch_fires;
-    ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
-    EXPECT_EQ(type_fires, 1);
-    EXPECT_EQ(watch_fires, 0);
+        if (type_wide)
+        {
+            ASSERT_TRUE(world
+                            .observer<ecs::OnAdded<WatchPos>>(
+                                [&](ecs::Entity, const WatchPos&)
+                                {
+                                    ++type_fires;
+                                })
+                            .has_value());
+        }
+
+        WatchLateAdd::entity = entity;
+        WatchLateAdd::fires = &watch_fires;
+        ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
+        EXPECT_EQ(type_fires, type_wide ? 1 : 0);
+        EXPECT_EQ(watch_fires, 1);
+    }
+}
+
+TEST(EntityObserver, LastWatchTakesItsHookAlong)
+{
+    ecs::World world = make_world();
+    const ecs::Entity first = world.create();
+    const ecs::Entity second = world.create();
+    ASSERT_EQ(world.add<WatchPos>(first, {1.f}), ecs::EStatus::Ok);
+    EXPECT_FALSE(ecs::testing::records_modified(world));
+    const auto a = world.observe<ecs::OnModified<WatchPos>>(first, WatchProbe{});
+    const auto b = world.observe<ecs::OnModified<WatchPos>>(second, WatchProbe{});
+    ASSERT_TRUE(a.has_value());
+    ASSERT_TRUE(b.has_value());
+    EXPECT_TRUE(ecs::testing::records_modified(world));
+    EXPECT_EQ(world.unobserve(a.value()), ecs::EStatus::Ok);
+    EXPECT_TRUE(ecs::testing::records_modified(world));
+    ASSERT_EQ(world.destroy(second), ecs::EStatus::Ok);
+    EXPECT_FALSE(ecs::testing::records_modified(world));
+
+    const auto c = world.observe<ecs::OnModified<WatchPos>>(first, WatchProbe{});
+    ASSERT_TRUE(c.has_value());
+    EXPECT_TRUE(ecs::testing::records_modified(world));
+    world.reset();
+    EXPECT_FALSE(ecs::testing::records_modified(world));
+    EXPECT_EQ(world.unobserve(c.value()), ecs::EStatus::NotFound);
 }
 
 TEST(EntityObserver, ForeignWorldIsAccessConflict)
@@ -999,7 +1058,7 @@ TEST(EntityObserver, ForeignWorldIsAccessConflict)
     EXPECT_EQ(other.unobserve(ecs::EntityObserverId{1, 1}), ecs::EStatus::NotFound);
 }
 
-TEST(EntityObserver, UnrelatedEntitiesDoNotConsumeTheCeiling)
+TEST(EntityObserver, UnrelatedEntitiesDoNotFireTheWatch)
 {
     ecs::World world = make_world();
     constexpr int count = 64;
@@ -1102,23 +1161,49 @@ TEST(EntityObserver, ParallelObserveIsDeterministicAcrossThreadCounts)
             entities.push_back(entity);
         }
 
-        std::vector<ecs::EntityIndex> hits;
+        std::vector<std::pair<int, ecs::EntityIndex>> hits;
         WatchFanout::hits = &hits;
+        EXPECT_TRUE(world
+                        .observer<ecs::OnAdded<WatchPos>>(
+                            [&](ecs::Entity entity, const WatchPos&)
+                            {
+                                hits.emplace_back(0, entity.index);
+                            })
+                        .has_value());
         EXPECT_LT(ecs::testing::chunk_capacity(world, entities.front()),
                   static_cast<std::uint32_t>(count));
         EXPECT_EQ(world.update(0.016f), ecs::EStatus::Ok);
-        return hits;
+
+        // Every watch is live once and fires once more after a remove and re-add.
+        for (const ecs::Entity entity : entities)
+        {
+            if ((entity.index % 2u) == 1u)
+            {
+                EXPECT_EQ(world.remove<WatchPos>(entity), ecs::EStatus::Ok);
+                EXPECT_EQ(world.add<WatchPos>(entity, {2.f}), ecs::EStatus::Ok);
+            }
+        }
+
+        return std::make_pair(hits, world.state_hash());
     };
 
-    const std::vector<ecs::EntityIndex> one = run(1);
-    const std::vector<ecs::EntityIndex> two = run(2);
-    const std::vector<ecs::EntityIndex> eight = run(8);
-    ASSERT_FALSE(one.empty());
-    EXPECT_EQ(two, one);
-    EXPECT_EQ(eight, one);
+    const auto one = run(1);
+    const auto two = run(2);
+    const auto eight = run(8);
+    ASSERT_EQ(one.first.size(), static_cast<std::size_t>(count / 2) * 6u);
+    EXPECT_EQ(two.first, one.first);
+    EXPECT_EQ(eight.first, one.first);
+    EXPECT_EQ(two.second, one.second);
+    EXPECT_EQ(eight.second, one.second);
 
-    for (ecs::EntityIndex index : one)
+    // Type-wide first, then the two watches in observe order.
+    for (std::size_t i = 0; i < one.first.size(); i += 3)
     {
+        const ecs::EntityIndex index = one.first[i].second;
         EXPECT_EQ(index % 2u, 1u);
+        EXPECT_EQ(one.first[i].first, 0);
+        EXPECT_EQ(one.first[i + 1], std::make_pair(1, index));
+        EXPECT_EQ(one.first[i + 2].first, i < one.first.size() / 2 ? 3 : 4);
+        EXPECT_EQ(one.first[i + 2].second, index);
     }
 }

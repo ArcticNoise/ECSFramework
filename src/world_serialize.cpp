@@ -495,7 +495,7 @@ namespace ecs
         const bool write_arrays = !saved_entity_arrays.empty();
         std::vector<SavedNameRec> saved_names;
 
-        if (impl_->names_ != nullptr)
+        if (const Extras* extras = impl_->extras(); extras != nullptr && extras->names != nullptr)
         {
             for (Entity entity : entities)
             {
@@ -1774,10 +1774,7 @@ namespace ecs
             }
 
             discard_observers();
-            suspend_watches(false);
         };
-
-        suspend_watches(true);
 
         if (!prefabs.empty() && impl_->prefabs_ == nullptr)
         {
@@ -2127,11 +2124,6 @@ namespace ecs
             }
 
             assigned_names.push_back(dest);
-        }
-
-        if (impl_->watches_ != nullptr)
-        {
-            release_watches();
         }
 
         // The data is in place. A commit failure means array observers hit their ceiling; the

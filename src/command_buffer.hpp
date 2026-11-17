@@ -392,7 +392,7 @@ namespace ecs
                             break;
                         }
 
-                        s = sink.realize_watch(remap(cmd.entity), id);
+                        s = sink.watch_activate(remap(cmd.entity), id);
                         break;
                     }
                     case EKind::Unobserve:
@@ -406,7 +406,7 @@ namespace ecs
                             break;
                         }
 
-                        s = sink.unobserve_watch(id);
+                        s = sink.watch_release(id);
                         break;
                     }
                     case EKind::SetName:

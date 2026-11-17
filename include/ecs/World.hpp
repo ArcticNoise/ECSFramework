@@ -1342,11 +1342,14 @@ namespace ecs
                              void (*destroy)(void*),
                              EntityObserverId* out);
         EStatus remove_observer_now(ObserverId id);
-        void release_watches() noexcept;
-        void drop_watches(Entity entity);
-        void suspend_watches(bool suspended);
-        EStatus realize_watch(Entity entity, EntityObserverId id);
-        EStatus unobserve_watch(EntityObserverId id);
+        EStatus watch_activate(Entity entity, EntityObserverId id);
+        EStatus watch_release(EntityObserverId id);
+        void watch_free(std::uint32_t index);
+        EStatus watches_prepare();
+        void watches_drop(Entity entity);
+        void watches_arm();
+        void watches_free() noexcept;
+        void extras_free() noexcept;
         EStatus set_system_enabled_impl(const void* key, bool enabled);
         [[nodiscard]] bool system_enabled_impl(const void* key) const;
         void apply_system_deferred(std::size_t system_index);
