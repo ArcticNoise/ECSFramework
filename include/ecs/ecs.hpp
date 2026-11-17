@@ -34,6 +34,9 @@
 #include <ecs/Query.hpp>
 #include <ecs/QueryTerm.hpp>
 #include <ecs/Reads.hpp>
+#include <ecs/RelationAny.hpp>
+#include <ecs/RelationQuery.hpp>
+#include <ecs/RelationTo.hpp>
 #include <ecs/RelationTraits.hpp>
 #include <ecs/Result.hpp>
 #include <ecs/SaveSelection.hpp>

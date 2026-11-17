@@ -24,6 +24,7 @@
 #include <ecs/PrefabId.hpp>
 #include <ecs/Query.hpp>
 #include <ecs/QueryTerm.hpp>
+#include <ecs/RelationQuery.hpp>
 #include <ecs/RelationTraits.hpp>
 #include <ecs/Result.hpp>
 #include <ecs/SaveSelection.hpp>
@@ -379,9 +380,24 @@ namespace ecs
         }
 
         template <typename... Cs>
+            requires((!is_relation_term_v<Cs> && ...))
         Query<Cs...> query()
         {
             return Query<Cs...>(this);
+        }
+
+        template <typename... Cs>
+            requires((is_relation_any_v<Cs> || ... || false) && (!is_relation_to_v<Cs> && ...))
+        RelationQuery<Cs...> query()
+        {
+            return RelationQuery<Cs...>(this, kNullEntity);
+        }
+
+        template <typename... Cs>
+            requires(((is_relation_to_v<Cs> ? 1 : 0) + ... + 0) == 1)
+        RelationQuery<Cs...> query(Entity target)
+        {
+            return RelationQuery<Cs...>(this, target);
         }
 
         template <typename... Cs>
@@ -392,6 +408,12 @@ namespace ecs
 
         template <typename... Cs, typename Fn>
         void query_each_chunk(Fn&& fn);
+
+        template <typename... Cs, typename Fn>
+        void relation_query_each(Entity target, Fn&& fn);
+
+        template <typename... Cs>
+        [[nodiscard]] std::size_t relation_query_count(Entity target) const;
 
         template <typename... Cs, typename Fn>
         void query_parallel_each(Fn&& fn);
@@ -795,6 +817,40 @@ namespace ecs
                                                  const std::uint32_t* columns,
                                                  std::size_t count,
                                                  bool added) const;
+
+        // Not a component id: the registry stops at 65535 types, ids 0..65534.
+        static constexpr ComponentTypeId kNoTermType = 0xffffu;
+
+        [[nodiscard]] bool find_relation_id(const void* key, ComponentTypeId& id) const;
+        [[nodiscard]] std::size_t query_archetype_total() const;
+        [[nodiscard]] bool relation_source_in(Entity source,
+                                              const std::uint32_t* matches,
+                                              std::size_t count) const;
+        void relation_sources(ComponentTypeId relation,
+                              Entity target,
+                              bool to,
+                              void* user,
+                              void (*fn)(void*, Entity)) const;
+        [[nodiscard]] bool relation_has_target(ComponentTypeId relation, Entity source) const;
+        [[nodiscard]] const void* relation_component(Entity source, ComponentTypeId type) const;
+        [[nodiscard]] void* relation_payload(ComponentTypeId relation,
+                                             Entity source,
+                                             Entity target) const;
+        void relation_payload_written(ComponentTypeId relation, Entity source, Entity target);
+        [[nodiscard]] bool entity_column_marked(Entity entity,
+                                                ComponentTypeId type,
+                                                bool added) const;
+
+        template <typename... Cs, typename Fn>
+        void relation_walk(Entity target, bool iterate, Fn&& fn);
+
+        template <typename Term, typename... Rest, typename Fn, typename... Acc>
+        void relation_apply_row(Fn&& fn,
+                                Entity source,
+                                Entity relation_target,
+                                ComponentTypeId relation,
+                                const ComponentTypeId* types,
+                                Acc&&... acc);
 
         template <typename... Cs>
         [[nodiscard]] bool collect_query_ids(ComponentTypeId* writes,
@@ -1492,7 +1548,11 @@ namespace ecs
             using Term = typename decltype(tag)::type;
             using Traits = QueryTerm<Term>;
 
-            if constexpr (Traits::is_or)
+            if constexpr (is_relation_term_v<Term>)
+            {
+                return;
+            }
+            else if constexpr (Traits::is_or)
             {
                 collect_or_pack(std::type_identity<Term>{},
                                 resolved,
@@ -2550,6 +2610,365 @@ namespace ecs
             });
     }
 
+    template <typename Term, typename... Rest, typename Fn, typename... Acc>
+    void World::relation_apply_row(Fn&& fn,
+                                   Entity source,
+                                   Entity relation_target,
+                                   ComponentTypeId relation,
+                                   const ComponentTypeId* types,
+                                   Acc&&... acc)
+    {
+        using Traits = QueryTerm<Term>;
+        auto next = [&](auto&&... extra)
+        {
+            if constexpr (sizeof...(Rest) == 0)
+            {
+                invoke_each(fn, source, acc..., extra...);
+            }
+            else
+            {
+                relation_apply_row<Rest...>(fn,
+                                            source,
+                                            relation_target,
+                                            relation,
+                                            types + 1,
+                                            acc...,
+                                            extra...);
+            }
+        };
+
+        if constexpr (is_relation_term_v<Term>)
+        {
+            if constexpr (!relation_passes_payload_v<Term>)
+            {
+                next();
+            }
+            else
+            {
+                using View = std::conditional_t<relation_payload_const_v<Term>,
+                                                const typename Traits::relation,
+                                                typename Traits::relation>;
+                next(*static_cast<View*>(relation_payload(relation, source, relation_target)));
+
+                if constexpr (!relation_payload_const_v<Term>)
+                {
+                    relation_payload_written(relation, source, relation_target);
+                }
+            }
+        }
+        else if constexpr (Traits::is_exclude || Traits::is_or)
+        {
+            next();
+        }
+        else
+        {
+            // The walk already rejected sources outside the matched archetypes, so only an
+            // Optional column can be missing here.
+            using C = typename Traits::component;
+            using View = std::conditional_t<Traits::is_const, const C, C>;
+            View* ptr = nullptr;
+
+            if (const void* raw = relation_component(source, *types); raw != nullptr)
+            {
+                if constexpr (std::is_empty_v<C>)
+                {
+                    ptr = &shared_empty<C>();
+                }
+                else
+                {
+                    ptr = static_cast<View*>(const_cast<void*>(raw));
+                }
+
+                if constexpr (!Traits::is_const)
+                {
+                    mark_modified(source, *types);
+                }
+            }
+
+            if constexpr (Traits::is_optional)
+            {
+                next(ptr);
+            }
+            else
+            {
+                next(*ptr);
+            }
+        }
+    }
+
+    template <typename... Cs, typename Fn>
+    void World::relation_walk(Entity target, bool iterate, Fn&& fn)
+    {
+        static_assert(((is_relation_term_v<Cs> ? 1 : 0) + ... + 0) > 0);
+        constexpr std::size_t kPack = sizeof...(Cs);
+        constexpr std::size_t kOrIds = (or_term_count_v<Cs> + ... + 0);
+        constexpr std::size_t kOrGroups = (or_group_count_v<Cs> + ... + 0);
+        constexpr std::size_t kRel = ((is_relation_term_v<Cs> ? 1 : 0) + ... + 0);
+        constexpr std::size_t kMarks =
+            (((QueryTerm<Cs>::is_changed || QueryTerm<Cs>::is_added) ? 1 : 0) + ... + 0);
+        ComponentTypeId writes[kPack + 1]{};
+        ComponentTypeId reads[kPack + 1]{};
+        ComponentTypeId excludes[kPack + 1]{};
+        ComponentTypeId changed[kPack + 1]{};
+        ComponentTypeId added[kPack + 1]{};
+        ComponentTypeId or_ids[kOrIds + 1]{};
+        std::uint32_t or_groups[kOrGroups + 1]{};
+        std::size_t nw = 0;
+        std::size_t nr = 0;
+        std::size_t ne = 0;
+        std::size_t nchanged = 0;
+        std::size_t nadded = 0;
+        std::size_t nor = 0;
+        std::size_t ngroups = 0;
+        bool resolved = collect_query_ids<Cs...>(writes,
+                                                 nw,
+                                                 reads,
+                                                 nr,
+                                                 excludes,
+                                                 ne,
+                                                 changed,
+                                                 nchanged,
+                                                 added,
+                                                 nadded,
+                                                 or_ids,
+                                                 nor,
+                                                 or_groups,
+                                                 ngroups);
+
+        struct RelInfo
+        {
+            ComponentTypeId id = 0;
+            bool to = false;
+        };
+        RelInfo rels[kRel == 0 ? 1 : kRel]{};
+        std::size_t nrel = 0;
+        auto collect_relations = [&](auto tag)
+        {
+            using Term = typename decltype(tag)::type;
+
+            if constexpr (is_relation_term_v<Term>)
+            {
+                using R = typename QueryTerm<Term>::relation;
+                const void* key = component_type_key<R>();
+                constexpr bool write = is_relation_to_v<Term> && !relation_payload_const_v<Term>;
+
+                if (check_declared_access(key, write) != EStatus::Ok)
+                {
+                    resolved = false;
+                    return;
+                }
+
+                ComponentTypeId relation = 0;
+
+                if (!find_relation_id(key, relation))
+                {
+                    resolved = false;
+                    return;
+                }
+
+                rels[nrel++] = RelInfo{relation, is_relation_to_v<Term>};
+            }
+        };
+        (collect_relations(std::type_identity<Cs>{}), ...);
+
+        if (!resolved || nrel == 0)
+        {
+            return;
+        }
+
+        note_query_success();
+
+        if (iterate && foreign_running())
+        {
+            note_foreign_system();
+            return;
+        }
+
+        ComponentTypeId term_types[kPack + 1]{};
+        std::size_t term_i = 0;
+        auto note_term = [&](auto tag)
+        {
+            using Term = typename decltype(tag)::type;
+            term_types[term_i] = kNoTermType;
+
+            if constexpr (!is_relation_term_v<Term>)
+            {
+                using Traits = QueryTerm<Term>;
+
+                if constexpr (!Traits::is_exclude && !Traits::is_or)
+                {
+                    ComponentTypeId id = 0;
+
+                    if (query_resolve_type(component_type_key<typename Traits::component>(), id) ==
+                        EStatus::Ok)
+                    {
+                        term_types[term_i] = id;
+                    }
+                }
+            }
+
+            ++term_i;
+        };
+        (note_term(std::type_identity<Cs>{}), ...);
+        ComponentTypeId primary = rels[0].id;
+        bool primary_to = false;
+
+        for (std::size_t i = 0; i < nrel; ++i)
+        {
+            if (rels[i].to)
+            {
+                primary = rels[i].id;
+                primary_to = true;
+                break;
+            }
+        }
+
+        ComponentTypeId filters[kRel == 0 ? 1 : kRel]{};
+        std::size_t nfilters = 0;
+        bool skipped_primary = false;
+
+        for (std::size_t i = 0; i < nrel; ++i)
+        {
+            if (rels[i].to)
+            {
+                continue;
+            }
+
+            if (!primary_to && !skipped_primary && rels[i].id == primary)
+            {
+                skipped_primary = true;
+                continue;
+            }
+
+            filters[nfilters++] = rels[i].id;
+        }
+
+        QueryIds ids{};
+        ids.writes = writes;
+        ids.write_count = nw;
+        ids.reads = reads;
+        ids.read_count = nr;
+        ids.excludes = excludes;
+        ids.exclude_count = ne;
+        ids.changed = changed;
+        ids.changed_count = nchanged;
+        ids.added = added;
+        ids.added_count = nadded;
+        ids.or_ids = or_ids;
+        ids.or_id_count = nor;
+        ids.or_groups = or_groups;
+        ids.or_group_count = ngroups;
+        constexpr std::size_t kInlineMatches = 64;
+        std::uint32_t stack[kInlineMatches];
+        std::size_t nmatches = query_copy_matches(ids, stack, kInlineMatches);
+        std::vector<std::uint32_t> spill;
+        const std::uint32_t* matches = stack;
+
+        if (nmatches > kInlineMatches)
+        {
+            spill.resize(nmatches);
+            nmatches = query_copy_matches(ids, spill.data(), spill.size());
+            matches = spill.data();
+        }
+
+        // Most relation queries name no component, so every archetype matches and the
+        // per-source location lookup can be skipped.
+        const bool filter_archetypes = nmatches != query_archetype_total();
+
+        if (primary_to && !alive(target))
+        {
+            return;
+        }
+
+        auto accept = [&](Entity source) -> bool
+        {
+            if (filter_archetypes && !relation_source_in(source, matches, nmatches))
+            {
+                return false;
+            }
+
+            if constexpr (kMarks > 0)
+            {
+                for (std::size_t i = 0; i < nchanged; ++i)
+                {
+                    if (!entity_column_marked(source, changed[i], false))
+                    {
+                        return false;
+                    }
+                }
+
+                for (std::size_t i = 0; i < nadded; ++i)
+                {
+                    if (!entity_column_marked(source, added[i], true))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            if constexpr (kRel > 1)
+            {
+                for (std::size_t i = 0; i < nfilters; ++i)
+                {
+                    if (!relation_has_target(filters[i], source))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        };
+        const bool began = iterate && begin_query_iteration();
+        auto emit = [&](Entity source)
+        {
+            if (accept(source))
+            {
+                fn(source, primary, term_types);
+            }
+        };
+        relation_sources(primary,
+                         target,
+                         primary_to,
+                         &emit,
+                         [](void* user, Entity source)
+                         {
+                             (*static_cast<decltype(emit)*>(user))(source);
+                         });
+
+        if (iterate)
+        {
+            end_query_iteration(began);
+        }
+    }
+
+    template <typename... Cs, typename Fn>
+    void World::relation_query_each(Entity target, Fn&& fn)
+    {
+        relation_walk<Cs...>(
+            target,
+            true,
+            [&](Entity source, ComponentTypeId relation, const ComponentTypeId* types)
+            {
+                relation_apply_row<Cs...>(fn, source, target, relation, types);
+            });
+    }
+
+    template <typename... Cs>
+    std::size_t World::relation_query_count(Entity target) const
+    {
+        std::size_t total = 0;
+        // each opens the iteration buffer; count only fills the mutable query cache.
+        const_cast<World*>(this)->relation_walk<Cs...>(
+            target,
+            false,
+            [&](Entity, ComponentTypeId, const ComponentTypeId*)
+            {
+                ++total;
+            });
+        return total;
+    }
+
     template <typename... Cs>
     std::size_t Query<Cs...>::count() const
     {
@@ -2593,6 +3012,22 @@ namespace ecs
         if (world_ != nullptr)
         {
             world_->template query_parallel_each_chunk<Cs...>(std::forward<Fn>(fn));
+        }
+    }
+
+    template <typename... Cs>
+    std::size_t RelationQuery<Cs...>::count() const
+    {
+        return world_ == nullptr ? 0 : world_->template relation_query_count<Cs...>(target_);
+    }
+
+    template <typename... Cs>
+    template <typename Fn>
+    void RelationQuery<Cs...>::each(Fn&& fn) const
+    {
+        if (world_ != nullptr)
+        {
+            world_->template relation_query_each<Cs...>(target_, std::forward<Fn>(fn));
         }
     }
 
