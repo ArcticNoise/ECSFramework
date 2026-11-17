@@ -1910,9 +1910,10 @@ namespace ecs
             linked.push_back(Linked{record.relation, source, target});
         }
 
-        auto remap_array = [&](std::vector<std::byte>& bytes, const char* name, std::uint32_t count)
+        auto remap_array =
+            [&](std::vector<std::byte>& elements, const char* name, std::uint32_t count)
         {
-            if (!remap || bytes.empty() || count == 0)
+            if (!remap || elements.empty() || count == 0)
             {
                 return;
             }
@@ -1928,7 +1929,7 @@ namespace ecs
             const std::size_t need =
                 static_cast<std::size_t>(stride) * static_cast<std::size_t>(count);
 
-            if (bytes.size() != need)
+            if (elements.size() != need)
             {
                 return;
             }
@@ -1936,11 +1937,11 @@ namespace ecs
             for (std::uint32_t element = 0; element < count; ++element)
             {
                 const std::size_t at = static_cast<std::size_t>(element) * stride;
-                std::vector<std::byte> one(bytes.begin() + static_cast<std::ptrdiff_t>(at),
-                                           bytes.begin() +
+                std::vector<std::byte> one(elements.begin() + static_cast<std::ptrdiff_t>(at),
+                                           elements.begin() +
                                                static_cast<std::ptrdiff_t>(at + stride));
                 remap_entity_fields(one, key, saved, remap_of);
-                std::memcpy(bytes.data() + at, one.data(), stride);
+                std::memcpy(elements.data() + at, one.data(), stride);
             }
         };
 
