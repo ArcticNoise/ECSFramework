@@ -19,6 +19,10 @@ namespace ecs
     template <typename... Ts>
     struct Or;
 
+    struct IncludeDisabled;
+
+    struct OnlyDisabled;
+
     template <typename T>
     inline constexpr bool is_query_wrapper_v = false;
 
@@ -36,6 +40,12 @@ namespace ecs
 
     template <typename... Ts>
     inline constexpr bool is_query_wrapper_v<Or<Ts...>> = true;
+
+    template <>
+    inline constexpr bool is_query_wrapper_v<IncludeDisabled> = true;
+
+    template <>
+    inline constexpr bool is_query_wrapper_v<OnlyDisabled> = true;
 
     template <typename T>
     inline constexpr std::size_t or_term_count_v = 0;
@@ -58,6 +68,7 @@ namespace ecs
         static constexpr bool is_changed = false;
         static constexpr bool is_added = false;
         static constexpr bool is_or = false;
+        static constexpr bool is_enable = false;
         static constexpr bool is_const = std::is_const_v<std::remove_reference_t<T>>;
     };
 
@@ -70,6 +81,7 @@ namespace ecs
         static constexpr bool is_changed = false;
         static constexpr bool is_added = false;
         static constexpr bool is_or = false;
+        static constexpr bool is_enable = false;
         static constexpr bool is_const = true;
     };
 
@@ -83,6 +95,7 @@ namespace ecs
         static constexpr bool is_changed = false;
         static constexpr bool is_added = false;
         static constexpr bool is_or = false;
+        static constexpr bool is_enable = false;
         static constexpr bool is_const = std::is_const_v<std::remove_reference_t<T>>;
     };
 
@@ -96,6 +109,7 @@ namespace ecs
         static constexpr bool is_changed = true;
         static constexpr bool is_added = false;
         static constexpr bool is_or = false;
+        static constexpr bool is_enable = false;
         static constexpr bool is_const = std::is_const_v<std::remove_reference_t<T>>;
     };
 
@@ -109,6 +123,7 @@ namespace ecs
         static constexpr bool is_changed = false;
         static constexpr bool is_added = true;
         static constexpr bool is_or = false;
+        static constexpr bool is_enable = false;
         static constexpr bool is_const = std::is_const_v<std::remove_reference_t<T>>;
     };
 
@@ -122,6 +137,33 @@ namespace ecs
         static constexpr bool is_changed = false;
         static constexpr bool is_added = false;
         static constexpr bool is_or = true;
+        static constexpr bool is_enable = false;
+        static constexpr bool is_const = true;
+    };
+
+    template <>
+    struct QueryTerm<IncludeDisabled>
+    {
+        using component = void;
+        static constexpr bool is_exclude = false;
+        static constexpr bool is_optional = false;
+        static constexpr bool is_changed = false;
+        static constexpr bool is_added = false;
+        static constexpr bool is_or = false;
+        static constexpr bool is_enable = true;
+        static constexpr bool is_const = true;
+    };
+
+    template <>
+    struct QueryTerm<OnlyDisabled>
+    {
+        using component = void;
+        static constexpr bool is_exclude = false;
+        static constexpr bool is_optional = false;
+        static constexpr bool is_changed = false;
+        static constexpr bool is_added = false;
+        static constexpr bool is_or = false;
+        static constexpr bool is_enable = true;
         static constexpr bool is_const = true;
     };
 } // namespace ecs

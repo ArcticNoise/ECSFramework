@@ -761,6 +761,48 @@ namespace
         static_cast<void>(loaded.load(saved.value()));
     }
 #endif
+
+    ecs::World* g_disabled = nullptr;
+    double g_disabled_sum = 0;
+
+    void prepare_disabled()
+    {
+        if (g_disabled != nullptr)
+        {
+            return;
+        }
+
+        static ecs::World world = make_world();
+        static_cast<void>(world.register_component<BenchPosition>());
+        static_cast<void>(world.register_component<BenchVelocity>());
+        static_cast<void>(world.register_component<BenchHealth>());
+        static_cast<void>(world.build());
+
+        for (int i = 0; i < kQueryEntities; ++i)
+        {
+            const ecs::Entity entity = world.create();
+            static_cast<void>(world.add<BenchPosition>(entity, {static_cast<float>(i), 1.f, 2.f}));
+            static_cast<void>(world.add<BenchVelocity>(entity, {0.5f, 0.25f, 0.125f}));
+            static_cast<void>(world.add<BenchHealth>(entity, {i}));
+
+            if (i % 10 == 0)
+            {
+                static_cast<void>(world.set_enabled(entity, false));
+            }
+        }
+
+        g_disabled = &world;
+    }
+
+    void run_disabled()
+    {
+        g_disabled_sum = 0;
+        g_disabled->query<const BenchPosition, const BenchVelocity, const BenchHealth>().each(
+            [](ecs::Entity, const BenchPosition& position, const BenchVelocity&, const BenchHealth&)
+            {
+                g_disabled_sum += static_cast<double>(position.x);
+            });
+    }
 } // namespace
 
 int main()
@@ -794,6 +836,9 @@ int main()
     const Case parallel_cases[] = {
         {"parallel_each_1m", &prepare_parallel, &run_parallel_each},
     };
+    const Case disabled_cases[] = {
+        {"disabled_10pct", &prepare_disabled, &run_disabled},
+    };
 
     for (int warm = 0; warm < 1; ++warm)
     {
@@ -805,7 +850,7 @@ int main()
     }
 
     std::vector<Sample> samples(std::size(cases) + std::size(tag_cases) +
-                                std::size(parallel_cases));
+                                std::size(parallel_cases) + std::size(disabled_cases));
 
     for (int round = 0; round < kRounds; ++round)
     {
@@ -864,6 +909,29 @@ int main()
         }
     }
 
+    for (int warm = 0; warm < 1; ++warm)
+    {
+        for (const Case& item : disabled_cases)
+        {
+            item.prepare();
+            item.run();
+        }
+    }
+
+    for (int round = 0; round < kRounds; ++round)
+    {
+        for (std::size_t i = 0; i < std::size(disabled_cases); ++i)
+        {
+            disabled_cases[i].prepare();
+            const auto t0 = std::chrono::steady_clock::now();
+            disabled_cases[i].run();
+            const auto t1 = std::chrono::steady_clock::now();
+            samples[std::size(cases) + std::size(tag_cases) + std::size(parallel_cases) + i]
+                .ns.push_back(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+        }
+    }
+
     std::cout << "rounds " << kRounds << " interleaved 1\n";
 
     for (std::size_t i = 0; i < std::size(cases); ++i)
@@ -893,6 +961,17 @@ int main()
                   << " max_ns=" << *hi << '\n';
     }
 
+    for (std::size_t i = 0; i < std::size(disabled_cases); ++i)
+    {
+        const std::size_t sample_i =
+            std::size(cases) + std::size(tag_cases) + std::size(parallel_cases) + i;
+        const long long med = median_of(samples[sample_i].ns);
+        const auto [lo, hi] =
+            std::minmax_element(samples[sample_i].ns.begin(), samples[sample_i].ns.end());
+        std::cout << "case=" << disabled_cases[i].name << " median_ns=" << med << " min_ns=" << *lo
+                  << " max_ns=" << *hi << '\n';
+    }
+
     const ecs::Entity first{1, 0};
     const BenchPosition* sample = g_query->get<BenchPosition>(first);
     const BenchPosition* parallel_sample = g_parallel->get<BenchPosition>(first);
@@ -918,6 +997,6 @@ int main()
               << " stripped " << stripped << " living " << g_structural->living_count()
               << " span_clear " << span_clear << " tag_clear " << tag_clear << " tag_errors "
               << g_tag_errors << " sparse_sum " << g_changed_sparse_sum << " plain_read_sum "
-              << g_plain_read_sum << '\n';
+              << g_plain_read_sum << " disabled_sum " << g_disabled_sum << '\n';
     return tag_clear == 1 ? 0 : 1;
 }

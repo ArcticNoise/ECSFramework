@@ -164,7 +164,8 @@ namespace ecs
 
         for (Entity entity : order)
         {
-            if (impl_->pool_.alive(entity))
+            if (impl_->pool_.alive(entity) &&
+                (impl_->store_.any_disabled() == 0 || is_enabled(entity)))
             {
                 fn(user, entity);
             }
@@ -244,7 +245,8 @@ namespace ecs
 
         for (Entity entity : order)
         {
-            if (impl_->pool_.alive(entity))
+            if (impl_->pool_.alive(entity) &&
+                (impl_->store_.any_disabled() == 0 || is_enabled(entity)))
             {
                 fn(user, entity);
             }

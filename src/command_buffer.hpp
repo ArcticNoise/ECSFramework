@@ -53,6 +53,7 @@ namespace ecs
                               const void* payload = nullptr,
                               std::uint32_t payload_size = 0);
             void remove_relation(Entity source, Entity target, ComponentTypeId relation);
+            void set_enabled(Entity entity, bool enabled);
             EStatus instantiate(World& world,
                                 std::uint32_t index,
                                 std::uint32_t generation,
@@ -140,6 +141,9 @@ namespace ecs
                         break;
                     case EKind::RemoveSingleton:
                         s = sink.remove_singleton(cmd.type);
+                        break;
+                    case EKind::SetEnabled:
+                        s = sink.set_enabled(remap(cmd.entity), cmd.type != 0);
                         break;
                     case EKind::AddRelation:
                     {
@@ -386,6 +390,7 @@ namespace ecs
                 Instantiate,
                 Clone,
                 CreateN,
+                SetEnabled,
             };
 
             struct Command

@@ -181,6 +181,8 @@ namespace ecs
         }
 
         [[nodiscard]] Entity clone(Entity source);
+        EStatus set_enabled(Entity entity, bool enabled);
+        [[nodiscard]] bool is_enabled(Entity entity) const;
         EStatus reset();
         EStatus destroy(Entity entity);
         [[nodiscard]] bool alive(Entity entity) const;
@@ -795,6 +797,13 @@ namespace ecs
                                                  const std::uint32_t* columns,
                                                  std::size_t count,
                                                  bool added) const;
+        [[nodiscard]] bool query_any_disabled() const;
+        [[nodiscard]] std::uint32_t query_chunk_disabled(std::uint32_t archetype,
+                                                         std::uint32_t chunk) const;
+        [[nodiscard]] bool query_row_enabled(std::uint32_t archetype,
+                                             std::uint32_t chunk,
+                                             std::uint32_t local) const;
+        EStatus set_enabled_now(Entity entity, bool enabled);
 
         template <typename... Cs>
         [[nodiscard]] bool collect_query_ids(ComponentTypeId* writes,
@@ -969,6 +978,41 @@ namespace ecs
                                             const ParallelChunk* items,
                                             std::uint32_t count));
 
+        template <typename... Cs>
+        [[nodiscard]] static constexpr int query_enable_mode()
+        {
+            if constexpr (sizeof...(Cs) == 0)
+            {
+                return 0;
+            }
+            else if constexpr ((std::is_same_v<Cs, OnlyDisabled> || ...))
+            {
+                return 2;
+            }
+            else if constexpr ((std::is_same_v<Cs, IncludeDisabled> || ...))
+            {
+                return 1;
+            }
+            else
+            {
+                return 0;
+            }
+        }
+
+        template <bool RowMarks, int Mode, typename Fn>
+        void query_emit_filtered(Fn&& on_run,
+                                 std::uint32_t archetype,
+                                 std::uint32_t chunk,
+                                 void* const* bases,
+                                 const ComponentTypeId* types,
+                                 const Entity* entities,
+                                 std::uint32_t nrows,
+                                 bool track,
+                                 const std::uint32_t* changed_cols,
+                                 std::size_t nchanged,
+                                 const std::uint32_t* added_cols,
+                                 std::size_t nadded);
+
         template <typename... Cs, typename Fn>
         void query_visit_runs(Fn&& on_run);
 
@@ -1089,7 +1133,7 @@ namespace ecs
         }
 
         template <typename T>
-        static std::uint32_t entity_member_offset(Entity T::* member)
+        static std::uint32_t entity_member_offset(Entity T::*member)
         {
             static_assert(std::is_standard_layout_v<T>);
             alignas(T) unsigned char storage[sizeof(T)]{};
@@ -1267,7 +1311,7 @@ namespace ecs
     {
         using Traits = QueryTerm<Term>;
 
-        if constexpr (Traits::is_exclude || Traits::is_or)
+        if constexpr (Traits::is_exclude || Traits::is_or || Traits::is_enable)
         {
             if constexpr (sizeof...(Rest) == 0)
             {
@@ -1492,7 +1536,11 @@ namespace ecs
             using Term = typename decltype(tag)::type;
             using Traits = QueryTerm<Term>;
 
-            if constexpr (Traits::is_or)
+            if constexpr (Traits::is_enable)
+            {
+                return;
+            }
+            else if constexpr (Traits::is_or)
             {
                 collect_or_pack(std::type_identity<Term>{},
                                 resolved,
@@ -1627,6 +1675,18 @@ namespace ecs
         ids.or_id_count = nor;
         ids.or_groups = or_groups;
         ids.or_group_count = ngroups;
+        constexpr int kEnableMode = query_enable_mode<Cs...>();
+        bool filter_enable = false;
+
+        if constexpr (kEnableMode == 2)
+        {
+            filter_enable = true;
+        }
+        else if constexpr (kEnableMode == 0)
+        {
+            filter_enable = query_any_disabled();
+        }
+
         std::size_t total = 0;
         for_query_archetypes(
             ids,
@@ -1634,7 +1694,152 @@ namespace ecs
             {
                 if (nchanged == 0 && nadded == 0)
                 {
-                    total += query_entity_count(archetype);
+                    if (!filter_enable)
+                    {
+                        total += query_entity_count(archetype);
+                        return;
+                    }
+
+                    const std::uint32_t nchunks = query_chunk_count(archetype);
+
+                    for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
+                    {
+                        std::uint32_t nrows = 0;
+
+                        if (!query_bind_chunk<false>(archetype,
+                                                     chunk,
+                                                     nullptr,
+                                                     nullptr,
+                                                     0,
+                                                     nullptr,
+                                                     nullptr,
+                                                     &nrows))
+                        {
+                            continue;
+                        }
+
+                        const std::uint32_t disabled = query_chunk_disabled(archetype, chunk);
+
+                        if constexpr (kEnableMode == 2)
+                        {
+                            total += disabled;
+                        }
+                        else
+                        {
+                            total += nrows - disabled;
+                        }
+                    }
+
+                    return;
+                }
+
+                if (filter_enable)
+                {
+                    std::uint32_t changed_cols[sizeof...(Cs) + 1]{};
+                    std::uint32_t added_cols[sizeof...(Cs) + 1]{};
+                    query_bind_columns(archetype, changed, nullptr, nchanged, changed_cols);
+                    query_bind_columns(archetype, added, nullptr, nadded, added_cols);
+                    const std::uint32_t nchunks = query_chunk_count(archetype);
+
+                    for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
+                    {
+                        if (!query_chunk_has_marks(archetype,
+                                                   chunk,
+                                                   changed_cols,
+                                                   nchanged,
+                                                   false) ||
+                            !query_chunk_has_marks(archetype, chunk, added_cols, nadded, true))
+                        {
+                            continue;
+                        }
+
+                        std::uint32_t nrows = 0;
+
+                        if (!query_bind_chunk<false>(archetype,
+                                                     chunk,
+                                                     nullptr,
+                                                     nullptr,
+                                                     0,
+                                                     nullptr,
+                                                     nullptr,
+                                                     &nrows))
+                        {
+                            continue;
+                        }
+
+                        const std::uint32_t disabled = query_chunk_disabled(archetype, chunk);
+
+                        if constexpr (kEnableMode == 2)
+                        {
+                            if (disabled == 0)
+                            {
+                                continue;
+                            }
+                        }
+                        else if (disabled == nrows)
+                        {
+                            continue;
+                        }
+
+                        const bool test_enable = kEnableMode == 2 || disabled != 0;
+
+                        for (std::uint32_t local = 0; local < nrows; ++local)
+                        {
+                            bool keep = true;
+
+                            if (test_enable)
+                            {
+                                const bool enabled = query_row_enabled(archetype, chunk, local);
+
+                                if constexpr (kEnableMode == 2)
+                                {
+                                    keep = !enabled;
+                                }
+                                else
+                                {
+                                    keep = enabled;
+                                }
+                            }
+
+                            if (!keep)
+                            {
+                                continue;
+                            }
+
+                            for (std::size_t i = 0; i < nchanged; ++i)
+                            {
+                                if (!query_row_marked(archetype,
+                                                      chunk,
+                                                      changed_cols[i],
+                                                      local,
+                                                      false))
+                                {
+                                    keep = false;
+                                    break;
+                                }
+                            }
+
+                            if (!keep)
+                            {
+                                continue;
+                            }
+
+                            for (std::size_t i = 0; i < nadded; ++i)
+                            {
+                                if (!query_row_marked(archetype, chunk, added_cols[i], local, true))
+                                {
+                                    keep = false;
+                                    break;
+                                }
+                            }
+
+                            if (keep)
+                            {
+                                ++total;
+                            }
+                        }
+                    }
+
                     return;
                 }
 
@@ -1702,6 +1907,125 @@ namespace ecs
                 }
             });
         return total;
+    }
+
+    template <bool RowMarks, int Mode, typename Fn>
+    void World::query_emit_filtered(Fn&& on_run,
+                                    std::uint32_t archetype,
+                                    std::uint32_t chunk,
+                                    void* const* bases,
+                                    const ComponentTypeId* types,
+                                    const Entity* entities,
+                                    std::uint32_t nrows,
+                                    bool track,
+                                    const std::uint32_t* changed_cols,
+                                    std::size_t nchanged,
+                                    const std::uint32_t* added_cols,
+                                    std::size_t nadded)
+    {
+        const std::uint32_t disabled = query_chunk_disabled(archetype, chunk);
+
+        if constexpr (Mode == 2)
+        {
+            if (disabled == 0)
+            {
+                return;
+            }
+        }
+        else if (disabled == 0)
+        {
+            if constexpr (!RowMarks)
+            {
+                on_run(bases, types, entities, 0, nrows, track);
+                return;
+            }
+        }
+        else if (disabled == nrows)
+        {
+            if constexpr (Mode != 2)
+            {
+                return;
+            }
+
+            if constexpr (!RowMarks)
+            {
+                on_run(bases, types, entities, 0, nrows, track);
+                return;
+            }
+        }
+
+        const bool test_enable = Mode == 2 || disabled != 0;
+        std::uint32_t run_begin = 0;
+        std::uint32_t run_count = 0;
+
+        for (std::uint32_t local = 0; local < nrows; ++local)
+        {
+            bool keep = true;
+
+            if (test_enable)
+            {
+                const bool enabled = query_row_enabled(archetype, chunk, local);
+
+                if constexpr (Mode == 2)
+                {
+                    keep = !enabled;
+                }
+                else
+                {
+                    keep = enabled;
+                }
+            }
+
+            if (keep)
+            {
+                if constexpr (RowMarks)
+                {
+                    for (std::size_t i = 0; i < nchanged; ++i)
+                    {
+                        if (!query_row_marked(archetype, chunk, changed_cols[i], local, false))
+                        {
+                            keep = false;
+                            break;
+                        }
+                    }
+
+                    if (keep)
+                    {
+                        for (std::size_t i = 0; i < nadded; ++i)
+                        {
+                            if (!query_row_marked(archetype, chunk, added_cols[i], local, true))
+                            {
+                                keep = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!keep)
+            {
+                if (run_count != 0)
+                {
+                    on_run(bases, types, entities, run_begin, run_count, RowMarks || track);
+                    run_count = 0;
+                }
+
+                continue;
+            }
+
+            if (run_count == 0)
+            {
+                run_begin = local;
+            }
+
+            ++run_count;
+        }
+
+        if (run_count != 0)
+        {
+            on_run(bases, types, entities, run_begin, run_count, RowMarks || track);
+        }
     }
 
     template <typename... Cs, typename Fn>
@@ -1775,14 +2099,16 @@ namespace ecs
         {
             using Term = typename decltype(tag)::type;
             using Traits = QueryTerm<Term>;
-            term_skip[term_i] =
-                (Traits::is_exclude || Traits::is_or) ? static_cast<std::uint8_t>(1) : 0;
+            term_skip[term_i] = (Traits::is_exclude || Traits::is_or || Traits::is_enable)
+                                    ? static_cast<std::uint8_t>(1)
+                                    : 0;
             term_optional[term_i] = Traits::is_optional ? static_cast<std::uint8_t>(1) : 0;
-            term_mutable[term_i] = (!Traits::is_const && !Traits::is_exclude && !Traits::is_or)
-                                       ? static_cast<std::uint8_t>(1)
-                                       : 0;
+            term_mutable[term_i] =
+                (!Traits::is_const && !Traits::is_exclude && !Traits::is_or && !Traits::is_enable)
+                    ? static_cast<std::uint8_t>(1)
+                    : 0;
 
-            if constexpr (!Traits::is_exclude && !Traits::is_or)
+            if constexpr (!Traits::is_exclude && !Traits::is_or && !Traits::is_enable)
             {
                 using C = typename Traits::component;
                 ComponentTypeId id = 0;
@@ -1829,6 +2155,18 @@ namespace ecs
                 return ((QueryTerm<Cs>::is_changed || QueryTerm<Cs>::is_added) || ...);
             }
         }();
+        constexpr int kEnableMode = query_enable_mode<Cs...>();
+        bool filter_enable = false;
+
+        if constexpr (kEnableMode == 2)
+        {
+            filter_enable = true;
+        }
+        else if constexpr (kEnableMode == 0)
+        {
+            filter_enable = query_any_disabled();
+        }
+
         const bool began = begin_query_iteration();
         for_query_archetypes(
             ids,
@@ -1836,6 +2174,85 @@ namespace ecs
             {
                 std::uint32_t columns[kPack + 1]{};
                 query_bind_columns(archetype, term_types, term_skip, kPack, columns);
+
+                if (filter_enable) [[unlikely]]
+                {
+                    std::uint32_t changed_cols[kPack + 1]{};
+                    std::uint32_t added_cols[kPack + 1]{};
+
+                    if constexpr (kRowFilter)
+                    {
+                        query_bind_columns(archetype, changed, nullptr, nchanged, changed_cols);
+                        query_bind_columns(archetype, added, nullptr, nadded, added_cols);
+                    }
+
+                    const std::uint32_t nchunks = query_chunk_count(archetype);
+
+                    for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
+                    {
+                        if constexpr (kRowFilter)
+                        {
+                            if (!query_chunk_has_marks(archetype,
+                                                       chunk,
+                                                       changed_cols,
+                                                       nchanged,
+                                                       false) ||
+                                !query_chunk_has_marks(archetype, chunk, added_cols, nadded, true))
+                            {
+                                continue;
+                            }
+                        }
+
+                        void* bases[kPack + 1]{};
+                        const Entity* entities = nullptr;
+                        std::uint32_t nrows = 0;
+                        bool bound = false;
+
+                        if constexpr (kHasOptional)
+                        {
+                            bound = query_bind_chunk<true>(archetype,
+                                                           chunk,
+                                                           columns,
+                                                           term_skip,
+                                                           kPack,
+                                                           bases,
+                                                           &entities,
+                                                           &nrows,
+                                                           term_optional);
+                        }
+                        else
+                        {
+                            bound = query_bind_chunk<false>(archetype,
+                                                            chunk,
+                                                            columns,
+                                                            term_skip,
+                                                            kPack,
+                                                            bases,
+                                                            &entities,
+                                                            &nrows);
+                        }
+
+                        if (!bound)
+                        {
+                            continue;
+                        }
+
+                        query_emit_filtered<kRowFilter, kEnableMode>(on_run,
+                                                                     archetype,
+                                                                     chunk,
+                                                                     bases,
+                                                                     term_types,
+                                                                     entities,
+                                                                     nrows,
+                                                                     track,
+                                                                     changed_cols,
+                                                                     nchanged,
+                                                                     added_cols,
+                                                                     nadded);
+                    }
+
+                    return;
+                }
 
                 if constexpr (!kRowFilter)
                 {
@@ -2022,7 +2439,7 @@ namespace ecs
     {
         using Traits = QueryTerm<Term>;
 
-        if constexpr (Traits::is_exclude || Traits::is_or)
+        if constexpr (Traits::is_exclude || Traits::is_or || Traits::is_enable)
         {
             if constexpr (sizeof...(Rest) == 0)
             {
@@ -2168,14 +2585,16 @@ namespace ecs
         {
             using Term = typename decltype(tag)::type;
             using Traits = QueryTerm<Term>;
-            term_skip[term_i] =
-                (Traits::is_exclude || Traits::is_or) ? static_cast<std::uint8_t>(1) : 0;
+            term_skip[term_i] = (Traits::is_exclude || Traits::is_or || Traits::is_enable)
+                                    ? static_cast<std::uint8_t>(1)
+                                    : 0;
             term_optional[term_i] = Traits::is_optional ? static_cast<std::uint8_t>(1) : 0;
-            term_mutable[term_i] = (!Traits::is_const && !Traits::is_exclude && !Traits::is_or)
-                                       ? static_cast<std::uint8_t>(1)
-                                       : 0;
+            term_mutable[term_i] =
+                (!Traits::is_const && !Traits::is_exclude && !Traits::is_or && !Traits::is_enable)
+                    ? static_cast<std::uint8_t>(1)
+                    : 0;
 
-            if constexpr (!Traits::is_exclude && !Traits::is_or)
+            if constexpr (!Traits::is_exclude && !Traits::is_or && !Traits::is_enable)
             {
                 using C = typename Traits::component;
                 ComponentTypeId id = 0;
@@ -2236,6 +2655,18 @@ namespace ecs
                         ...);
             }
         }();
+        constexpr int kEnableMode = query_enable_mode<Cs...>();
+        bool filter_enable = false;
+
+        if constexpr (kEnableMode == 2)
+        {
+            filter_enable = true;
+        }
+        else if constexpr (kEnableMode == 0)
+        {
+            filter_enable = query_any_disabled();
+        }
+
         const bool began = begin_query_iteration();
         std::vector<ParallelChunk> work;
         auto bind_chunk = [&](std::uint32_t archetype,
@@ -2276,6 +2707,59 @@ namespace ecs
                 std::uint32_t columns[kPack + 1]{};
                 query_bind_columns(archetype, term_types, term_skip, kPack, columns);
                 const std::uint32_t nchunks = query_chunk_count(archetype);
+
+                if (filter_enable) [[unlikely]]
+                {
+                    std::uint32_t changed_cols[kPack + 1]{};
+                    std::uint32_t added_cols[kPack + 1]{};
+
+                    if constexpr (kRowFilter)
+                    {
+                        query_bind_columns(archetype, changed, nullptr, nchanged, changed_cols);
+                        query_bind_columns(archetype, added, nullptr, nadded, added_cols);
+                    }
+
+                    for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
+                    {
+                        if constexpr (kRowFilter)
+                        {
+                            if (!query_chunk_has_marks(archetype,
+                                                       chunk,
+                                                       changed_cols,
+                                                       nchanged,
+                                                       false) ||
+                                !query_chunk_has_marks(archetype, chunk, added_cols, nadded, true))
+                            {
+                                continue;
+                            }
+                        }
+
+                        std::uint32_t nrows = 0;
+
+                        if (!bind_chunk(archetype, chunk, columns, nullptr, nullptr, &nrows))
+                        {
+                            continue;
+                        }
+
+                        const std::uint32_t disabled = query_chunk_disabled(archetype, chunk);
+
+                        if constexpr (kEnableMode == 2)
+                        {
+                            if (disabled == 0)
+                            {
+                                continue;
+                            }
+                        }
+                        else if (disabled == nrows)
+                        {
+                            continue;
+                        }
+
+                        work.push_back(ParallelChunk{archetype, chunk});
+                    }
+
+                    return;
+                }
 
                 if constexpr (!kRowFilter)
                 {
@@ -2326,6 +2810,47 @@ namespace ecs
         {
             std::uint32_t columns[kPack + 1]{};
             query_bind_columns(archetype, term_types, term_skip, kPack, columns);
+
+            if (filter_enable) [[unlikely]]
+            {
+                void* bases[kPack + 1]{};
+                const Entity* entities = nullptr;
+                std::uint32_t nrows = 0;
+
+                if (!bind_chunk(archetype, chunk, columns, bases, &entities, &nrows))
+                {
+                    return;
+                }
+
+                std::uint32_t changed_cols[kPack + 1]{};
+                std::uint32_t added_cols[kPack + 1]{};
+
+                if constexpr (kRowFilter)
+                {
+                    query_bind_columns(archetype, changed, nullptr, nchanged, changed_cols);
+                    query_bind_columns(archetype, added, nullptr, nadded, added_cols);
+
+                    if (!query_chunk_has_marks(archetype, chunk, changed_cols, nchanged, false) ||
+                        !query_chunk_has_marks(archetype, chunk, added_cols, nadded, true))
+                    {
+                        return;
+                    }
+                }
+
+                query_emit_filtered<kRowFilter, kEnableMode>(on_run,
+                                                             archetype,
+                                                             chunk,
+                                                             bases,
+                                                             term_types,
+                                                             entities,
+                                                             nrows,
+                                                             track,
+                                                             changed_cols,
+                                                             nchanged,
+                                                             added_cols,
+                                                             nadded);
+                return;
+            }
 
             if constexpr (!kRowFilter)
             {
@@ -2700,6 +3225,21 @@ namespace ecs
     inline Entity SystemContext::clone(Entity source)
     {
         return world_ != nullptr ? world_->clone(source) : kNullEntity;
+    }
+
+    inline EStatus SystemContext::set_enabled(Entity entity, bool enabled)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->set_enabled(entity, enabled);
+    }
+
+    inline bool SystemContext::is_enabled(Entity entity) const
+    {
+        return world_ != nullptr && world_->is_enabled(entity);
     }
 
     inline EStatus SystemContext::create_n(std::uint32_t count, Entity* out)

@@ -510,6 +510,7 @@ namespace ecs
     {
         std::uint64_t hash = kFnvOffset;
         const EntityIndex hi = impl_->pool_.high_water();
+        const bool hash_disabled = impl_->store_.any_disabled();
 
         for (EntityIndex i = 1; i < hi; ++i)
         {
@@ -534,6 +535,12 @@ namespace ecs
                 {
                     fnv1a_feed(hash, ptr, info.size);
                 }
+            }
+
+            if (hash_disabled && !impl_->store_.row_is_enabled(loc.archetype, loc.row))
+            {
+                const std::uint8_t disabled_flag = 0;
+                fnv1a_feed(hash, &disabled_flag, sizeof(disabled_flag));
             }
         }
 

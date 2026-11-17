@@ -373,7 +373,32 @@ namespace ecs
             return;
         }
 
-        impl_->relations_->each_pairs(relation, user, fn);
+        if (!impl_->store_.any_disabled())
+        {
+            impl_->relations_->each_pairs(relation, user, fn);
+            return;
+        }
+
+        struct Pair
+        {
+            const World* world = nullptr;
+            void* user = nullptr;
+            void (*fn)(void*, Entity, Entity) = nullptr;
+        };
+        Pair pair{this, user, fn};
+        impl_->relations_->each_pairs(relation,
+                                      &pair,
+                                      [](void* box, Entity source, Entity target)
+                                      {
+                                          auto* state = static_cast<Pair*>(box);
+
+                                          if (!state->world->is_enabled(source))
+                                          {
+                                              return;
+                                          }
+
+                                          state->fn(state->user, source, target);
+                                      });
     }
 
     void World::each_relation_to_impl(const void* type_key,
@@ -399,7 +424,34 @@ namespace ecs
         }
 
         target = resolve_pending(target);
-        impl_->relations_->each_to(relation, target, user, fn);
+
+        if (!impl_->store_.any_disabled())
+        {
+            impl_->relations_->each_to(relation, target, user, fn);
+            return;
+        }
+
+        struct Source
+        {
+            const World* world = nullptr;
+            void* user = nullptr;
+            void (*fn)(void*, Entity) = nullptr;
+        };
+        Source box{this, user, fn};
+        impl_->relations_->each_to(relation,
+                                   target,
+                                   &box,
+                                   [](void* state, Entity source)
+                                   {
+                                       auto* call = static_cast<Source*>(state);
+
+                                       if (!call->world->is_enabled(source))
+                                       {
+                                           return;
+                                       }
+
+                                       call->fn(call->user, source);
+                                   });
     }
 
     void World::each_relation_from_impl(const void* type_key,
@@ -425,6 +477,12 @@ namespace ecs
         }
 
         source = resolve_pending(source);
+
+        if (impl_->store_.any_disabled() && !is_enabled(source))
+        {
+            return;
+        }
+
         impl_->relations_->each_from(relation, source, user, fn);
     }
 
@@ -450,7 +508,33 @@ namespace ecs
         }
 
         impl_->relations_->set_track_added(relation);
-        impl_->relations_->each_added(relation, user, fn);
+
+        if (!impl_->store_.any_disabled())
+        {
+            impl_->relations_->each_added(relation, user, fn);
+            return;
+        }
+
+        struct Pair
+        {
+            const World* world = nullptr;
+            void* user = nullptr;
+            void (*fn)(void*, Entity, Entity) = nullptr;
+        };
+        Pair pair{this, user, fn};
+        impl_->relations_->each_added(relation,
+                                      &pair,
+                                      [](void* box, Entity source, Entity target)
+                                      {
+                                          auto* state = static_cast<Pair*>(box);
+
+                                          if (!state->world->is_enabled(source))
+                                          {
+                                              return;
+                                          }
+
+                                          state->fn(state->user, source, target);
+                                      });
     }
 
     void World::each_relation_changed_impl(const void* type_key,
@@ -475,7 +559,33 @@ namespace ecs
         }
 
         impl_->relations_->set_track_changed(relation);
-        impl_->relations_->each_changed(relation, user, fn);
+
+        if (!impl_->store_.any_disabled())
+        {
+            impl_->relations_->each_changed(relation, user, fn);
+            return;
+        }
+
+        struct Pair
+        {
+            const World* world = nullptr;
+            void* user = nullptr;
+            void (*fn)(void*, Entity, Entity) = nullptr;
+        };
+        Pair pair{this, user, fn};
+        impl_->relations_->each_changed(relation,
+                                        &pair,
+                                        [](void* box, Entity source, Entity target)
+                                        {
+                                            auto* state = static_cast<Pair*>(box);
+
+                                            if (!state->world->is_enabled(source))
+                                            {
+                                                return;
+                                            }
+
+                                            state->fn(state->user, source, target);
+                                        });
     }
 
     void World::plan_relation_cascade(Entity root, std::vector<Entity>& order)
