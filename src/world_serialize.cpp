@@ -320,7 +320,7 @@ namespace ecs
 
         if (selection.components != nullptr)
         {
-            std::fill(include.begin(), include.end(), 0);
+            std::fill(include.begin(), include.end(), static_cast<std::uint8_t>(0));
 
             for (std::uint32_t i = 0; i < selection.component_count; ++i)
             {
@@ -1769,12 +1769,12 @@ namespace ecs
                                     remap_of);
             }
 
-            const void* bytes =
+            const void* payload =
                 stored == expected && expected != 0 ? record.payload.data() : nullptr;
             const EStatus linked_status = apply_add_relation(record.relation,
                                                              source,
                                                              target,
-                                                             bytes,
+                                                             payload,
                                                              expected != 0 ? expected : 0);
 
             if (linked_status != EStatus::Ok)
