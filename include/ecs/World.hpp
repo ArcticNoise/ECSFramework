@@ -3041,11 +3041,6 @@ namespace ecs
                 return false;
             }
 
-            if (filter_enable && is_enabled(source) == (kEnableMode == 2))
-            {
-                return false;
-            }
-
             if constexpr (kMarks > 0)
             {
                 for (std::size_t i = 0; i < nchanged; ++i)
@@ -3079,21 +3074,42 @@ namespace ecs
             return true;
         };
         const bool began = iterate && begin_query_iteration();
-        auto emit = [&](Entity source)
+        auto walk = [&](auto&& keep)
         {
-            if (accept(source))
+            auto emit = [&](Entity source)
             {
-                fn(source, primary, term_types);
-            }
+                if (accept(source) && keep(source))
+                {
+                    fn(source, primary, term_types);
+                }
+            };
+            relation_sources(primary,
+                             target,
+                             primary_to,
+                             &emit,
+                             [](void* user, Entity source)
+                             {
+                                 (*static_cast<decltype(emit)*>(user))(source);
+                             });
         };
-        relation_sources(primary,
-                         target,
-                         primary_to,
-                         &emit,
-                         [](void* user, Entity source)
-                         {
-                             (*static_cast<decltype(emit)*>(user))(source);
-                         });
+
+        // Chosen once per walk, so a world with no disabled row pays nothing per source.
+        if (filter_enable)
+        {
+            walk(
+                [&](Entity source)
+                {
+                    return is_enabled(source) != (kEnableMode == 2);
+                });
+        }
+        else
+        {
+            walk(
+                [](Entity)
+                {
+                    return true;
+                });
+        }
 
         if (iterate)
         {

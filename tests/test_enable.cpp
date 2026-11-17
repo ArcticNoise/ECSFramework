@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <utility>
 #include <vector>
 
 struct EnPos
@@ -717,4 +718,23 @@ TEST(Enable, ForeignWorldIsRejected)
     EXPECT_EQ(world.update(0.016f), ecs::EStatus::AccessConflict);
     EXPECT_EQ(ForeignOff::status, ecs::EStatus::AccessConflict);
     EXPECT_TRUE(other.is_enabled(away));
+}
+
+TEST(Enable, MovedWorldKeepsDisabledRows)
+{
+    ecs::World world = make_world();
+    const ecs::Entity first = world.create();
+    const ecs::Entity second = world.create();
+    ASSERT_EQ(world.add<EnPos>(first, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<EnPos>(second, {2}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_enabled(first, false), ecs::EStatus::Ok);
+    ecs::World moved{std::move(world)};
+    EXPECT_FALSE(moved.is_enabled(first));
+    EXPECT_EQ(moved.query<const EnPos>().count(), 1u);
+    ecs::World assigned = make_world();
+    assigned = std::move(moved);
+    EXPECT_EQ(assigned.set_enabled(second, false), ecs::EStatus::Ok);
+    EXPECT_EQ(assigned.set_enabled(first, true), ecs::EStatus::Ok);
+    EXPECT_TRUE(assigned.is_enabled(first));
+    EXPECT_EQ((assigned.query<const EnPos, ecs::OnlyDisabled>().count()), 1u);
 }
