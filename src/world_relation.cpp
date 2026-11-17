@@ -662,6 +662,15 @@ namespace ecs
             return;
         }
 
+        // A system runs beside others in its wave, so its events wait in its own record and
+        // fire after the wave in SystemId order, the way OnModified marks do.
+        if (ThreadFrame* frame = thread_frame();
+            frame != nullptr && frame->relation_events != nullptr)
+        {
+            frame->relation_events->push_back(RelationEvent{kind, type_key, source, target});
+            return;
+        }
+
         relation_queue_.push_back(RelationEvent{kind, type_key, source, target});
 
         if (!relation_draining_ && !hold_relation_observers_)

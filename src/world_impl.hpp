@@ -319,6 +319,14 @@ namespace ecs
             }
         };
 
+        struct RelationEvent
+        {
+            EObserverKind kind = EObserverKind::Added;
+            const void* type_key = nullptr;
+            Entity source{};
+            Entity target{};
+        };
+
         struct SystemRecord
         {
             const void* key = nullptr;
@@ -338,6 +346,7 @@ namespace ecs
             std::vector<ComponentTypeId> excludes;
             Commands commands;
             std::vector<ModifiedMark> modified;
+            std::vector<RelationEvent> relation_events;
             std::vector<ObserverId> pending_removes;
             std::vector<std::pair<const void*, bool>> pending_enables;
             std::vector<ComponentTypeId> pending_track_changed;
@@ -355,6 +364,7 @@ namespace ecs
             void* instance = nullptr;
             Commands* commands = nullptr;
             std::vector<ModifiedMark>* modified = nullptr;
+            std::vector<RelationEvent>* relation_events = nullptr;
             const ComponentTypeId* excludes = nullptr;
             std::size_t exclude_count = 0;
             const char* system_name = nullptr;
@@ -376,6 +386,7 @@ namespace ecs
             std::size_t system_index = 0;
             Commands* commands = nullptr;
             std::vector<ModifiedMark>* modified = nullptr;
+            std::vector<RelationEvent>* relation_events = nullptr;
             const ComponentTypeId* excludes = nullptr;
             std::size_t exclude_count = 0;
             const void* const* write_keys = nullptr;
@@ -580,17 +591,13 @@ namespace ecs
             out_ids.clear();
             out_groups.clear();
 
-            // Keep ids with no groups. A relation term appends a suffix after
-            // the Or ids; matching reads only the groups.
-            if (ids != nullptr && id_count > 0)
+            if (group_count == 0 || ids == nullptr || groups == nullptr)
             {
-                out_ids.assign(ids, ids + id_count);
+                return;
             }
 
-            if (groups != nullptr && group_count > 0)
-            {
-                out_groups.assign(groups, groups + group_count);
-            }
+            out_ids.assign(ids, ids + id_count);
+            out_groups.assign(groups, groups + group_count);
         }
 
         static bool same_or(const std::vector<ComponentTypeId>& cached_ids,
@@ -605,27 +612,27 @@ namespace ecs
                 return false;
             }
 
-            if (id_count > 0)
-            {
-                if (ids == nullptr ||
-                    std::memcmp(cached_ids.data(), ids, id_count * sizeof(ComponentTypeId)) != 0)
-                {
-                    return false;
-                }
-            }
-
             if (group_count == 0)
             {
                 return true;
             }
 
-            if (groups == nullptr)
+            if (ids == nullptr || groups == nullptr)
             {
                 return false;
             }
 
-            return std::memcmp(cached_groups.data(), groups, group_count * sizeof(std::uint32_t)) ==
-                   0;
+            if (std::memcmp(cached_groups.data(), groups, group_count * sizeof(std::uint32_t)) != 0)
+            {
+                return false;
+            }
+
+            if (id_count == 0)
+            {
+                return true;
+            }
+
+            return std::memcmp(cached_ids.data(), ids, id_count * sizeof(ComponentTypeId)) == 0;
         }
 
         void extend_query(QueryCacheEntry& entry) const
@@ -1036,14 +1043,6 @@ namespace ecs
         bool draining_ = false;
         bool stripping_ = false;
         SystemRecord* playback_record_ = nullptr;
-        struct RelationEvent
-        {
-            EObserverKind kind = EObserverKind::Added;
-            const void* type_key = nullptr;
-            Entity source{};
-            Entity target{};
-        };
-
         std::vector<RelationEvent> relation_queue_;
         bool relation_draining_ = false;
         bool relation_overflow_ = false;

@@ -2,7 +2,6 @@
 
 #include <ecs/Added.hpp>
 #include <ecs/Changed.hpp>
-#include <ecs/ColumnSpan.hpp>
 #include <ecs/Exclude.hpp>
 #include <ecs/Optional.hpp>
 #include <ecs/Or.hpp>
@@ -58,6 +57,12 @@ struct RqOther
 {
 };
 ECS_RELATION(RqOther);
+
+struct RqHeat
+{
+    int value = 0;
+};
+ECS_RELATION(RqHeat);
 
 struct RqClock
 {
@@ -424,33 +429,6 @@ TEST(RelationQuery, OptionalOrAddedAndChunk)
     EXPECT_EQ((world.query<ecs::Added<const RqPos>, ecs::RelationTo<RqChild>>(parent).count()), 3u);
     ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
     EXPECT_EQ((world.query<ecs::Added<const RqPos>, ecs::RelationTo<RqChild>>(parent).count()), 0u);
-
-    std::vector<int> row_values;
-    world.query<const RqPos, ecs::RelationTo<RqChild>>(parent).each(
-        [&](ecs::Entity, const RqPos& pos)
-        {
-            row_values.push_back(pos.value);
-        });
-    std::vector<int> span_values;
-    int calls = 0;
-    world.query<const RqPos, ecs::RelationTo<RqChild>>(parent).each_chunk(
-        [&](std::uint32_t count, ecs::ColumnSpan<const RqPos> pos)
-        {
-            EXPECT_EQ(count, 1u);
-            ASSERT_EQ(pos.size(), 1u);
-            span_values.push_back(pos[0].value);
-            ++calls;
-        });
-    EXPECT_EQ(span_values, row_values);
-    EXPECT_EQ(calls, 3);
-    int payload_calls = 0;
-    world.query<ecs::RelationTo<const RqWeight>>(parent).each_chunk(
-        [&](std::uint32_t count)
-        {
-            EXPECT_EQ(count, 1u);
-            ++payload_calls;
-        });
-    EXPECT_EQ(payload_calls, 0);
 }
 
 TEST(RelationQuery, MutableComponentMarksOnlyMatches)
@@ -707,28 +685,37 @@ TEST(RelationQuery, UndeclaredReadDoesNotIterate)
     EXPECT_NE(std::string(world.last_error()).find("RqChild"), std::string::npos);
 }
 
-TEST(RelationQuery, CacheKeyIncludesRelationTerm)
+TEST(RelationQuery, SharedSignatureKeepsRelationsApart)
 {
     ecs::World world = make_child_world();
     const ecs::Entity parent = world.create();
     const ecs::Entity child = world.create();
+    const ecs::Entity fan = world.create();
     ASSERT_EQ(world.add<RqPos>(child, RqPos{1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<RqPos>(fan, RqPos{2}), ecs::EStatus::Ok);
     ASSERT_EQ(world.add_relation<RqChild>(child, parent), ecs::EStatus::Ok);
-    ASSERT_EQ(world.add_relation<RqLikes>(child, parent), ecs::EStatus::Ok);
-    EXPECT_EQ(world.query<RqPos>().count(), 1u);
-    const std::uint64_t plain = ecs::testing::query_cache_fingerprint(world);
-    EXPECT_EQ((world.query<RqPos, ecs::RelationTo<RqChild>>(parent).count()), 1u);
-    const std::uint64_t child_key = ecs::testing::query_cache_fingerprint(world);
-    EXPECT_NE(child_key, plain);
-    EXPECT_EQ((world.query<RqPos, ecs::RelationTo<RqChild>>(parent).count()), 1u);
-    EXPECT_EQ(ecs::testing::query_cache_fingerprint(world), child_key);
-    EXPECT_EQ((world.query<RqPos, ecs::RelationTo<RqLikes>>(parent).count()), 1u);
-    const std::uint64_t likes_key = ecs::testing::query_cache_fingerprint(world);
-    EXPECT_NE(likes_key, child_key);
-    EXPECT_EQ((world.query<RqPos, ecs::RelationAny<RqChild>>().count()), 1u);
-    EXPECT_NE(ecs::testing::query_cache_fingerprint(world), likes_key);
-    EXPECT_EQ(world.query<RqPos>().count(), 1u);
-    EXPECT_EQ(world.query<const RqPos>().count(), 1u);
+    ASSERT_EQ(world.add_relation<RqLikes>(fan, parent), ecs::EStatus::Ok);
+    EXPECT_EQ(world.query<RqPos>().count(), 2u);
+    auto sources = [&](auto query)
+    {
+        std::vector<ecs::EntityIndex> out;
+        query.each(
+            [&](ecs::Entity source, const RqPos&)
+            {
+                out.push_back(source.index);
+            });
+        return out;
+    };
+
+    for (int round = 0; round < 2; ++round)
+    {
+        EXPECT_EQ(sources(world.query<const RqPos, ecs::RelationTo<RqChild>>(parent)),
+                  std::vector<ecs::EntityIndex>{child.index});
+        EXPECT_EQ(sources(world.query<const RqPos, ecs::RelationTo<RqLikes>>(parent)),
+                  std::vector<ecs::EntityIndex>{fan.index});
+        EXPECT_EQ(sources(world.query<const RqPos, ecs::RelationAny<RqChild>>()),
+                  std::vector<ecs::EntityIndex>{child.index});
+    }
 }
 
 TEST(RelationQuery, SingletonAndUnregisteredMatchNothing)
@@ -789,4 +776,152 @@ TEST(RelationQuery, CrossWorldCountReadsEachDoesNot)
     EXPECT_EQ(RqCrossSystem::counted, 1u);
     EXPECT_EQ(RqCrossSystem::seen, 0);
     EXPECT_NE(std::string(runner.last_error()).find("cross-world"), std::string::npos);
+}
+
+struct RqWeightBump
+{
+    static constexpr const char* ecs_name = "RqWeightBump";
+    using Writes = ecs::Writes<RqWeight>;
+    static ecs::Entity target;
+
+    void update(ecs::SystemContext& ctx)
+    {
+        ctx.world().query<ecs::RelationTo<RqWeight>>(target).each(
+            [](RqWeight& weight)
+            {
+                weight.value += 1;
+            });
+    }
+};
+
+struct RqHeatBump
+{
+    static constexpr const char* ecs_name = "RqHeatBump";
+    using Writes = ecs::Writes<RqHeat>;
+    static ecs::Entity target;
+
+    void update(ecs::SystemContext& ctx)
+    {
+        ecs::World& world = ctx.world();
+        std::vector<ecs::Entity> sources;
+        world.each_relation_to<RqHeat>(target,
+                                       [&](ecs::Entity source)
+                                       {
+                                           sources.push_back(source);
+                                       });
+
+        for (const ecs::Entity source : sources)
+        {
+            RqHeat heat = *world.get_relation<RqHeat>(source, target);
+            heat.value += 2;
+            static_cast<void>(world.set_relation<RqHeat>(source, target, heat));
+        }
+    }
+};
+
+ecs::Entity RqWeightBump::target{};
+ecs::Entity RqHeatBump::target{};
+
+// One system writes through the term, the other through set_relation. Both fire
+// OnRelationModified from a wave worker.
+TEST(RelationQuery, DisjointRelationWritersShareAWave)
+{
+    auto run = [](std::uint32_t threads) -> std::uint64_t
+    {
+        ecs::WorldConfig config{};
+        config.thread_count = threads;
+        ecs::World world{config};
+        EXPECT_EQ(world.register_relation<RqWeight>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_relation<RqHeat>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_system<RqWeightBump>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_system<RqHeatBump>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.build(), ecs::EStatus::Ok);
+        int weight_events = 0;
+        int heat_events = 0;
+        EXPECT_TRUE(world
+                        .observer<ecs::OnRelationModified<RqWeight>>(
+                            [&](ecs::Entity, ecs::Entity)
+                            {
+                                ++weight_events;
+                            })
+                        .has_value());
+        EXPECT_TRUE(world
+                        .observer<ecs::OnRelationModified<RqHeat>>(
+                            [&](ecs::Entity, ecs::Entity)
+                            {
+                                ++heat_events;
+                            })
+                        .has_value());
+        const ecs::Entity target = world.create();
+        RqWeightBump::target = target;
+        RqHeatBump::target = target;
+
+        for (int i = 0; i < 64; ++i)
+        {
+            const ecs::Entity source = world.create();
+            EXPECT_EQ(world.add_relation<RqWeight>(source, target, RqWeight{i}), ecs::EStatus::Ok);
+            EXPECT_EQ(world.add_relation<RqHeat>(source, target, RqHeat{i}), ecs::EStatus::Ok);
+        }
+
+        EXPECT_EQ(world.update(0.016f), ecs::EStatus::Ok);
+        EXPECT_EQ(weight_events, 64);
+        EXPECT_EQ(heat_events, 64);
+        int weight_sum = 0;
+        int heat_sum = 0;
+        world.query<ecs::RelationTo<const RqWeight>>(target).each(
+            [&](const RqWeight& weight)
+            {
+                weight_sum += weight.value;
+            });
+        world.query<ecs::RelationTo<const RqHeat>>(target).each(
+            [&](const RqHeat& heat)
+            {
+                heat_sum += heat.value;
+            });
+        EXPECT_EQ(weight_sum, 2016 + 64);
+        EXPECT_EQ(heat_sum, 2016 + 128);
+        return world.state_hash();
+    };
+    EXPECT_EQ(run(1), run(4));
+}
+
+TEST(RelationQuery, DestroyInsideEachIsDeferred)
+{
+    ecs::World world = make_child_world();
+    const ecs::Entity parent = world.create();
+    std::vector<ecs::Entity> children;
+
+    for (int i = 0; i < 4; ++i)
+    {
+        children.push_back(world.create());
+        ASSERT_EQ(world.add<RqPos>(children.back(), RqPos{i}), ecs::EStatus::Ok);
+        ASSERT_EQ(world.add_relation<RqChild>(children.back(), parent), ecs::EStatus::Ok);
+    }
+
+    const ecs::Entity bare = world.create();
+    ASSERT_EQ(world.add_relation<RqChild>(bare, parent), ecs::EStatus::Ok);
+    std::vector<ecs::EntityIndex> seen;
+    world.query<const RqPos, ecs::RelationTo<RqChild>>(parent).each(
+        [&](ecs::Entity source, const RqPos&)
+        {
+            seen.push_back(source.index);
+
+            for (const ecs::Entity child : children)
+            {
+                if (child != source && world.alive(child))
+                {
+                    EXPECT_EQ(world.destroy(child), ecs::EStatus::Ok);
+                }
+            }
+
+            EXPECT_TRUE(world.alive(children.back()));
+        });
+    ASSERT_EQ(seen.size(), 4u);
+
+    for (const ecs::Entity child : children)
+    {
+        EXPECT_FALSE(world.alive(child));
+    }
+
+    EXPECT_EQ(world.query<ecs::RelationTo<RqChild>>(parent).count(), 1u);
 }

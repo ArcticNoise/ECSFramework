@@ -412,9 +412,6 @@ namespace ecs
         template <typename... Cs, typename Fn>
         void relation_query_each(Entity target, Fn&& fn);
 
-        template <typename... Cs, typename Fn>
-        void relation_query_each_chunk(Entity target, Fn&& fn);
-
         template <typename... Cs>
         [[nodiscard]] std::size_t relation_query_count(Entity target) const;
 
@@ -821,13 +818,8 @@ namespace ecs
                                                  std::size_t count,
                                                  bool added) const;
 
-        // Relation terms are appended after Or ids. 0xffff is not a component id
-        // (the registry stops at 65535 types, ids 0..65534). query_accepts walks
-        // only Or groups, and the cache memcmp's the whole id list.
-        static constexpr ComponentTypeId kRelationCacheMark = 0xffffu;
-        static constexpr ComponentTypeId kRelationCacheToRead = 1u;
-        static constexpr ComponentTypeId kRelationCacheToWrite = 2u;
-        static constexpr ComponentTypeId kRelationCacheAny = 3u;
+        // Not a component id: the registry stops at 65535 types, ids 0..65534.
+        static constexpr ComponentTypeId kNoTermType = 0xffffu;
 
         [[nodiscard]] bool find_relation_id(const void* key, ComponentTypeId& id) const;
         [[nodiscard]] std::size_t query_archetype_total() const;
@@ -848,24 +840,17 @@ namespace ecs
         [[nodiscard]] bool entity_column_marked(Entity entity,
                                                 ComponentTypeId type,
                                                 bool added) const;
-        [[nodiscard]] std::uint64_t testing_query_cache_fingerprint() const;
 
         template <typename... Cs, typename Fn>
         void relation_walk(Entity target, bool iterate, Fn&& fn);
 
         template <typename Term, typename... Rest, typename Fn, typename... Acc>
-        bool relation_apply_row(Fn&& fn,
+        void relation_apply_row(Fn&& fn,
                                 Entity source,
                                 Entity relation_target,
                                 ComponentTypeId relation,
                                 const ComponentTypeId* types,
                                 Acc&&... acc);
-
-        template <typename Term, typename... Rest, typename Fn, typename... Acc>
-        bool relation_apply_spans(Fn&& fn,
-                                  Entity source,
-                                  const ComponentTypeId* types,
-                                  Acc&&... acc);
 
         template <typename... Cs>
         [[nodiscard]] bool collect_query_ids(ComponentTypeId* writes,
@@ -1556,8 +1541,6 @@ namespace ecs
                                   std::uint32_t* or_groups,
                                   std::size_t& or_group_count) const
     {
-        static_assert((!is_relation_term_v<Cs> && ...),
-                      "relation terms use query<RelationTo<R>>(target) or query<RelationAny<R>>()");
         (touch_mark_interest<Cs>(), ...);
         bool resolved = true;
         auto collect = [&](auto tag)
@@ -1565,7 +1548,11 @@ namespace ecs
             using Term = typename decltype(tag)::type;
             using Traits = QueryTerm<Term>;
 
-            if constexpr (Traits::is_or)
+            if constexpr (is_relation_term_v<Term>)
+            {
+                return;
+            }
+            else if constexpr (Traits::is_or)
             {
                 collect_or_pack(std::type_identity<Term>{},
                                 resolved,
@@ -2624,7 +2611,7 @@ namespace ecs
     }
 
     template <typename Term, typename... Rest, typename Fn, typename... Acc>
-    bool World::relation_apply_row(Fn&& fn,
+    void World::relation_apply_row(Fn&& fn,
                                    Entity source,
                                    Entity relation_target,
                                    ComponentTypeId relation,
@@ -2632,22 +2619,21 @@ namespace ecs
                                    Acc&&... acc)
     {
         using Traits = QueryTerm<Term>;
-        auto next = [&](auto&&... extra) -> bool
+        auto next = [&](auto&&... extra)
         {
             if constexpr (sizeof...(Rest) == 0)
             {
                 invoke_each(fn, source, acc..., extra...);
-                return true;
             }
             else
             {
-                return relation_apply_row<Rest...>(fn,
-                                                   source,
-                                                   relation_target,
-                                                   relation,
-                                                   types + 1,
-                                                   acc...,
-                                                   extra...);
+                relation_apply_row<Rest...>(fn,
+                                            source,
+                                            relation_target,
+                                            relation,
+                                            types + 1,
+                                            acc...,
+                                            extra...);
             }
         };
 
@@ -2655,55 +2641,42 @@ namespace ecs
         {
             if constexpr (!relation_passes_payload_v<Term>)
             {
-                return next();
+                next();
             }
             else
             {
-                using R = typename Traits::relation;
-                void* ptr = relation_payload(relation, source, relation_target);
+                using View = std::conditional_t<relation_payload_const_v<Term>,
+                                                const typename Traits::relation,
+                                                typename Traits::relation>;
+                next(*static_cast<View*>(relation_payload(relation, source, relation_target)));
 
-                if (ptr == nullptr)
+                if constexpr (!relation_payload_const_v<Term>)
                 {
-                    return false;
-                }
-
-                if constexpr (relation_payload_const_v<Term>)
-                {
-                    const R& ref = *static_cast<const R*>(ptr);
-                    return next(ref);
-                }
-                else
-                {
-                    const bool ran = next(*static_cast<R*>(ptr));
-
-                    if (ran)
-                    {
-                        relation_payload_written(relation, source, relation_target);
-                    }
-
-                    return ran;
+                    relation_payload_written(relation, source, relation_target);
                 }
             }
         }
         else if constexpr (Traits::is_exclude || Traits::is_or)
         {
-            return next();
+            next();
         }
-        else if constexpr (Traits::is_optional)
+        else
         {
+            // The walk already rejected sources outside the matched archetypes, so only an
+            // Optional column can be missing here.
             using C = typename Traits::component;
-            const void* ptr = relation_component(source, *types);
-            C* raw = nullptr;
+            using View = std::conditional_t<Traits::is_const, const C, C>;
+            View* ptr = nullptr;
 
-            if (ptr != nullptr)
+            if (const void* raw = relation_component(source, *types); raw != nullptr)
             {
                 if constexpr (std::is_empty_v<C>)
                 {
-                    raw = &shared_empty<C>();
+                    ptr = &shared_empty<C>();
                 }
                 else
                 {
-                    raw = static_cast<C*>(const_cast<void*>(ptr));
+                    ptr = static_cast<View*>(const_cast<void*>(raw));
                 }
 
                 if constexpr (!Traits::is_const)
@@ -2712,129 +2685,14 @@ namespace ecs
                 }
             }
 
-            if constexpr (Traits::is_const)
+            if constexpr (Traits::is_optional)
             {
-                const C* view = raw;
-                return next(view);
+                next(ptr);
             }
             else
             {
-                return next(raw);
+                next(*ptr);
             }
-        }
-        else
-        {
-            using C = typename Traits::component;
-            const void* ptr = relation_component(source, *types);
-
-            if (ptr == nullptr)
-            {
-                return false;
-            }
-
-            if constexpr (!Traits::is_const)
-            {
-                mark_modified(source, *types);
-            }
-
-            if constexpr (std::is_empty_v<C>)
-            {
-                C& ref = shared_empty<C>();
-
-                if constexpr (Traits::is_const)
-                {
-                    const C& view = ref;
-                    return next(view);
-                }
-                else
-                {
-                    return next(ref);
-                }
-            }
-            else if constexpr (Traits::is_const)
-            {
-                const C& ref = *static_cast<const C*>(ptr);
-                return next(ref);
-            }
-            else
-            {
-                C& ref = *static_cast<C*>(const_cast<void*>(ptr));
-                return next(ref);
-            }
-        }
-    }
-
-    template <typename Term, typename... Rest, typename Fn, typename... Acc>
-    bool World::relation_apply_spans(Fn&& fn,
-                                     Entity source,
-                                     const ComponentTypeId* types,
-                                     Acc&&... acc)
-    {
-        using Traits = QueryTerm<Term>;
-        auto next = [&](auto&&... extra) -> bool
-        {
-            if constexpr (sizeof...(Rest) == 0)
-            {
-                fn(std::uint32_t{1}, acc..., extra...);
-                return true;
-            }
-            else
-            {
-                return relation_apply_spans<Rest...>(fn, source, types + 1, acc..., extra...);
-            }
-        };
-
-        if constexpr (is_relation_term_v<Term> || Traits::is_exclude || Traits::is_or)
-        {
-            return next();
-        }
-        else
-        {
-            using C = typename Traits::component;
-            using View = std::conditional_t<Traits::is_const, const C, C>;
-            const void* ptr = relation_component(source, *types);
-            ColumnSpan<View> span{};
-
-            if (ptr == nullptr)
-            {
-                if constexpr (Traits::is_optional)
-                {
-                    span = ColumnSpan<View>{nullptr, 0u, component_stored_size<C>()};
-                }
-                else
-                {
-                    return false;
-                }
-            }
-            else if constexpr (std::is_empty_v<C>)
-            {
-                span = ColumnSpan<View>{&shared_empty<C>(), 1u, 0u};
-            }
-            else
-            {
-                View* raw = nullptr;
-
-                if constexpr (std::is_const_v<View>)
-                {
-                    raw = static_cast<View*>(ptr);
-                }
-                else
-                {
-                    raw = static_cast<View*>(const_cast<void*>(ptr));
-                }
-
-                span = ColumnSpan<View>{raw, 1u, component_stored_size<C>()};
-            }
-
-            if constexpr (!Traits::is_const)
-            {
-                if (ptr != nullptr)
-                {
-                    mark_modified(source, *types);
-                }
-            }
-
-            return next(span);
         }
     }
 
@@ -2842,7 +2700,6 @@ namespace ecs
     void World::relation_walk(Entity target, bool iterate, Fn&& fn)
     {
         static_assert(((is_relation_term_v<Cs> ? 1 : 0) + ... + 0) > 0);
-        (touch_mark_interest<Cs>(), ...);
         constexpr std::size_t kPack = sizeof...(Cs);
         constexpr std::size_t kOrIds = (or_term_count_v<Cs> + ... + 0);
         constexpr std::size_t kOrGroups = (or_group_count_v<Cs> + ... + 0);
@@ -2854,7 +2711,7 @@ namespace ecs
         ComponentTypeId excludes[kPack + 1]{};
         ComponentTypeId changed[kPack + 1]{};
         ComponentTypeId added[kPack + 1]{};
-        ComponentTypeId or_ids[kOrIds + (3 * kRel) + 1]{};
+        ComponentTypeId or_ids[kOrIds + 1]{};
         std::uint32_t or_groups[kOrGroups + 1]{};
         std::size_t nw = 0;
         std::size_t nr = 0;
@@ -2863,96 +2720,20 @@ namespace ecs
         std::size_t nadded = 0;
         std::size_t nor = 0;
         std::size_t ngroups = 0;
-        bool resolved = true;
-        auto collect_components = [&](auto tag)
-        {
-            using Term = typename decltype(tag)::type;
-
-            if constexpr (is_relation_term_v<Term>)
-            {
-                return;
-            }
-            else
-            {
-                using Traits = QueryTerm<Term>;
-
-                if constexpr (Traits::is_or)
-                {
-                    collect_or_pack(std::type_identity<Term>{},
-                                    resolved,
-                                    or_ids,
-                                    nor,
-                                    or_groups,
-                                    ngroups);
-                }
-                else
-                {
-                    using C = typename Traits::component;
-                    ComponentTypeId id = 0;
-                    const EStatus resolved_status = query_resolve_type(component_type_key<C>(), id);
-
-                    if (resolved_status == EStatus::IsSingleton)
-                    {
-                        note_status(EStatus::IsSingleton, "IsSingleton");
-                        resolved = false;
-                        return;
-                    }
-
-                    if constexpr (Traits::is_optional)
-                    {
-                        if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
-                            EStatus::Ok)
-                        {
-                            resolved = false;
-                        }
-
-                        return;
-                    }
-
-                    if (resolved_status != EStatus::Ok)
-                    {
-                        resolved = false;
-                        return;
-                    }
-
-                    if constexpr (!Traits::is_exclude)
-                    {
-                        if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
-                            EStatus::Ok)
-                        {
-                            resolved = false;
-                            return;
-                        }
-                    }
-
-                    if constexpr (Traits::is_exclude)
-                    {
-                        excludes[ne++] = id;
-                    }
-                    else if constexpr (Traits::is_const)
-                    {
-                        reads[nr++] = id;
-                    }
-                    else
-                    {
-                        writes[nw++] = id;
-                    }
-
-                    if constexpr (Traits::is_changed)
-                    {
-                        changed[nchanged++] = id;
-                        note_resolved_changed(id);
-                    }
-
-                    if constexpr (Traits::is_added)
-                    {
-                        added[nadded++] = id;
-                        note_resolved_added(id);
-                    }
-                }
-            }
-        };
-        (collect_components(std::type_identity<Cs>{}), ...);
+        bool resolved = collect_query_ids<Cs...>(writes,
+                                                 nw,
+                                                 reads,
+                                                 nr,
+                                                 excludes,
+                                                 ne,
+                                                 changed,
+                                                 nchanged,
+                                                 added,
+                                                 nadded,
+                                                 or_ids,
+                                                 nor,
+                                                 or_groups,
+                                                 ngroups);
 
         struct RelInfo
         {
@@ -2985,18 +2766,6 @@ namespace ecs
                     return;
                 }
 
-                // Suffix, not an Or group: the cache compares these bytes, and
-                // archetype matching walks only or_groups.
-                or_ids[nor++] = kRelationCacheMark;
-                or_ids[nor++] = relation;
-                ComponentTypeId kind = kRelationCacheAny;
-
-                if constexpr (is_relation_to_v<Term>)
-                {
-                    kind = write ? kRelationCacheToWrite : kRelationCacheToRead;
-                }
-
-                or_ids[nor++] = kind;
                 rels[nrel++] = RelInfo{relation, is_relation_to_v<Term>};
             }
         };
@@ -3020,7 +2789,7 @@ namespace ecs
         auto note_term = [&](auto tag)
         {
             using Term = typename decltype(tag)::type;
-            term_types[term_i] = kRelationCacheMark;
+            term_types[term_i] = kNoTermType;
 
             if constexpr (!is_relation_term_v<Term>)
             {
@@ -3181,19 +2950,8 @@ namespace ecs
             true,
             [&](Entity source, ComponentTypeId relation, const ComponentTypeId* types)
             {
-                static_cast<void>(relation_apply_row<Cs...>(fn, source, target, relation, types));
+                relation_apply_row<Cs...>(fn, source, target, relation, types);
             });
-    }
-
-    template <typename... Cs, typename Fn>
-    void World::relation_query_each_chunk(Entity target, Fn&& fn)
-    {
-        relation_walk<Cs...>(target,
-                             true,
-                             [&](Entity source, ComponentTypeId, const ComponentTypeId* types)
-                             {
-                                 static_cast<void>(relation_apply_spans<Cs...>(fn, source, types));
-                             });
     }
 
     template <typename... Cs>
@@ -3270,16 +3028,6 @@ namespace ecs
         if (world_ != nullptr)
         {
             world_->template relation_query_each<Cs...>(target_, std::forward<Fn>(fn));
-        }
-    }
-
-    template <typename... Cs>
-    template <typename Fn>
-    void RelationQuery<Cs...>::each_chunk(Fn&& fn) const
-    {
-        if (world_ != nullptr)
-        {
-            world_->template relation_query_each_chunk<Cs...>(target_, std::forward<Fn>(fn));
         }
     }
 

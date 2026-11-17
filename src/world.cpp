@@ -499,6 +499,7 @@ namespace ecs
         frame->system_index = job->system_index;
         frame->commands = job->commands;
         frame->modified = job->modified;
+        frame->relation_events = job->relation_events;
         frame->excludes = job->excludes;
         frame->exclude_count = job->exclude_count;
         frame->write_keys = job->write_keys;
@@ -573,6 +574,7 @@ namespace ecs
                 rec.commands.clear();
                 rec.commands.set_pending_origin(rec.id);
                 rec.modified.clear();
+                rec.relation_events.clear();
                 rec.pending_removes.clear();
                 rec.pending_enables.clear();
                 rec.pending_track_changed.clear();
@@ -592,6 +594,7 @@ namespace ecs
                 job.instance = rec.instance ? rec.instance.get() : nullptr;
                 job.commands = &rec.commands;
                 job.modified = &rec.modified;
+                job.relation_events = &rec.relation_events;
                 job.excludes = rec.excludes.empty() ? nullptr : rec.excludes.data();
                 job.exclude_count = rec.excludes.size();
                 job.system_name = rec.name;
@@ -677,6 +680,25 @@ namespace ecs
                 static_cast<void>(play_commands(&rec.commands));
                 impl_->playback_record_ = nullptr;
                 rec.commands.clear();
+
+                if (!rec.relation_events.empty())
+                {
+                    impl_->relation_queue_.insert(impl_->relation_queue_.end(),
+                                                  rec.relation_events.begin(),
+                                                  rec.relation_events.end());
+                    rec.relation_events.clear();
+
+                    if (!impl_->relation_draining_ && !impl_->hold_relation_observers_)
+                    {
+                        impl_->drain_relation_events();
+                    }
+
+                    if (!impl_->relation_draining_ && impl_->relation_overflow_)
+                    {
+                        impl_->relation_overflow_ = false;
+                        impl_->last_status_ = EStatus::Internal;
+                    }
+                }
 
                 if (impl_->messages_ != nullptr)
                 {
