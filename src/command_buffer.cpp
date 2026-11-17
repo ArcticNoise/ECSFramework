@@ -385,6 +385,17 @@ namespace ecs::detail
         commands_.push_back(cmd);
     }
 
+    void CommandBuffer::array_resize(Entity entity, std::uint16_t array_id, std::uint32_t count)
+    {
+        Command cmd;
+        cmd.kind = EKind::ArrayResize;
+        cmd.entity = entity;
+        cmd.type = array_id;
+        cmd.size = static_cast<std::uint32_t>(sizeof(count));
+        cmd.data_offset = append_bytes(&count, cmd.size);
+        commands_.push_back(cmd);
+    }
+
     void CommandBuffer::remove_relation(Entity source, Entity target, ComponentTypeId relation)
     {
         Command cmd;

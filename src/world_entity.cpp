@@ -441,8 +441,20 @@ namespace ecs
 
             for (Entity dying : order)
             {
+                EStatus arrays = EStatus::Ok;
+
+                if (impl_->arrays_ != nullptr)
+                {
+                    arrays = arrays_release_entity(dying);
+                }
+
                 const EStatus step = destroy_components(dying);
                 impl_->relations_->cascade_unmark(dying.index);
+
+                if (arrays != EStatus::Ok && status == EStatus::Ok)
+                {
+                    status = arrays;
+                }
 
                 if (step != EStatus::Ok && status == EStatus::Ok)
                 {
@@ -453,7 +465,21 @@ namespace ecs
             return status;
         }
 
-        return destroy_components(entity);
+        EStatus arrays = EStatus::Ok;
+
+        if (impl_->arrays_ != nullptr)
+        {
+            arrays = arrays_release_entity(entity);
+        }
+
+        const EStatus step = destroy_components(entity);
+
+        if (arrays != EStatus::Ok)
+        {
+            return arrays;
+        }
+
+        return step;
     }
 
     EStatus World::destroy_components(Entity entity)
@@ -624,6 +650,11 @@ namespace ecs
                         fnv1a_feed(*state->hash, bytes, static_cast<std::size_t>(size) * count);
                     }
                 });
+        }
+
+        if (impl_->arrays_ != nullptr)
+        {
+            arrays_feed_hash(hash, &fnv1a_feed);
         }
 
         return hash;
@@ -1067,6 +1098,17 @@ namespace ecs
             }
         }
 
+        if (impl_->arrays_ != nullptr)
+        {
+            const EStatus arrays = arrays_check_clone(source);
+
+            if (arrays != EStatus::Ok)
+            {
+                status = arrays;
+                return kNullEntity;
+            }
+        }
+
         const Entity created = impl_->pool_.create();
 
         if (created.is_null())
@@ -1143,6 +1185,16 @@ namespace ecs
             }
         }
 
+        if (impl_->arrays_ != nullptr)
+        {
+            const EStatus copied = arrays_copy_entity(source, created);
+
+            if (copied != EStatus::Ok && status == EStatus::Ok)
+            {
+                status = copied;
+            }
+        }
+
         if (status == EStatus::Ok && drained != EStatus::Ok)
         {
             status = drained;
@@ -1211,6 +1263,11 @@ namespace ecs
         if (impl_->prefabs_ != nullptr)
         {
             impl_->prefabs_->release_all();
+        }
+
+        if (impl_->arrays_ != nullptr)
+        {
+            arrays_reset();
         }
 
         impl_->frame_ = 0;

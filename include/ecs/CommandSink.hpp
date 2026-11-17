@@ -34,6 +34,7 @@ namespace ecs
         EStatus remove_relation(Entity source, Entity target, ComponentTypeId relation);
         EStatus instantiate_prefab(std::uint32_t index, std::uint32_t generation, Entity& out);
         EStatus clone_entity(Entity source, Entity& out);
+        EStatus array_resize(Entity entity, std::uint16_t array_id, std::uint32_t count);
         EStatus create_n(std::uint32_t count,
                          Entity* out,
                          const ComponentTypeId* types,

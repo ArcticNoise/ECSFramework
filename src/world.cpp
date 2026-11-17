@@ -159,8 +159,29 @@ namespace ecs
     }
 
     World::World(World&&) noexcept = default;
-    World& World::operator=(World&&) noexcept = default;
-    World::~World() = default;
+
+    World& World::operator=(World&& other) noexcept
+    {
+        if (this != &other)
+        {
+            if (impl_ != nullptr && impl_->arrays_ != nullptr)
+            {
+                arrays_release_world();
+            }
+
+            impl_ = std::move(other.impl_);
+        }
+
+        return *this;
+    }
+
+    World::~World()
+    {
+        if (impl_ != nullptr && impl_->arrays_ != nullptr)
+        {
+            arrays_release_world();
+        }
+    }
 
     void World::note_mark_interest(const void* key, bool changed, bool added)
     {
@@ -321,6 +342,11 @@ namespace ecs
             impl_->messages_->set_system_count(impl_->systems_.size());
         }
 
+        if (impl_->arrays_ != nullptr)
+        {
+            assign_array_ids();
+        }
+
         auto resolve_access =
             [&](const std::vector<const void*>& keys, std::vector<detail::AccessId>& out)
         {
@@ -353,6 +379,16 @@ namespace ecs
                     if (impl_->messages_->find_id(key, message))
                     {
                         out.push_back(detail::message_access_id(message));
+                    }
+                }
+
+                if (impl_->arrays_ != nullptr)
+                {
+                    std::uint16_t array_id = 0;
+
+                    if (array_id_of(key, array_id))
+                    {
+                        out.push_back(detail::array_access_id(array_id));
                     }
                 }
             }
@@ -439,11 +475,19 @@ namespace ecs
             }
         }
 
+        std::vector<const char*> array_names;
+
+        if (impl_->arrays_ != nullptr)
+        {
+            copy_array_names(array_names);
+        }
+
         const EStatus baked = impl_->scheduler_.bake(std::move(entries),
                                                      impl_->config_.strict_unspecified_conflicts,
                                                      component_names,
                                                      relation_names,
-                                                     message_names);
+                                                     message_names,
+                                                     array_names);
 
         if (baked != EStatus::Ok)
         {
@@ -527,6 +571,11 @@ namespace ecs
             job->update(job->instance, ctx);
         }
 
+        if (job->world->impl_->arrays_ != nullptr)
+        {
+            job->world->arrays_stash_system(job->system_index);
+        }
+
         t_running_world = previous_world;
         job->world->impl_->pop_thread_frame();
     }
@@ -553,6 +602,12 @@ namespace ecs
 
         impl_->in_update_ = true;
         impl_->last_status_ = EStatus::Ok;
+
+        if (impl_->arrays_ != nullptr)
+        {
+            arrays_prepare_frame();
+        }
+
         EStatus drain_status = drain_observers();
 
         if (drain_status != EStatus::Ok)
@@ -680,6 +735,11 @@ namespace ecs
                 static_cast<void>(play_commands(&rec.commands));
                 impl_->playback_record_ = nullptr;
                 rec.commands.clear();
+
+                if (impl_->arrays_ != nullptr)
+                {
+                    arrays_drain_system(entry.index);
+                }
 
                 if (!rec.relation_events.empty())
                 {

@@ -1401,6 +1401,16 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
+### Task 34: Framework-owned dynamic arrays
+
+**Files:** `include/ecs/ArrayTraits.hpp`, `include/ecs/OnArrayAdded.hpp`, `include/ecs/OnArrayModified.hpp`, `include/ecs/OnArrayRemoved.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/macros.hpp`, `src/world_array.cpp`, `src/world_impl.hpp` (one owning pointer at the end of `Impl`), `tests/test_arrays.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `docs/design.md` Dynamic arrays. A per-entity run of a trivially copyable element type lives outside the chunk and is owned by the `World`. `register_array` before `build`. `array_resize` is structural and deferred inside `update` and `query().each`. `array_mut` writes an existing span in place. `parallel_each` may read and refuses every write with `AccessConflict`. `OnArrayAdded` / `OnArrayModified` / `OnArrayRemoved` observers are the change signals and are counted apart from component observers. Inside `OnArrayRemoved<T>` for `e`, resizing or `array_mut` of `T` on `e` is `AccessConflict`. Registering a type as both a component and an array is `DuplicateRegistration`. `instantiate` gives empty arrays. Save version 4 is the trailer and is written only when array bytes exist. `Append` remaps `Entity` fields declared with `set_entity_offsets` on the element type. Each world owns its store; a world that never registers an array allocates nothing and does not change `state_hash()`.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
 ## Self-review
 
 | Spec section | Task |
@@ -1428,6 +1438,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Relation query terms | 31 |
 | Enable bits | 32 |
 | Chunk entities | 33 |
+| Dynamic arrays | 34 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |

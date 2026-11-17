@@ -11,6 +11,15 @@ namespace
     constexpr std::uint32_t kVersion1 = 1;
     constexpr std::uint32_t kVersion2 = 2;
     constexpr std::uint32_t kVersion3 = 3;
+    constexpr std::uint32_t kVersion4 = 4;
+
+    struct SavedArrayBlob
+    {
+        std::string name;
+        ecs::Entity entity{};
+        std::uint32_t count = 0;
+        std::vector<std::byte> bytes;
+    };
     constexpr std::uint32_t kFlagPool = 1u;
     constexpr std::uint32_t kMaxName = 4096;
     constexpr std::uint32_t kMaxBlobField = 16u * 1024u * 1024u;
@@ -465,6 +474,18 @@ namespace ecs
             }
         }
 
+        std::vector<SavedArray> saved_entity_arrays;
+
+        if (impl_->arrays_ != nullptr)
+        {
+            const Entity* filter = selection.entities == nullptr ? nullptr : entities.data();
+            const auto filter_count =
+                static_cast<std::uint32_t>(selection.entities == nullptr ? 0 : entities.size());
+            export_saved_arrays(filter, filter_count, saved_entity_arrays);
+        }
+
+        const bool write_arrays = !saved_entity_arrays.empty();
+
         bool write_disabled = false;
 
         if (impl_->store_.any_disabled())
@@ -483,7 +504,11 @@ namespace ecs
 
         std::uint32_t version = kVersion1;
 
-        if (write_disabled)
+        if (write_arrays)
+        {
+            version = kVersion4;
+        }
+        else if (write_disabled)
         {
             version = kVersion3;
         }
@@ -586,7 +611,7 @@ namespace ecs
                 }
             }
 
-            if (write_disabled)
+            if (version >= kVersion3)
             {
                 const std::uint8_t flag =
                     impl_->store_.row_is_enabled(loc.archetype, loc.row) ? 1u : 0u;
@@ -670,6 +695,24 @@ namespace ecs
             }
         }
 
+        if (write_arrays)
+        {
+            out.u32(static_cast<std::uint32_t>(saved_entity_arrays.size()));
+
+            for (const SavedArray& row : saved_entity_arrays)
+            {
+                const char* name = row.name != nullptr ? row.name : "";
+                const auto length = static_cast<std::uint16_t>(std::strlen(name));
+                out.u16(length);
+                out.raw(name, length);
+                out.u32(row.entity.index);
+                out.u32(row.entity.generation);
+                out.u32(row.count);
+                out.u32(static_cast<std::uint32_t>(row.bytes.size()));
+                out.raw(row.bytes.data(), static_cast<std::uint32_t>(row.bytes.size()));
+            }
+        }
+
         note_status(EStatus::Ok, "");
         return Result<std::vector<std::byte>>::ok(std::move(out.bytes));
     }
@@ -711,8 +754,7 @@ namespace ecs
         const std::uint32_t magic = in.u32();
         const std::uint32_t version = in.u32();
 
-        if (!in.ok || magic != kMagic ||
-            (version != kVersion1 && version != kVersion2 && version != kVersion3))
+        if (!in.ok || magic != kMagic || version < kVersion1 || version > kVersion4)
         {
             note_status(EStatus::CorruptData, "CorruptData");
             return EStatus::CorruptData;
@@ -926,7 +968,7 @@ namespace ecs
                 record.fields.push_back(std::move(item));
             }
 
-            if (version == kVersion3)
+            if (version >= kVersion3)
             {
                 const std::uint8_t flag = in.u8();
 
@@ -1022,7 +1064,7 @@ namespace ecs
             record.target.index = in.u32();
             record.target.generation = in.u32();
 
-            if (version == kVersion2 || version == kVersion3)
+            if (version != kVersion1)
             {
                 const std::uint32_t size = in.u32();
 
@@ -1174,6 +1216,71 @@ namespace ecs
             }
 
             prefabs.push_back(std::move(graph));
+        }
+
+        std::vector<SavedArrayBlob> loaded_entity_arrays;
+
+        if (version == kVersion4)
+        {
+            const std::uint32_t entity_array_count = in.u32();
+
+            if (!in.ok || !count_fits(entity_array_count, 16, in.left()))
+            {
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            loaded_entity_arrays.reserve(entity_array_count);
+
+            for (std::uint32_t i = 0; i < entity_array_count; ++i)
+            {
+                const std::uint16_t length = in.u16();
+
+                if (!in.ok || length == 0 || length > kMaxName || length > in.left())
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                SavedArrayBlob row;
+                row.name.assign(length, '\0');
+
+                if (!in.take(row.name.data(), length))
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                row.entity.index = in.u32();
+                row.entity.generation = in.u32();
+                row.count = in.u32();
+                const std::uint32_t size = in.u32();
+
+                if (!in.ok || size > kMaxBlobField || size > in.left())
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                row.bytes.resize(size);
+
+                if (size != 0 && !in.take(row.bytes.data(), size))
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                for (const SavedArrayBlob& prior : loaded_entity_arrays)
+                {
+                    if (prior.entity.index == row.entity.index && prior.name == row.name)
+                    {
+                        note_status(EStatus::CorruptData, "CorruptData");
+                        return EStatus::CorruptData;
+                    }
+                }
+
+                loaded_entity_arrays.push_back(std::move(row));
+            }
         }
 
         if (!in.ok || in.at != in.size)
@@ -1431,6 +1538,12 @@ namespace ecs
 
         const bool made_prefabs = impl_->prefabs_ == nullptr && !prefabs.empty();
         const detail::EntityPool::Image pool_image = impl_->pool_.capture();
+
+        if (impl_->arrays_ != nullptr)
+        {
+            arrays_load_begin();
+        }
+
         std::vector<Entity> placed;
         std::vector<PrefabId> imported_prefabs;
         struct PreviousSingleton
@@ -1484,6 +1597,11 @@ namespace ecs
         };
         const auto rollback = [&]()
         {
+            if (impl_->arrays_ != nullptr)
+            {
+                arrays_load_rollback();
+            }
+
             for (std::size_t i = linked.size(); i-- > 0;)
             {
                 const Linked& item = linked[i];
@@ -1545,6 +1663,11 @@ namespace ecs
         }
 
         std::vector<Entity> remap_of(ids.size());
+
+        if (mode == ELoadMode::RestoreIds && impl_->arrays_ != nullptr)
+        {
+            arrays_clear_entities();
+        }
 
         if (mode == ELoadMode::RestoreIds)
         {
@@ -1785,6 +1908,85 @@ namespace ecs
             }
 
             linked.push_back(Linked{record.relation, source, target});
+        }
+
+        auto remap_array =
+            [&](std::vector<std::byte>& elements, const char* name, std::uint32_t count)
+        {
+            if (!remap || elements.empty() || count == 0)
+            {
+                return;
+            }
+
+            const void* key = nullptr;
+            std::uint32_t stride = 0;
+
+            if (!array_layout(name, key, stride) || stride == 0)
+            {
+                return;
+            }
+
+            const std::size_t need =
+                static_cast<std::size_t>(stride) * static_cast<std::size_t>(count);
+
+            if (elements.size() != need)
+            {
+                return;
+            }
+
+            for (std::uint32_t element = 0; element < count; ++element)
+            {
+                const std::size_t at = static_cast<std::size_t>(element) * stride;
+                std::vector<std::byte> one(elements.begin() + static_cast<std::ptrdiff_t>(at),
+                                           elements.begin() +
+                                               static_cast<std::ptrdiff_t>(at + stride));
+                remap_entity_fields(one, key, saved, remap_of);
+                std::memcpy(elements.data() + at, one.data(), stride);
+            }
+        };
+
+        for (SavedArrayBlob& row : loaded_entity_arrays)
+        {
+            Entity dest = row.entity;
+
+            if (mode == ELoadMode::Append)
+            {
+                dest =
+                    row.entity.index < remap_of.size() ? remap_of[row.entity.index] : kNullEntity;
+            }
+
+            if (dest.is_null())
+            {
+                rollback();
+                note_status(EStatus::CorruptData, "CorruptData");
+                return EStatus::CorruptData;
+            }
+
+            remap_array(row.bytes, row.name.c_str(), row.count);
+            const EStatus imported =
+                import_entity_array(row.name.c_str(),
+                                    dest,
+                                    row.count,
+                                    row.bytes.empty() ? nullptr : row.bytes.data(),
+                                    static_cast<std::uint32_t>(row.bytes.size()));
+
+            if (imported != EStatus::Ok)
+            {
+                rollback();
+                note_status(imported, "load");
+                return imported;
+            }
+        }
+
+        if (impl_->arrays_ != nullptr)
+        {
+            const EStatus committed = arrays_load_commit();
+
+            if (committed != EStatus::Ok)
+            {
+                note_status(committed, "load");
+                return committed;
+            }
         }
 
         if (impl_->defer_observer_drain_ > 0)

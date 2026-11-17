@@ -14,6 +14,12 @@ namespace ecs
             return EStatus::WorldNotBuilt;
         }
 
+        if (array_name_for(type_key) != nullptr)
+        {
+            note_status(EStatus::DuplicateRegistration, "type is already an array");
+            return EStatus::DuplicateRegistration;
+        }
+
         const EStatus s =
             impl_->components_.register_type(type_key, name, flags, size, align, presence);
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ecs/Added.hpp>
+#include <ecs/ArrayTraits.hpp>
 #include <ecs/Changed.hpp>
 #include <ecs/ColumnSpan.hpp>
 #include <ecs/CommandSink.hpp>
@@ -24,6 +25,9 @@
 #include <ecs/MessageTraits.hpp>
 #include <ecs/ObserverId.hpp>
 #include <ecs/OnAdded.hpp>
+#include <ecs/OnArrayAdded.hpp>
+#include <ecs/OnArrayModified.hpp>
+#include <ecs/OnArrayRemoved.hpp>
 #include <ecs/OnModified.hpp>
 #include <ecs/OnRelationAdded.hpp>
 #include <ecs/OnRelationModified.hpp>

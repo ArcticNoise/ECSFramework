@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ecs/ArrayTraits.hpp>
 #include <ecs/ComponentTraits.hpp>
 #include <ecs/EComponentFlags.hpp>
 #include <ecs/EPhase.hpp>
@@ -77,6 +78,19 @@
     };                                                                                             \
     static_assert(std::is_trivially_copyable_v<Type>);                                             \
     static_assert(std::is_trivially_destructible_v<Type>)
+
+#define ECS_ARRAY(Type)                                                                            \
+    template <>                                                                                    \
+    struct ecs::ArrayTraits<Type>                                                                  \
+    {                                                                                              \
+        static constexpr const char* name()                                                        \
+        {                                                                                          \
+            return #Type;                                                                          \
+        }                                                                                          \
+    };                                                                                             \
+    static_assert(std::is_trivially_copyable_v<Type>);                                             \
+    static_assert(std::is_trivially_destructible_v<Type>);                                         \
+    static_assert(!std::is_empty_v<Type>)
 
 #define ECS_SYSTEM_NAME(Type) static constexpr const char* ecs_name = #Type
 
