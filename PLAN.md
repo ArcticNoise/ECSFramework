@@ -1438,9 +1438,9 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ### Task 38: Remap Entity fields at command playback
 
-**Files:** `src/command_buffer.hpp`, `src/command_buffer.cpp`, `src/world_entity_offsets.cpp`, `src/world_entity.cpp`, `src/world_prefab.cpp`, `tests/test_prefab_override.cpp`, `bench/main.cpp`, `docs/design.md`, `README.md`, `.grok/skills/ecs-framework/SKILL.md`
+**Files:** `src/command_buffer.hpp`, `src/command_buffer.cpp`, `src/world_entity.cpp`, `src/world_prefab.cpp`, `src/world_relation.cpp`, `src/world_component.cpp`, `tests/test_prefab_override.cpp`, `bench/main.cpp`, `docs/design.md`, `README.md`, `.grok/skills/ecs-framework/SKILL.md`
 
-**Contract:** `docs/design.md` command playback and `parallel_each`. A component type with declared entity offsets has those fields rewritten in a deferred `add` or `set` value and in a `PrefabOverride` value. Merge renumbers part-local pending ids in those fields; playback resolves them with the same map as command targets. A live id is unchanged. A pending id that maps to nothing becomes null. A type with no declared offsets is not scanned. The walker is the Append walker. `Command` stays 24 bytes. Immediate `set` of a component the entity already has, template bytes, `clone` bytes, relation payloads, `create_n` values, and deferred singletons are not rewritten by playback.
+**Contract:** `docs/design.md` command playback and `parallel_each`. A type with declared entity offsets has those fields rewritten in a deferred `add`, `set`, `create_n`, `set_singleton`, or `add_relation` value or a `PrefabOverride` value, when the field held a pending id at record time. Merge renumbers part-local pending ids in those fields; playback resolves them with the same map as command targets. A live id is unchanged. A pending id that maps to nothing becomes null. A type with no declared offsets is not scanned. Recording keeps only the positions of fields that held a pending id, in a trailer after the payload flagged from `Command` padding, so `Command` stays 24 bytes and `World::Impl` does not grow. Immediate `set` of a component the entity already has, `get_mut` and mutable `each` writes, `array_mut` elements, template bytes, and `clone` bytes are not rewritten by playback.
 
 - [x] Failing tests, then implementation, then green.
 
