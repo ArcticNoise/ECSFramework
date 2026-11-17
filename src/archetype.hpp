@@ -194,7 +194,7 @@ namespace ecs::detail
         // that row is disabled.
         [[nodiscard]] const std::uint64_t* disabled_words(ArchetypeId id,
                                                           std::uint32_t chunk) const;
-        [[nodiscard]] std::uint32_t chunk_disabled_count(ArchetypeId id, std::uint32_t chunk) const;
+        [[nodiscard]] std::uint32_t archetype_disabled_count(ArchetypeId id) const;
         void copy_enabled_rows(ArchetypeId from,
                                std::uint32_t from_row,
                                ArchetypeId to,

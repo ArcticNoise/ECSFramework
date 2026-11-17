@@ -129,16 +129,10 @@ namespace ecs::detail
         return archetype.disabled->pages[chunk].words.data();
     }
 
-    std::uint32_t ArchetypeStore::chunk_disabled_count(ArchetypeId id, std::uint32_t chunk) const
+    std::uint32_t ArchetypeStore::archetype_disabled_count(ArchetypeId id) const
     {
         const Archetype& archetype = archetypes_[id];
-
-        if (archetype.disabled == nullptr || chunk >= archetype.disabled->pages.size())
-        {
-            return 0;
-        }
-
-        return archetype.disabled->pages[chunk].count;
+        return archetype.disabled == nullptr ? 0u : archetype.disabled->rows;
     }
 
     void ArchetypeStore::copy_enabled_rows(ArchetypeId from,
@@ -299,9 +293,9 @@ namespace ecs
         return impl_->store_.any_disabled();
     }
 
-    std::uint32_t World::query_chunk_disabled(std::uint32_t archetype, std::uint32_t chunk) const
+    std::uint32_t World::query_archetype_disabled(std::uint32_t archetype) const
     {
-        return impl_->store_.chunk_disabled_count(archetype, chunk);
+        return impl_->store_.archetype_disabled_count(archetype);
     }
 
     const std::uint64_t* World::query_disabled_words(std::uint32_t archetype,
