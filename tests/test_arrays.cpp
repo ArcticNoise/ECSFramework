@@ -105,6 +105,29 @@ namespace
     int GrowItem::before = -1;
     int GrowItem::during = -1;
 
+    struct ParkAndGrow
+    {
+        static constexpr const char* ecs_name = "ParkAndGrow";
+        using Writes = ecs::Writes<ArrMarker, ArrItem>;
+        static int enabled_inside;
+        static int count_inside;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            ctx.each(
+                [&](ecs::Entity entity, ArrMarker&)
+                {
+                    static_cast<void>(ctx.set_enabled(entity, false));
+                    static_cast<void>(ctx.array_resize<ArrItem>(entity, 5));
+                    enabled_inside = ctx.is_enabled(entity) ? 1 : 0;
+                    count_inside = static_cast<int>(ctx.array_count<ArrItem>(entity));
+                });
+        }
+    };
+
+    int ParkAndGrow::enabled_inside = -1;
+    int ParkAndGrow::count_inside = -1;
+
     struct SpawnItem
     {
         static constexpr const char* ecs_name = "SpawnItem";
@@ -1026,4 +1049,159 @@ TEST(Arrays, TheRemovedArrayIsReadOnlyInItsObserver)
     EXPECT_EQ(seen, 8);
     EXPECT_EQ(resize_self, ecs::EStatus::AccessConflict);
     EXPECT_EQ(world.array_resize<ArrItem>(other, 4), ecs::EStatus::Ok);
+}
+
+TEST(Arrays, SaveVersionFollowsWhatIsPresentAndEachLoads)
+{
+    // version 1: neither, 3: a disabled entity, 4: arrays, with or without disabled rows.
+    struct Case
+    {
+        bool disable;
+        bool items;
+        std::uint32_t version;
+    };
+    const Case cases[] = {{false, false, 1u},
+                          {true, false, 3u},
+                          {false, true, 4u},
+                          {true, true, 4u}};
+
+    for (const Case& c : cases)
+    {
+        ecs::World world{cfg()};
+        prepare(world);
+        const ecs::Entity parked = world.create();
+        const ecs::Entity awake = world.create();
+        ASSERT_EQ(world.add<ArrMarker>(parked, {1}), ecs::EStatus::Ok);
+        ASSERT_EQ(world.add<ArrMarker>(awake, {2}), ecs::EStatus::Ok);
+
+        if (c.disable)
+        {
+            ASSERT_EQ(world.set_enabled(parked, false), ecs::EStatus::Ok);
+        }
+
+        if (c.items)
+        {
+            ASSERT_EQ(world.array_resize<ArrItem>(parked, 2), ecs::EStatus::Ok);
+            world.array_mut<ArrItem>(parked)[1].v = 6;
+        }
+
+        auto blob = world.save();
+        ASSERT_TRUE(blob.has_value());
+        EXPECT_EQ(blob_version(blob.value()), c.version);
+        ecs::World loaded{cfg()};
+        prepare(loaded);
+        ASSERT_EQ(loaded.load(blob.value()), ecs::EStatus::Ok);
+        EXPECT_EQ(loaded.state_hash(), world.state_hash());
+        EXPECT_EQ(loaded.is_enabled(parked), !c.disable);
+        EXPECT_TRUE(loaded.is_enabled(awake));
+        EXPECT_EQ(loaded.array_count<ArrItem>(parked), c.items ? 2u : 0u);
+        EXPECT_EQ(loaded.query<const ArrMarker>().count(), c.disable ? 1u : 2u);
+
+        if (c.items)
+        {
+            EXPECT_EQ(loaded.array<ArrItem>(parked)[1].v, 6);
+        }
+    }
+}
+
+TEST(Arrays, DisabledEntitiesKeepTheirArrays)
+{
+    ecs::World world{cfg()};
+    prepare(world);
+    int removed = 0;
+    ASSERT_TRUE(world
+                    .observer<ecs::OnArrayRemoved<ArrItem>>(
+                        [&](ecs::Entity)
+                        {
+                            ++removed;
+                        })
+                    .has_value());
+    const ecs::Entity entity = world.create();
+    ASSERT_EQ(world.add<ArrMarker>(entity, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.array_resize<ArrItem>(entity, 2), ecs::EStatus::Ok);
+    world.array_mut<ArrItem>(entity)[0].v = 4;
+    const std::uint64_t enabled_hash = world.state_hash();
+    ASSERT_EQ(world.set_enabled(entity, false), ecs::EStatus::Ok);
+    const std::uint64_t disabled_hash = world.state_hash();
+    EXPECT_NE(disabled_hash, enabled_hash);
+    EXPECT_EQ(world.array<ArrItem>(entity)[0].v, 4);
+    world.array_mut<ArrItem>(entity)[0].v = 5;
+    EXPECT_NE(world.state_hash(), disabled_hash);
+
+    const ecs::Entity copy = world.clone(entity);
+    ASSERT_FALSE(copy.is_null());
+    EXPECT_FALSE(world.is_enabled(copy));
+    ASSERT_EQ(world.array_count<ArrItem>(copy), 2u);
+    EXPECT_EQ(world.array<ArrItem>(copy)[0].v, 5);
+
+    const ecs::PrefabId prefab = world.create_prefab();
+    const ecs::Entity spawned = world.instantiate(prefab);
+    ASSERT_FALSE(spawned.is_null());
+    EXPECT_TRUE(world.is_enabled(spawned));
+    EXPECT_EQ(world.array_count<ArrItem>(spawned), 0u);
+
+    ASSERT_EQ(world.destroy(entity), ecs::EStatus::Ok);
+    EXPECT_EQ(removed, 1);
+    EXPECT_EQ(world.array_count<ArrItem>(entity), 0u);
+    ASSERT_EQ(world.reset(), ecs::EStatus::Ok);
+    ecs::World fresh{cfg()};
+    prepare(fresh);
+    EXPECT_EQ(world.state_hash(), fresh.state_hash());
+}
+
+TEST(Arrays, DeferredDisableAndResizeLandTogether)
+{
+    ParkAndGrow::enabled_inside = -1;
+    ParkAndGrow::count_inside = -1;
+    ecs::World world{cfg(4)};
+    ASSERT_EQ(world.register_component<ArrMarker>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_array<ArrItem>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<ParkAndGrow>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::Entity entity = world.create();
+    ASSERT_EQ(world.add<ArrMarker>(entity, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.update(0.f), ecs::EStatus::Ok);
+    EXPECT_EQ(ParkAndGrow::enabled_inside, 1);
+    EXPECT_EQ(ParkAndGrow::count_inside, 0);
+    EXPECT_FALSE(world.is_enabled(entity));
+    EXPECT_EQ(world.array_count<ArrItem>(entity), 5u);
+
+    // The disabled row is skipped next frame, so nothing changes again.
+    ParkAndGrow::count_inside = -1;
+    ASSERT_EQ(world.update(0.f), ecs::EStatus::Ok);
+    EXPECT_EQ(ParkAndGrow::count_inside, -1);
+    EXPECT_EQ(world.array_count<ArrItem>(entity), 5u);
+}
+
+TEST(Arrays, EachChunkEntitiesIndexArrays)
+{
+    ecs::World world{cfg()};
+    prepare(world);
+    std::vector<ecs::Entity> made;
+
+    for (int i = 0; i < 6; ++i)
+    {
+        const ecs::Entity entity = world.create();
+        ASSERT_EQ(world.add<ArrMarker>(entity, {i}), ecs::EStatus::Ok);
+        ASSERT_EQ(world.array_resize<ArrItem>(entity, static_cast<std::uint32_t>(i)),
+                  ecs::EStatus::Ok);
+        made.push_back(entity);
+    }
+
+    ASSERT_EQ(world.set_enabled(made[2], false), ecs::EStatus::Ok);
+    int rows = 0;
+    world.query<const ArrMarker>().each_chunk(
+        [&](std::uint32_t count,
+            const ecs::Entity* entities,
+            ecs::ColumnSpan<const ArrMarker> column)
+        {
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                ++rows;
+                EXPECT_NE(entities[i], made[2]);
+                EXPECT_EQ(world.array_count<ArrItem>(entities[i]),
+                          static_cast<std::uint32_t>(column[i].id));
+            }
+        });
+    EXPECT_EQ(rows, 5);
 }
