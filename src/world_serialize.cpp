@@ -2126,16 +2126,9 @@ namespace ecs
             assigned_names.push_back(dest);
         }
 
-        if (impl_->arrays_ != nullptr)
-        {
-            const EStatus committed = arrays_load_commit();
-
-            if (committed != EStatus::Ok)
-            {
-                note_status(committed, "load");
-                return committed;
-            }
-        }
+        // The data is in place. A commit failure means array observers hit their ceiling; the
+        // other observers still drain and the load reports it, like relation overflow below.
+        const EStatus committed = impl_->arrays_ != nullptr ? arrays_load_commit() : EStatus::Ok;
 
         if (impl_->defer_observer_drain_ > 0)
         {
@@ -2143,6 +2136,12 @@ namespace ecs
         }
 
         EStatus observers = drain_observers();
+
+        if (committed != EStatus::Ok)
+        {
+            observers = committed;
+        }
+
         impl_->hold_relation_observers_ = false;
         impl_->drain_relation_events();
 
