@@ -1012,6 +1012,7 @@ TEST(Arrays, TheRemovedArrayIsReadOnlyInItsObserver)
     ecs::EStatus resize_other_type = ecs::EStatus::Internal;
     ecs::EStatus resize_other_entity = ecs::EStatus::Internal;
     std::size_t mut_size = 99;
+    std::string message;
     int seen = -1;
     ASSERT_TRUE(world
                     .observer<ecs::OnArrayRemoved<ArrItem>>(
@@ -1024,6 +1025,7 @@ TEST(Arrays, TheRemovedArrayIsReadOnlyInItsObserver)
 
                             seen = world.array<ArrItem>(removed)[0].v;
                             resize_self = world.array_resize<ArrItem>(removed, 3);
+                            message = world.last_error();
                             mut_size = world.array_mut<ArrItem>(removed).size();
                             resize_other_type = world.array_resize<ArrOther>(removed, 2);
                             resize_other_entity = world.array_resize<ArrItem>(other, 2);
@@ -1034,6 +1036,7 @@ TEST(Arrays, TheRemovedArrayIsReadOnlyInItsObserver)
     ASSERT_EQ(world.array_resize<ArrItem>(entity, 0), ecs::EStatus::Ok);
     EXPECT_EQ(seen, 7);
     EXPECT_EQ(resize_self, ecs::EStatus::AccessConflict);
+    EXPECT_NE(message.find("OnArrayRemoved"), std::string::npos);
     EXPECT_EQ(mut_size, 0u);
     EXPECT_EQ(resize_other_type, ecs::EStatus::Ok);
     EXPECT_EQ(resize_other_entity, ecs::EStatus::Ok);

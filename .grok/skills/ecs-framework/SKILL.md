@@ -192,7 +192,7 @@ At most one `RelationTo`. `RelationAny<R>` visits each source of R once and pass
 
 ## Dynamic arrays
 
-A component cannot own memory. `ECS_ARRAY(Item)` plus `register_array<Item>()` gives each entity a `World`-owned run of a trivially copyable, non-empty `Item`. The bytes are not in the chunk. Do not register the same C++ type as both a component and an array.
+A component cannot own memory. `ECS_ARRAY(Item)` plus `register_array<Item>()` gives each entity a `World`-owned run of a trivially copyable, non-empty `Item`. The bytes are not in the chunk. A type is a component or an array, not both (`DuplicateRegistration`).
 
 ```cpp
 ECS_ARRAY(Item);
@@ -200,15 +200,12 @@ world.register_array<Item>();
 world.array_resize<Item>(entity, 4);                 // zero-filled; 0 frees
 std::span<Item> items = world.array_mut<Item>(entity);
 std::span<const Item> read = world.array<Item>(entity);
-world.each_array_added<Item>([](ecs::Entity) {});
-world.each_array_changed<Item>([](ecs::Entity) {});
 world.observer<ecs::OnArrayAdded<Item>>([](ecs::Entity) {});
 world.observer<ecs::OnArrayModified<Item>>([](ecs::Entity) {});
 world.observer<ecs::OnArrayRemoved<Item>>([](ecs::Entity) {});
-world.prefab_set_array<Item>(node, std::span<const Item>(&item, 1));
 ```
 
-`Reads<Item>` / `Writes<Item>` are the access lists. Two writers conflict. `array_resize` is structural and is deferred inside `update` and `query().each`; the callback still sees the old count. `array_mut` of an existing span applies immediately, sets `Changed`, and fires `OnArrayModified`. `0→n` is `Added` only. `n→0` is `OnArrayRemoved` while the bytes are still readable, then the buffer is freed. `parallel_each` may read. Every write from `parallel_each`, including the one-part path, returns `AccessConflict` and changes nothing (`last_error()` is `"<SystemName> parallel_each"`). `destroy` frees the arrays. An archetype move keeps them. `clone` copies them and requires `Writes`. `instantiate` copies `prefab_set_array` bytes. `reset` drops the bytes and keeps the registration. `state_hash()` includes only non-empty live arrays. A world that never calls `register_array` allocates nothing for them.
+`Reads<Item>` / `Writes<Item>` are the access lists. Two writers conflict. `array_resize` is structural and is deferred inside `update` and `query().each`; the callback still sees the old count. `array_mut` of an existing span applies immediately and fires `OnArrayModified`. `0→n` fires `OnArrayAdded` only. `n→0` fires `OnArrayRemoved` while the bytes are still readable, then the buffer is freed; inside that observer, resizing or `array_mut` of the same array on the same entity is `AccessConflict`. There is no `Added<T>` / `Changed<T>` filter for arrays; use the observers. `parallel_each` may read. Every write from `parallel_each`, including the one-part path, returns `AccessConflict` and changes nothing (`last_error()` is `"<SystemName> parallel_each"`). `destroy` frees the arrays. An archetype move keeps them. `clone` copies them and requires `Writes`. `instantiate` gives empty arrays. `reset` drops the bytes and keeps the registration. `state_hash()` includes only non-empty live arrays. Each world owns its array store; a world that never calls `register_array` allocates nothing for them.
 
 ## Relations, save/load, prefabs
 
