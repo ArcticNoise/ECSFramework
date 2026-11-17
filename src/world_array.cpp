@@ -118,7 +118,44 @@ namespace
         bool draining = false;
         bool overflow = false;
         std::uint32_t fired = 0;
+        // Array observers, counted here so they never wake the component observer path.
+        std::uint32_t observers[3]{};
+        std::vector<std::pair<std::uint32_t, std::uint8_t>> observer_slots;
+        // The array whose OnArrayRemoved is running now; it is read-only until it is freed.
+        const TypeRec* removing = nullptr;
+        std::uint32_t removing_index = 0;
     };
+
+    // Emits OnArrayRemoved for one slot, then frees it. The observer sees the old elements.
+    struct RemovingScope
+    {
+        Store& store;
+        const TypeRec* type;
+        std::uint32_t index;
+
+        RemovingScope(Store& owner, const TypeRec& rec, std::uint32_t entity_index)
+            : store(owner),
+              type(owner.removing),
+              index(owner.removing_index)
+        {
+            store.removing = &rec;
+            store.removing_index = entity_index;
+        }
+
+        ~RemovingScope()
+        {
+            store.removing = type;
+            store.removing_index = index;
+        }
+
+        RemovingScope(const RemovingScope&) = delete;
+        RemovingScope& operator=(const RemovingScope&) = delete;
+    };
+
+    [[nodiscard]] bool being_removed(const Store& store, const TypeRec& type, std::uint32_t index)
+    {
+        return store.removing == &type && store.removing_index == index;
+    }
 
     std::vector<ArrayEvent>& thread_events()
     {
@@ -471,6 +508,15 @@ namespace ecs
             return EStatus::InvalidComponent;
         }
 
+        for (std::size_t i = 0; i < impl_->components_.type_count(); ++i)
+        {
+            if (impl_->components_.key_at(i) == key)
+            {
+                note_status(EStatus::DuplicateRegistration, "type is already a component");
+                return EStatus::DuplicateRegistration;
+            }
+        }
+
         Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr)
@@ -592,6 +638,43 @@ namespace ecs
         impl_->arrays_ = nullptr;
     }
 
+    void World::array_observer_added(EObserverKind kind, std::uint32_t slot)
+    {
+        Store* store = static_cast<Store*>(impl_->arrays_);
+
+        if (store == nullptr)
+        {
+            store = new Store();
+            impl_->arrays_ = store;
+        }
+
+        const auto index = static_cast<std::uint8_t>(kind);
+        store->observer_slots.emplace_back(slot, index);
+        ++store->observers[index];
+    }
+
+    bool World::array_observer_removed(std::uint32_t slot)
+    {
+        Store* store = static_cast<Store*>(impl_->arrays_);
+
+        if (store == nullptr)
+        {
+            return false;
+        }
+
+        for (auto it = store->observer_slots.begin(); it != store->observer_slots.end(); ++it)
+        {
+            if (it->first == slot)
+            {
+                --store->observers[it->second];
+                store->observer_slots.erase(it);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     void World::array_emit(void* store_ptr, std::uint8_t kind, const void* event_key, Entity entity)
     {
         auto* store = static_cast<Store*>(store_ptr);
@@ -601,7 +684,7 @@ namespace ecs
             return;
         }
 
-        if (!impl_->has_kind(static_cast<EObserverKind>(kind)))
+        if (kind > 2 || store->observers[kind] == 0)
         {
             return;
         }
@@ -760,10 +843,14 @@ namespace ecs
         }
         else if (mutated.effect == EArrayEffect::Removed)
         {
-            array_emit(&store,
-                       static_cast<std::uint8_t>(EObserverKind::Removed),
-                       type.event_key,
-                       entity);
+            {
+                const RemovingScope removing(store, type, entity.index);
+                array_emit(&store,
+                           static_cast<std::uint8_t>(EObserverKind::Removed),
+                           type.event_key,
+                           entity);
+            }
+
             Slot* slot = existing_slot(type, entity.index);
 
             if (slot != nullptr && slot->count != 0)
@@ -827,6 +914,12 @@ namespace ecs
             return EStatus::InvalidComponent;
         }
 
+        if (being_removed(*store, *type, entity.index))
+        {
+            note_status(EStatus::AccessConflict, "array is read-only in its own OnArrayRemoved");
+            return EStatus::AccessConflict;
+        }
+
         if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
             if (entity.is_null())
@@ -864,7 +957,15 @@ namespace ecs
             return EStatus::InvalidEntity;
         }
 
-        return array_touch(store, &store->types[array_id], entity, count, nullptr, true);
+        TypeRec* type = &store->types[array_id];
+
+        if (being_removed(*store, *type, entity.index))
+        {
+            note_status(EStatus::AccessConflict, "array is read-only in its own OnArrayRemoved");
+            return EStatus::AccessConflict;
+        }
+
+        return array_touch(store, type, entity, count, nullptr, true);
     }
 
     std::uint32_t World::array_count_impl(const void* key, Entity entity) const
@@ -1008,6 +1109,12 @@ namespace ecs
             return EStatus::Ok;
         }
 
+        if (being_removed(*store, *type, entity.index))
+        {
+            note_status(EStatus::AccessConflict, "array is read-only in its own OnArrayRemoved");
+            return EStatus::AccessConflict;
+        }
+
         array_emit(store,
                    static_cast<std::uint8_t>(EObserverKind::Modified),
                    type->event_key,
@@ -1044,10 +1151,14 @@ namespace ecs
                 continue;
             }
 
-            array_emit(store,
-                       static_cast<std::uint8_t>(EObserverKind::Removed),
-                       type.event_key,
-                       entity);
+            {
+                const RemovingScope removing(*store, type, entity.index);
+                array_emit(store,
+                           static_cast<std::uint8_t>(EObserverKind::Removed),
+                           type.event_key,
+                           entity);
+            }
+
             slot = existing_slot(type, entity.index);
 
             if (slot != nullptr && slot->count != 0)

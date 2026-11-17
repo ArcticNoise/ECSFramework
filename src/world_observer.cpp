@@ -10,6 +10,7 @@ namespace ecs
                                  void* fn,
                                  void (*invoke)(void*, Entity, const void*),
                                  void (*destroy)(void*),
+                                 bool array,
                                  ObserverId* out)
     {
         if (out != nullptr)
@@ -91,7 +92,15 @@ namespace ecs
         slot.destroy = destroy;
         slot.alive = true;
         impl_->observer_order_.push_back(index);
-        ++impl_->observer_kind_count_[i];
+
+        if (array)
+        {
+            array_observer_added(kind, index);
+        }
+        else
+        {
+            ++impl_->observer_kind_count_[i];
+        }
 
         if (out != nullptr)
         {
@@ -125,7 +134,8 @@ namespace ecs
 
         slot.generation = generation;
 
-        if (kind_index < 3 && impl_->observer_kind_count_[kind_index] > 0)
+        if (!array_observer_removed(id.index) && kind_index < 3 &&
+            impl_->observer_kind_count_[kind_index] > 0)
         {
             --impl_->observer_kind_count_[kind_index];
         }

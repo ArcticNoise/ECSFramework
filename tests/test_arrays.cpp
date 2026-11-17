@@ -52,6 +52,13 @@ struct ArrExtra
 };
 ECS_COMPONENT(ArrExtra);
 
+struct ArrBoth
+{
+    int v = 0;
+};
+ECS_COMPONENT(ArrBoth);
+ECS_ARRAY(ArrBoth);
+
 namespace
 {
     ecs::WorldConfig cfg(std::uint32_t threads = 1)
@@ -908,4 +915,115 @@ TEST(Arrays, AWorldWithoutArraysHasNoStore)
     ASSERT_EQ(fresh.build(), ecs::EStatus::Ok);
     static_cast<void>(fresh.create());
     EXPECT_EQ(without.state_hash(), fresh.state_hash());
+}
+
+TEST(Arrays, ATypeIsAComponentOrAnArrayNotBoth)
+{
+    ecs::World component_first{cfg()};
+    ASSERT_EQ(component_first.register_component<ArrBoth>(), ecs::EStatus::Ok);
+    EXPECT_EQ(component_first.register_array<ArrBoth>(), ecs::EStatus::DuplicateRegistration);
+    EXPECT_NE(std::string(component_first.last_error()).find("component"), std::string::npos);
+    ASSERT_EQ(component_first.build(), ecs::EStatus::Ok);
+
+    ecs::World array_first{cfg()};
+    ASSERT_EQ(array_first.register_array<ArrBoth>(), ecs::EStatus::Ok);
+    EXPECT_EQ(array_first.register_component<ArrBoth>(), ecs::EStatus::DuplicateRegistration);
+    EXPECT_NE(std::string(array_first.last_error()).find("array"), std::string::npos);
+    ASSERT_EQ(array_first.build(), ecs::EStatus::Ok);
+}
+
+TEST(Arrays, ArrayAndComponentObserversCountApart)
+{
+    ecs::World world{cfg()};
+    prepare(world);
+    int array_removed = 0;
+    int marker_removed = 0;
+    const auto array_observer = world.observer<ecs::OnArrayRemoved<ArrItem>>(
+        [&](ecs::Entity)
+        {
+            ++array_removed;
+        });
+    const auto marker_observer = world.observer<ecs::OnRemoved<ArrMarker>>(
+        [&](ecs::Entity, const ArrMarker&)
+        {
+            ++marker_removed;
+        });
+    ASSERT_TRUE(array_observer.has_value());
+    ASSERT_TRUE(marker_observer.has_value());
+
+    // Dropping the array observer leaves the component observer counted, and back.
+    ASSERT_EQ(world.remove_observer(array_observer.value()), ecs::EStatus::Ok);
+    const ecs::Entity first = world.create();
+    ASSERT_EQ(world.add<ArrMarker>(first, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.array_resize<ArrItem>(first, 1), ecs::EStatus::Ok);
+    ASSERT_EQ(world.destroy(first), ecs::EStatus::Ok);
+    EXPECT_EQ(marker_removed, 1);
+    EXPECT_EQ(array_removed, 0);
+
+    ASSERT_EQ(world.remove_observer(marker_observer.value()), ecs::EStatus::Ok);
+    ASSERT_TRUE(world
+                    .observer<ecs::OnArrayRemoved<ArrItem>>(
+                        [&](ecs::Entity)
+                        {
+                            ++array_removed;
+                        })
+                    .has_value());
+    const ecs::Entity second = world.create();
+    ASSERT_EQ(world.add<ArrMarker>(second, {2}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.array_resize<ArrItem>(second, 1), ecs::EStatus::Ok);
+    ASSERT_EQ(world.destroy(second), ecs::EStatus::Ok);
+    EXPECT_EQ(marker_removed, 1);
+    EXPECT_EQ(array_removed, 1);
+}
+
+TEST(Arrays, TheRemovedArrayIsReadOnlyInItsObserver)
+{
+    ecs::World world{cfg()};
+    ASSERT_EQ(world.register_component<ArrMarker>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_array<ArrItem>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_array<ArrOther>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::Entity entity = world.create();
+    const ecs::Entity other = world.create();
+    ecs::EStatus resize_self = ecs::EStatus::Ok;
+    ecs::EStatus resize_other_type = ecs::EStatus::Internal;
+    ecs::EStatus resize_other_entity = ecs::EStatus::Internal;
+    std::size_t mut_size = 99;
+    int seen = -1;
+    ASSERT_TRUE(world
+                    .observer<ecs::OnArrayRemoved<ArrItem>>(
+                        [&](ecs::Entity removed)
+                        {
+                            if (removed != entity)
+                            {
+                                return;
+                            }
+
+                            seen = world.array<ArrItem>(removed)[0].v;
+                            resize_self = world.array_resize<ArrItem>(removed, 3);
+                            mut_size = world.array_mut<ArrItem>(removed).size();
+                            resize_other_type = world.array_resize<ArrOther>(removed, 2);
+                            resize_other_entity = world.array_resize<ArrItem>(other, 2);
+                        })
+                    .has_value());
+    ASSERT_EQ(world.array_resize<ArrItem>(entity, 1), ecs::EStatus::Ok);
+    world.array_mut<ArrItem>(entity)[0].v = 7;
+    ASSERT_EQ(world.array_resize<ArrItem>(entity, 0), ecs::EStatus::Ok);
+    EXPECT_EQ(seen, 7);
+    EXPECT_EQ(resize_self, ecs::EStatus::AccessConflict);
+    EXPECT_EQ(mut_size, 0u);
+    EXPECT_EQ(resize_other_type, ecs::EStatus::Ok);
+    EXPECT_EQ(resize_other_entity, ecs::EStatus::Ok);
+    EXPECT_EQ(world.array_count<ArrItem>(entity), 0u);
+    EXPECT_EQ(world.array_count<ArrOther>(entity), 2u);
+    EXPECT_EQ(world.array_count<ArrItem>(other), 2u);
+
+    // Destroy takes the same path; after it the slot is free again.
+    seen = -1;
+    ASSERT_EQ(world.array_resize<ArrItem>(entity, 1), ecs::EStatus::Ok);
+    world.array_mut<ArrItem>(entity)[0].v = 8;
+    ASSERT_EQ(world.destroy(entity), ecs::EStatus::Ok);
+    EXPECT_EQ(seen, 8);
+    EXPECT_EQ(resize_self, ecs::EStatus::AccessConflict);
+    EXPECT_EQ(world.array_resize<ArrItem>(other, 4), ecs::EStatus::Ok);
 }

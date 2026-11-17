@@ -459,8 +459,13 @@ namespace ecs
                 invoke = &observer_invoke<D, C>;
             }
 
-            const EStatus status =
-                observer_impl(Traits::kind, event_key, storage, invoke, &observer_destroy<D>, &id);
+            const EStatus status = observer_impl(Traits::kind,
+                                                 event_key,
+                                                 storage,
+                                                 invoke,
+                                                 &observer_destroy<D>,
+                                                 Traits::is_array,
+                                                 &id);
 
             if (status != EStatus::Ok)
             {
@@ -1232,6 +1237,7 @@ namespace ecs
                               void* fn,
                               void (*invoke)(void*, Entity, const void*),
                               void (*destroy)(void*),
+                              bool array,
                               ObserverId* out);
         EStatus remove_observer_now(ObserverId id);
         EStatus set_system_enabled_impl(const void* key, bool enabled);
@@ -1419,6 +1425,8 @@ namespace ecs
         [[nodiscard]] bool array_id_of(const void* key, std::uint16_t& id) const;
         [[nodiscard]] const char* array_name_for(const void* key) const;
         void arrays_release_world() noexcept;
+        void array_observer_added(EObserverKind kind, std::uint32_t slot);
+        [[nodiscard]] bool array_observer_removed(std::uint32_t slot);
         void array_emit(void* store, std::uint8_t kind, const void* event_key, Entity entity);
         void array_invoke(std::uint8_t kind, const void* event_key, Entity entity);
         void array_drain(void* store, void* list);
