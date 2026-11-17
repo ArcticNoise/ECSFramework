@@ -500,32 +500,6 @@ namespace ecs
         impl_->store_.fill_column(archetype, column, detail::EColumnMark::Changed);
     }
 
-    void World::query_fill_changed_chunk(std::uint32_t archetype,
-                                         std::uint32_t chunk,
-                                         std::uint32_t column)
-    {
-        if (!impl_->any_track_changed_)
-        {
-            return;
-        }
-
-        const std::vector<ComponentTypeId>& signature = impl_->store_.signature(archetype);
-
-        if (column >= signature.size() || !impl_->tracks_changed(signature[column]))
-        {
-            return;
-        }
-
-        const std::uint32_t rows = impl_->store_.chunk_row_count(archetype, chunk);
-
-        if (rows == 0)
-        {
-            return;
-        }
-
-        impl_->store_.fill_mark(archetype, chunk, column, rows, detail::EColumnMark::Changed);
-    }
-
     bool World::query_chunk_has_marks(std::uint32_t archetype,
                                       std::uint32_t chunk,
                                       const std::uint32_t* columns,

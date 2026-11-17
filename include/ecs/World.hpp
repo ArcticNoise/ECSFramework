@@ -785,9 +785,6 @@ namespace ecs
         [[nodiscard]] std::uint32_t query_entity_count(std::uint32_t archetype) const;
         [[nodiscard]] bool query_tracks_modified() const;
         void query_fill_changed(std::uint32_t archetype, std::uint32_t column);
-        void query_fill_changed_chunk(std::uint32_t archetype,
-                                      std::uint32_t chunk,
-                                      std::uint32_t column);
         [[nodiscard]] bool query_row_marked(std::uint32_t archetype,
                                             std::uint32_t chunk,
                                             std::uint32_t column,
@@ -964,14 +961,13 @@ namespace ecs
             std::uint32_t chunk = 0;
         };
 
-        [[nodiscard]] bool parallel_launch(const ParallelChunk* chunks,
-                                           std::uint32_t count,
-                                           void* user,
-                                           void (*run_range)(void* user,
-                                                             World& world,
-                                                             const ParallelChunk* items,
-                                                             std::uint32_t count));
-        const World* parallel_swap_running(const World* next);
+        void parallel_run(const ParallelChunk* chunks,
+                          std::uint32_t count,
+                          bool may_split,
+                          void* user,
+                          void (*run_range)(void* user,
+                                            const ParallelChunk* items,
+                                            std::uint32_t count));
 
         template <typename... Cs, typename Fn>
         void query_visit_runs(Fn&& on_run);
@@ -1093,7 +1089,7 @@ namespace ecs
         }
 
         template <typename T>
-        static std::uint32_t entity_member_offset(Entity T::*member)
+        static std::uint32_t entity_member_offset(Entity T::* member)
         {
             static_assert(std::is_standard_layout_v<T>);
             alignas(T) unsigned char storage[sizeof(T)]{};
@@ -2283,6 +2279,15 @@ namespace ecs
 
                 if constexpr (!kRowFilter)
                 {
+                    // Filled before any part starts, so no part writes another part's mark page.
+                    for (std::size_t term = 0; term < kPack; ++term)
+                    {
+                        if (term_mutable[term] != 0 && term_skip[term] == 0)
+                        {
+                            query_fill_changed(archetype, columns[term]);
+                        }
+                    }
+
                     for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
                     {
                         if (!bind_chunk(archetype, chunk, columns, nullptr, nullptr, nullptr))
@@ -2324,14 +2329,6 @@ namespace ecs
 
             if constexpr (!kRowFilter)
             {
-                for (std::size_t term = 0; term < kPack; ++term)
-                {
-                    if (term_mutable[term] != 0 && term_skip[term] == 0)
-                    {
-                        query_fill_changed_chunk(archetype, chunk, columns[term]);
-                    }
-                }
-
                 void* bases[kPack + 1]{};
                 const Entity* entities = nullptr;
                 std::uint32_t nrows = 0;
@@ -2417,38 +2414,19 @@ namespace ecs
                 on_run(bases, term_types, entities, run_begin, run_count, true);
             }
         };
-        struct PartBox
-        {
-            decltype(run_one)* fn = nullptr;
-        };
-        PartBox box{&run_one};
-        bool split = false;
+        parallel_run(work.data(),
+                     static_cast<std::uint32_t>(work.size()),
+                     !kSharedWrite,
+                     &run_one,
+                     [](void* user, const ParallelChunk* items, std::uint32_t n)
+                     {
+                         auto& run = *static_cast<decltype(run_one)*>(user);
 
-        if (!kSharedWrite && work.size() > 1)
-        {
-            split =
-                parallel_launch(work.data(),
-                                static_cast<std::uint32_t>(work.size()),
-                                &box,
-                                [](void* user, World&, const ParallelChunk* items, std::uint32_t n)
-                                {
-                                    auto* boxed = static_cast<PartBox*>(user);
-
-                                    for (std::uint32_t i = 0; i < n; ++i)
-                                    {
-                                        (*boxed->fn)(items[i].archetype, items[i].chunk);
-                                    }
-                                });
-        }
-
-        if (!split)
-        {
-            for (const ParallelChunk& item : work)
-            {
-                run_one(item.archetype, item.chunk);
-            }
-        }
-
+                         for (std::uint32_t i = 0; i < n; ++i)
+                         {
+                             run(items[i].archetype, items[i].chunk);
+                         }
+                     });
         end_query_iteration(began);
     }
 

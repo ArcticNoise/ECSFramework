@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -33,6 +34,11 @@ struct ParTag
 {
 };
 ECS_COMPONENT(ParTag);
+
+struct ParLink
+{
+};
+ECS_RELATION(ParLink);
 
 struct ParNote
 {
@@ -489,4 +495,248 @@ TEST(ParallelEach, StructuralEditsMatchSerial)
     const std::uint64_t serial = run(1);
     EXPECT_EQ(run(2), serial);
     EXPECT_EQ(run(8), serial);
+}
+
+TEST(ParallelEach, NearCapacityFinalWorldMatchesSerial)
+{
+    // A part cannot see creates recorded by other parts, so parallel parts may record more
+    // creates than fit. Playback runs them in chunk order and the overflow fails there, which
+    // leaves the same world as serial each, where the overflow fails at the call.
+    auto run = [](std::uint32_t threads, std::uint32_t& living)
+    {
+        ecs::WorldConfig cfg{};
+        cfg.thread_count = threads;
+        cfg.chunk_bytes = 256;
+        cfg.max_entities = 300;
+        ecs::World world{cfg};
+        static_cast<void>(world.register_component<ParPos>());
+        static_cast<void>(world.register_component<ParVel>());
+        static_cast<void>(world.register_component<ParExtra>());
+        static_cast<void>(world.build());
+        std::vector<ecs::Entity> entities;
+        fill(world, 200, entities);
+        world.query<const ParPos, const ParVel>().parallel_each(
+            [&](ecs::Entity, const ParPos& pos, const ParVel&)
+            {
+                const ecs::Entity created = world.create();
+                static_cast<void>(world.add<ParExtra>(created, {pos.v}));
+            });
+        living = world.living_count();
+        return world.state_hash();
+    };
+    std::uint32_t serial_living = 0;
+    const std::uint64_t serial = run(1, serial_living);
+    EXPECT_EQ(serial_living, 299u);
+
+    for (const std::uint32_t threads : {2u, 4u, 8u})
+    {
+        std::uint32_t living = 0;
+        EXPECT_EQ(run(threads, living), serial);
+        EXPECT_EQ(living, serial_living);
+    }
+}
+
+TEST(ParallelEach, PendingIdsInPayloadsMatchSerial)
+{
+    auto run = [](std::uint32_t threads)
+    {
+        ecs::World world = make_world(threads);
+        static_cast<void>(world.register_component<ParPos>());
+        static_cast<void>(world.register_component<ParVel>());
+        static_cast<void>(world.register_component<ParExtra>());
+        static_cast<void>(world.register_relation<ParLink>());
+        static_cast<void>(world.build());
+        const ecs::PrefabId prefab = world.create_prefab();
+        static_cast<void>(world.prefab_set<ParExtra>(prefab, {7}));
+        std::vector<ecs::Entity> entities;
+        fill(world, 150, entities);
+        world.query<const ParPos, const ParVel>().parallel_each(
+            [&](ecs::Entity entity, const ParPos& pos, const ParVel&)
+            {
+                const ecs::Entity child = world.create();
+                static_cast<void>(world.add<ParExtra>(child, {pos.v}));
+                static_cast<void>(world.add_relation<ParLink>(entity, child));
+                const ecs::Entity copy = world.clone(child);
+                static_cast<void>(world.add_relation<ParLink>(copy, entity));
+                ecs::Entity pair[2]{};
+                static_cast<void>(world.create_n(2, pair));
+                static_cast<void>(world.add_relation<ParLink>(pair[0], pair[1]));
+                const ecs::Entity spawned = world.instantiate(prefab);
+                static_cast<void>(world.add_relation<ParLink>(spawned, child));
+            });
+        EXPECT_EQ(world.living_count(), 150u * 6u);
+        return world.state_hash();
+    };
+    const std::uint64_t serial = run(1);
+    EXPECT_EQ(run(2), serial);
+    EXPECT_EQ(run(8), serial);
+}
+
+TEST(ParallelEach, ModifiedObserverAndChangedFilterMatchSerial)
+{
+    auto run = [](std::uint32_t threads, std::size_t& fired)
+    {
+        ecs::World world = make_world(threads);
+        static_cast<void>(world.register_component<ParPos>());
+        static_cast<void>(world.register_component<ParVel>());
+        static_cast<void>(world.build());
+        std::vector<int> seen;
+        static_cast<void>(world.observer<ecs::OnModified<ParPos>>(
+            [&](ecs::Entity, const ParPos& pos)
+            {
+                seen.push_back(pos.v);
+            }));
+        std::vector<ecs::Entity> entities;
+        fill(world, 300, entities);
+        world.query<ecs::Changed<ParPos>, const ParVel>().parallel_each(
+            [](ecs::Entity, ParPos& pos, const ParVel& vel)
+            {
+                pos.v += vel.v;
+            });
+        world.query<ParPos, const ParVel>().parallel_each(
+            [](ecs::Entity, ParPos& pos, const ParVel& vel)
+            {
+                pos.v *= vel.v;
+            });
+        static_cast<void>(world.update(0.f));
+        fired = seen.size();
+        return world.state_hash();
+    };
+    std::size_t serial_fired = 0;
+    const std::uint64_t serial = run(1, serial_fired);
+
+    for (const std::uint32_t threads : {2u, 8u})
+    {
+        std::size_t fired = 0;
+        EXPECT_EQ(run(threads, fired), serial);
+        EXPECT_EQ(fired, serial_fired);
+    }
+}
+
+TEST(ParallelEach, NestedCallRunsInline)
+{
+    ecs::World world = make_world(4);
+    static_cast<void>(world.register_component<ParPos>());
+    static_cast<void>(world.register_component<ParVel>());
+    static_cast<void>(world.build());
+    std::vector<ecs::Entity> entities;
+    fill(world, 120, entities);
+    std::atomic<int> inner{0};
+    world.query<ParPos>().parallel_each(
+        [&](ecs::Entity, ParPos& pos)
+        {
+            int local = 0;
+            world.query<const ParVel>().parallel_each(
+                [&](ecs::Entity, const ParVel&)
+                {
+                    ++local;
+                });
+            pos.v = local;
+            inner.fetch_add(local);
+        });
+    EXPECT_EQ(inner.load(), 120 * 120);
+    EXPECT_EQ(world.get<ParPos>(entities.back())->v, 120);
+    EXPECT_EQ(world.last_status(), ecs::EStatus::Ok);
+}
+
+TEST(ParallelEach, CrossWorldCallIsRejectedForEveryThreadCount)
+{
+    for (const std::uint32_t threads : {1u, 4u})
+    {
+        ecs::World world = make_world(threads);
+        ecs::World other = make_world(1);
+        static_cast<void>(world.register_component<ParPos>());
+        static_cast<void>(world.register_component<ParVel>());
+        static_cast<void>(world.build());
+        static_cast<void>(other.build());
+        std::vector<ecs::Entity> entities;
+        fill(world, 100, entities);
+        std::atomic<int> refused{0};
+        world.query<const ParPos>().parallel_each(
+            [&](ecs::Entity, const ParPos&)
+            {
+                if (other.create().is_null())
+                {
+                    refused.fetch_add(1);
+                }
+            });
+        EXPECT_EQ(refused.load(), 100);
+        EXPECT_EQ(other.living_count(), 0u);
+        EXPECT_EQ(world.last_status(), ecs::EStatus::AccessConflict);
+        EXPECT_STREQ(world.last_error(), "parallel_each cross-world");
+    }
+}
+
+TEST(ParallelEach, ObserverRemovalOutsideSystemAppliesAtReturn)
+{
+    for (const std::uint32_t threads : {1u, 4u})
+    {
+        ecs::World world = make_world(threads);
+        static_cast<void>(world.register_component<ParPos>());
+        static_cast<void>(world.register_component<ParVel>());
+        static_cast<void>(world.build());
+        const ecs::Result<ecs::ObserverId> id = world.observer<ecs::OnModified<ParPos>>(
+            [](ecs::Entity, const ParPos&)
+            {
+            });
+        ASSERT_TRUE(id.has_value());
+        std::vector<ecs::Entity> entities;
+        fill(world, 100, entities);
+        const ecs::Entity first = entities.front();
+        world.query<const ParPos>().parallel_each(
+            [&](ecs::Entity entity, const ParPos&)
+            {
+                if (entity == first)
+                {
+                    EXPECT_EQ(world.remove_observer(id.value()), ecs::EStatus::Ok);
+                }
+            });
+        EXPECT_EQ(world.remove_observer(id.value()), ecs::EStatus::NotFound);
+    }
+}
+
+TEST(ParallelEach, NestedEmitsKeepSerialOrder)
+{
+    auto collect = [](std::uint32_t threads)
+    {
+        ecs::World world = make_world(threads);
+        static_cast<void>(world.register_component<ParPos>());
+        static_cast<void>(world.register_component<ParVel>());
+        static_cast<void>(world.register_message<ParNote>());
+        static_cast<void>(world.build());
+        std::vector<ecs::Entity> entities;
+        fill(world, 60, entities);
+        world.query<const ParPos>().parallel_each(
+            [&](ecs::Entity, const ParPos& pos)
+            {
+                static_cast<void>(world.emit<ParNote>({-pos.v - 1}));
+                world.query<const ParVel>().parallel_each(
+                    [&](ecs::Entity, const ParVel& vel)
+                    {
+                        static_cast<void>(world.emit<ParNote>({pos.v * 1000 + vel.v}));
+                    });
+            });
+        std::vector<int> notes;
+        world.each_message<ParNote>(
+            [&](const ParNote& note)
+            {
+                notes.push_back(note.v);
+            });
+        return notes;
+    };
+    std::vector<int> expected;
+
+    for (int outer = 0; outer < 60; ++outer)
+    {
+        expected.push_back(-outer - 1);
+
+        for (int inner = 0; inner < 60; ++inner)
+        {
+            expected.push_back(outer * 1000 + 1 + (inner % 5));
+        }
+    }
+
+    EXPECT_EQ(collect(1), expected);
+    EXPECT_EQ(collect(4), expected);
+    EXPECT_EQ(collect(8), expected);
 }

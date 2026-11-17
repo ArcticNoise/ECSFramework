@@ -49,83 +49,41 @@ namespace
 
 namespace ecs
 {
-    const World* World::parallel_swap_running(const World* next)
+    void World::parallel_run(const ParallelChunk* chunks,
+                             std::uint32_t count,
+                             bool may_split,
+                             void* user,
+                             void (*run_range)(void*, const ParallelChunk*, std::uint32_t))
     {
-        const World* previous = t_running_world;
-        t_running_world = next;
-        return previous;
-    }
-
-    bool World::parallel_launch(
-        const ParallelChunk* chunks,
-        std::uint32_t count,
-        void* user,
-        void (*run_range)(void*, World&, const ParallelChunk*, std::uint32_t))
-    {
-        if (chunks == nullptr || run_range == nullptr || count < 2)
+        if (count == 0)
         {
-            return false;
-        }
-
-        const std::uint32_t threads = impl_->resolved_threads();
-
-        if (threads < 2)
-        {
-            return false;
-        }
-
-        if (impl_->thread_pool_ != nullptr && impl_->thread_pool_->busy())
-        {
-            return false;
+            return;
         }
 
         Commands* dest = impl_->active_commands(impl_->current_commands_);
-        const SystemId origin = dest != nullptr ? dest->pending_origin() : 0;
-        const EntityIndex cursor = dest != nullptr ? dest->pending_cursor() : 1;
-        const EntityIndex already = dest != nullptr ? dest->pending_creates() : 0;
-        EntityIndex stride = impl_->config_.max_entities;
+        const SystemId origin = dest->pending_origin();
+        const EntityIndex cursor = dest->pending_cursor();
+        const EntityIndex already = dest->pending_creates();
+        const EntityIndex stride =
+            impl_->config_.max_entities < 2 ? 2 : impl_->config_.max_entities;
+        const std::uint32_t threads = impl_->resolved_threads();
+        std::uint32_t parts = threads < count ? threads : count;
 
-        if (stride < 2)
+        // Parts need disjoint pending id ranges of stride ids below the pending flag.
+        if (!may_split || parts < 2 ||
+            (impl_->thread_pool_ != nullptr && impl_->thread_pool_->busy()) ||
+            cursor >= detail::kPendingFlag || stride > (detail::kPendingFlag - cursor) / parts)
         {
-            stride = 2;
+            parts = 1;
         }
 
-        std::uint32_t parts = threads;
-
-        if (parts > count)
-        {
-            parts = count;
-        }
-
-        if (cursor >= detail::kPendingFlag || parts == 0 ||
-            stride > (detail::kPendingFlag - cursor) / parts)
-        {
-            return false;
-        }
-
-        if (impl_->thread_pool_ == nullptr)
+        if (parts > 1 && impl_->thread_pool_ == nullptr)
         {
             impl_->thread_pool_ = std::make_unique<detail::ThreadPool>(threads);
         }
 
-        if (impl_->thread_pool_->worker_count() < 2)
-        {
-            return false;
-        }
-
-        parts = impl_->thread_pool_->worker_count();
-
-        if (parts > count)
-        {
-            parts = count;
-        }
-
-        if (stride > (detail::kPendingFlag - cursor) / parts)
-        {
-            return false;
-        }
-
-        if (impl_->store_.tracks())
+        // A part's set_mark must never resize the page list another part reads.
+        if (parts > 1 && impl_->store_.tracks())
         {
             for (std::uint32_t i = 0; i < count; ++i)
             {
@@ -139,6 +97,10 @@ namespace ecs
         if (Impl::ThreadFrame* frame = impl_->thread_frame())
         {
             snap = *frame;
+        }
+        else
+        {
+            snap.system_name = "parallel_each";
         }
 
         struct PartState
@@ -162,7 +124,7 @@ namespace ecs
             std::uint32_t begin = 0;
             std::uint32_t end = 0;
             void* user = nullptr;
-            void (*run_range)(void*, World&, const ParallelChunk*, std::uint32_t) = nullptr;
+            void (*run_range)(void*, const ParallelChunk*, std::uint32_t) = nullptr;
             Impl::ThreadFrame snap{};
             SystemId origin = 0;
             EntityIndex base = 1;
@@ -193,15 +155,10 @@ namespace ecs
             tasks[i].fn = [](void* task_user)
             {
                 auto* job = static_cast<PartJob*>(task_user);
-
-                if (job == nullptr || job->world == nullptr || job->part == nullptr ||
-                    job->run_range == nullptr)
-                {
-                    return;
-                }
-
+                detail::PartEmitLane* const outer_lane = detail::part_emit_lane();
                 detail::set_part_emit_lane(&job->part->emits);
-                const World* const previous = job->world->parallel_swap_running(job->world);
+                const World* const previous = t_running_world;
+                t_running_world = job->world;
                 Impl::ThreadFrame* part_frame = job->world->impl_->push_thread_frame();
                 *part_frame = job->snap;
                 part_frame->commands = &job->part->commands;
@@ -214,29 +171,33 @@ namespace ecs
                 part_frame->pending_track_added = &job->part->track_added;
                 job->part->commands.set_pending_origin(job->origin);
                 job->part->commands.arm_part(job->base, job->already);
-                job->run_range(job->user,
-                               *job->world,
-                               job->chunk_list + job->begin,
-                               job->end - job->begin);
-                detail::set_part_emit_lane(nullptr);
+                job->run_range(job->user, job->chunk_list + job->begin, job->end - job->begin);
+                detail::set_part_emit_lane(outer_lane);
                 job->world->impl_->pop_thread_frame();
-                static_cast<void>(job->world->parallel_swap_running(previous));
+                t_running_world = previous;
             };
             tasks[i].user = &jobs[i];
         }
 
-        impl_->thread_pool_->run(tasks.data(), tasks.size());
+        if (parts == 1)
+        {
+            tasks[0].fn(tasks[0].user);
+        }
+        else
+        {
+            impl_->thread_pool_->run(tasks.data(), tasks.size());
+        }
 
         Impl::ThreadFrame* frame = impl_->thread_frame();
+        detail::PartEmitLane* const outer_lane = detail::part_emit_lane();
+        EStatus first_status = EStatus::Ok;
+        std::string first_error;
 
         for (std::uint32_t i = 0; i < parts; ++i)
         {
             PartState& part = states[i];
 
-            if (dest != nullptr)
-            {
-                dest->take_from(part.commands, jobs[i].base, already);
-            }
+            dest->take_from(part.commands, jobs[i].base, already);
 
             if (frame != nullptr && frame->modified != nullptr)
             {
@@ -260,6 +221,16 @@ namespace ecs
             }
             else
             {
+                for (const ObserverId id : part.removes)
+                {
+                    static_cast<void>(remove_observer_now(id));
+                }
+
+                for (const auto& [key, enabled] : part.enables)
+                {
+                    static_cast<void>(set_system_enabled_impl(key, enabled));
+                }
+
                 for (const ComponentTypeId id : part.track_changed)
                 {
                     impl_->note_track_changed(id);
@@ -271,23 +242,48 @@ namespace ecs
                 }
             }
 
-            if (impl_->messages_ != nullptr)
+            if (outer_lane != nullptr)
+            {
+                outer_lane->ids.insert(outer_lane->ids.end(),
+                                       part.emits.ids.begin(),
+                                       part.emits.ids.end());
+                outer_lane->sizes.insert(outer_lane->sizes.end(),
+                                         part.emits.sizes.begin(),
+                                         part.emits.sizes.end());
+                outer_lane->bytes.insert(outer_lane->bytes.end(),
+                                         part.emits.bytes.begin(),
+                                         part.emits.bytes.end());
+            }
+            else if (impl_->messages_ != nullptr)
             {
                 replay_emits(*impl_->messages_, snap.enforce_access, snap.system_index, part.emits);
             }
 
-            if (frame != nullptr && frame->access_status != nullptr &&
-                *frame->access_status == EStatus::Ok && part.status != EStatus::Ok)
+            if (first_status == EStatus::Ok && part.status != EStatus::Ok)
             {
-                *frame->access_status = part.status;
-
-                if (frame->access_error != nullptr)
-                {
-                    *frame->access_error = std::move(part.error);
-                }
+                first_status = part.status;
+                first_error = std::move(part.error);
             }
         }
 
-        return true;
+        if (first_status == EStatus::Ok)
+        {
+            return;
+        }
+
+        if (frame == nullptr)
+        {
+            impl_->last_status_ = first_status;
+            impl_->last_error_ = std::move(first_error);
+        }
+        else if (frame->access_status != nullptr && *frame->access_status == EStatus::Ok)
+        {
+            *frame->access_status = first_status;
+
+            if (frame->access_error != nullptr)
+            {
+                *frame->access_error = std::move(first_error);
+            }
+        }
     }
 } // namespace ecs

@@ -1365,7 +1365,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 **Files:** `include/ecs/Query.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/World.hpp`, `src/world_parallel.cpp`, `src/part_emit.hpp`, `tests/test_parallel_each.cpp`, `bench/main.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
 
-**Contract:** `parallel_each` / `parallel_each_chunk` split one query across the world's existing worker pool, by chunk, and return after every part finishes. The callback writes only the current entity. Commands and messages merge in part order. `state_hash()` does not depend on `thread_count`. One thread, one chunk, a busy pool, or a mutable empty component runs on the caller.
+**Contract:** `parallel_each` / `parallel_each_chunk` split one query across the world's existing worker pool, by chunk, and return after every part finishes. The callback writes only the current entity. Commands and messages merge in part order. `state_hash()` does not depend on `thread_count`. One thread, one chunk, a busy pool, or a mutable empty component runs as one part on the caller, under the same rules.
 
 - [x] Failing tests, then implementation, then green.
 
