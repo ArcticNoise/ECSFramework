@@ -144,6 +144,7 @@ namespace
     ecs::World* g_column = nullptr;
     ecs::World* g_structural = nullptr;
     std::vector<ecs::Entity>* g_structural_entities = nullptr;
+    ecs::World* g_playback = nullptr;
     ecs::World* g_span = nullptr;
     std::vector<ecs::Entity>* g_span_entities = nullptr;
     ecs::World* g_oneframe = nullptr;
@@ -240,6 +241,24 @@ namespace
 
     void prepare_structural()
     {
+    }
+
+    void prepare_playback()
+    {
+    }
+
+    void run_playback()
+    {
+        g_playback->query<const BenchPosition>().each(
+            [](ecs::Entity entity, const BenchPosition&)
+            {
+                static_cast<void>(g_playback->add<BenchVelocity>(entity, {1.f, 0.f, 0.f}));
+            });
+        g_playback->query<const BenchVelocity>().each(
+            [](ecs::Entity entity, const BenchVelocity&)
+            {
+                static_cast<void>(g_playback->remove<BenchVelocity>(entity));
+            });
     }
 
     void run_structural()
@@ -383,6 +402,19 @@ namespace
 
         g_structural = &structural;
         g_structural_entities = &structural_entities;
+
+        static ecs::World playback = make_world();
+        static_cast<void>(playback.register_component<BenchPosition>());
+        static_cast<void>(playback.register_component<BenchVelocity>());
+        static_cast<void>(playback.build());
+
+        for (int i = 0; i < kStructuralEntities; ++i)
+        {
+            const ecs::Entity entity = playback.create();
+            static_cast<void>(playback.add<BenchPosition>(entity, {1.f, 2.f, 3.f}));
+        }
+
+        g_playback = &playback;
 
         static ecs::World span = make_world();
         static_cast<void>(span.register_component<BenchPosition>());
@@ -1007,6 +1039,7 @@ int main()
         {"query_1m", &prepare_query, &run_query},
         {"column_span_1m", &prepare_query, &run_column_span},
         {"structural_100k", &prepare_structural, &run_structural},
+        {"command_playback_100k", &prepare_playback, &run_playback},
         {"span_batch_100k", &prepare_span, &run_span_batch},
         {"span_singles_100k", &prepare_span, &run_span_singles},
         {"oneframe_250k", &prepare_oneframe, &run_oneframe},

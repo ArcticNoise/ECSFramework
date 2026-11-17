@@ -537,6 +537,18 @@ namespace ecs
                 if (status == EStatus::Ok)
                 {
                     buf->patch_instantiate(patches, patch_count);
+
+                    for (std::uint32_t i = 0; i < patch_count; ++i)
+                    {
+                        const auto offsets = entity_offsets_for(patches[i].key);
+
+                        if (!offsets.empty())
+                        {
+                            buf->note_last_patch_fields(i,
+                                                        offsets.data(),
+                                                        static_cast<std::uint32_t>(offsets.size()));
+                        }
+                    }
                 }
             }
             else

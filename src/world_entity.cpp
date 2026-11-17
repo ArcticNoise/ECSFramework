@@ -120,6 +120,16 @@ namespace ecs
         }
 
         commands->add(entity, id, bytes, size);
+        const auto offsets = entity_offsets_for(type_key);
+
+        if (!offsets.empty())
+        {
+            commands->note_value_fields(0,
+                                        size,
+                                        offsets.data(),
+                                        static_cast<std::uint32_t>(offsets.size()));
+        }
+
         return EStatus::Ok;
     }
 
@@ -143,21 +153,26 @@ namespace ecs
         constexpr std::uint32_t kStack = 8;
         ComponentTypeId id_stack[kStack];
         const void* byte_stack[kStack];
+        const void* key_stack[kStack];
         std::uint32_t size_stack[kStack];
         std::vector<ComponentTypeId> id_heap;
         std::vector<const void*> byte_heap;
+        std::vector<const void*> key_heap;
         std::vector<std::uint32_t> size_heap;
         ComponentTypeId* ids = id_stack;
         const void** out_bytes = byte_stack;
+        const void** keys = key_stack;
         std::uint32_t* out_sizes = size_stack;
 
         if (count > kStack)
         {
             id_heap.resize(count);
             byte_heap.resize(count);
+            key_heap.resize(count);
             size_heap.resize(count);
             ids = id_heap.data();
             out_bytes = byte_heap.data();
+            keys = key_heap.data();
             out_sizes = size_heap.data();
         }
 
@@ -192,12 +207,25 @@ namespace ecs
             ids[kept] = id;
             out_bytes[kept] = bytes != nullptr ? bytes[i] : nullptr;
             out_sizes[kept] = sizes != nullptr ? sizes[i] : 0;
+            keys[kept] = type_keys[i];
             ++kept;
         }
 
         if (kept > 0)
         {
             commands->add_span(entity, ids, out_bytes, out_sizes, kept);
+
+            for (std::uint32_t i = 0; i < kept; ++i)
+            {
+                const auto offsets = entity_offsets_for(keys[i]);
+
+                if (!offsets.empty())
+                {
+                    commands->note_last_span_fields(i,
+                                                    offsets.data(),
+                                                    static_cast<std::uint32_t>(offsets.size()));
+                }
+            }
         }
 
         return first;

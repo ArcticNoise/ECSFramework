@@ -1436,6 +1436,16 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
+### Task 38: Remap Entity fields at command playback
+
+**Files:** `src/command_buffer.hpp`, `src/command_buffer.cpp`, `src/world_entity_offsets.cpp`, `src/world_entity.cpp`, `src/world_prefab.cpp`, `tests/test_prefab_override.cpp`, `bench/main.cpp`, `docs/design.md`, `README.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `docs/design.md` command playback and `parallel_each`. A component type with declared entity offsets has those fields rewritten in a deferred `add` or `set` value and in a `PrefabOverride` value. Merge renumbers part-local pending ids in those fields; playback resolves them with the same map as command targets. A live id is unchanged. A pending id that maps to nothing becomes null. A type with no declared offsets is not scanned. The walker is the Append walker. `Command` stays 24 bytes. Immediate `set` of a component the entity already has, template bytes, `clone` bytes, relation payloads, `create_n` values, and deferred singletons are not rewritten by playback.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
 ## Self-review
 
 | Spec section | Task |
@@ -1467,6 +1477,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Prefab overrides | 35 |
 | Entity names | 36 |
 | Per-entity observers | 37 |
+| Playback entity-field remap | 38 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |
