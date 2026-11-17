@@ -91,6 +91,11 @@ struct BenchMarkD
 };
 ECS_COMPONENT(BenchMarkD);
 
+struct BenchQueryChild
+{
+};
+ECS_RELATION(BenchQueryChild);
+
 namespace
 {
     constexpr int kRounds = 10;
@@ -680,6 +685,70 @@ namespace
         }
     }
 
+    ecs::World* g_rel_query = nullptr;
+    std::vector<ecs::Entity>* g_rel_parents = nullptr;
+    std::uint64_t g_rel_term_sum = 0;
+    std::uint64_t g_rel_walk_sum = 0;
+
+    void prepare_rel_query()
+    {
+        if (g_rel_query != nullptr)
+        {
+            return;
+        }
+
+        static ecs::World world = make_world();
+        static std::vector<ecs::Entity> parents;
+        static_cast<void>(world.register_relation<BenchQueryChild>());
+        static_cast<void>(world.build());
+        parents.reserve(1000);
+
+        for (int parent_i = 0; parent_i < 1000; ++parent_i)
+        {
+            parents.push_back(world.create());
+        }
+
+        for (ecs::Entity parent : parents)
+        {
+            for (int child_i = 0; child_i < 100; ++child_i)
+            {
+                const ecs::Entity child = world.create();
+                static_cast<void>(world.add_relation<BenchQueryChild>(child, parent));
+            }
+        }
+
+        g_rel_query = &world;
+        g_rel_parents = &parents;
+    }
+
+    void run_rel_term()
+    {
+        g_rel_term_sum = 0;
+
+        for (ecs::Entity parent : *g_rel_parents)
+        {
+            g_rel_query->query<ecs::RelationTo<BenchQueryChild>>(parent).each(
+                [](ecs::Entity child)
+                {
+                    g_rel_term_sum += child.index;
+                });
+        }
+    }
+
+    void run_rel_walk()
+    {
+        g_rel_walk_sum = 0;
+
+        for (ecs::Entity parent : *g_rel_parents)
+        {
+            g_rel_query->each_relation_to<BenchQueryChild>(parent,
+                                                           [](ecs::Entity child)
+                                                           {
+                                                               g_rel_walk_sum += child.index;
+                                                           });
+        }
+    }
+
 #if defined(ECS_BENCH_FEATURES)
     ecs::World* g_relation = nullptr;
     std::vector<ecs::Entity>* g_relation_entities = nullptr;
@@ -836,7 +905,9 @@ int main()
     const Case parallel_cases[] = {
         {"parallel_each_1m", &prepare_parallel, &run_parallel_each},
     };
-    const Case disabled_cases[] = {
+    const Case late_cases[] = {
+        {"relation_term_100k", &prepare_rel_query, &run_rel_term},
+        {"relation_walk_100k", &prepare_rel_query, &run_rel_walk},
         {"disabled_10pct", &prepare_disabled, &run_disabled},
     };
 
@@ -850,7 +921,7 @@ int main()
     }
 
     std::vector<Sample> samples(std::size(cases) + std::size(tag_cases) +
-                                std::size(parallel_cases) + std::size(disabled_cases));
+                                std::size(parallel_cases) + std::size(late_cases));
 
     for (int round = 0; round < kRounds; ++round)
     {
@@ -911,7 +982,7 @@ int main()
 
     for (int warm = 0; warm < 1; ++warm)
     {
-        for (const Case& item : disabled_cases)
+        for (const Case& item : late_cases)
         {
             item.prepare();
             item.run();
@@ -920,11 +991,11 @@ int main()
 
     for (int round = 0; round < kRounds; ++round)
     {
-        for (std::size_t i = 0; i < std::size(disabled_cases); ++i)
+        for (std::size_t i = 0; i < std::size(late_cases); ++i)
         {
-            disabled_cases[i].prepare();
+            late_cases[i].prepare();
             const auto t0 = std::chrono::steady_clock::now();
-            disabled_cases[i].run();
+            late_cases[i].run();
             const auto t1 = std::chrono::steady_clock::now();
             samples[std::size(cases) + std::size(tag_cases) + std::size(parallel_cases) + i]
                 .ns.push_back(
@@ -961,14 +1032,14 @@ int main()
                   << " max_ns=" << *hi << '\n';
     }
 
-    for (std::size_t i = 0; i < std::size(disabled_cases); ++i)
+    for (std::size_t i = 0; i < std::size(late_cases); ++i)
     {
         const std::size_t sample_i =
             std::size(cases) + std::size(tag_cases) + std::size(parallel_cases) + i;
         const long long med = median_of(samples[sample_i].ns);
         const auto [lo, hi] =
             std::minmax_element(samples[sample_i].ns.begin(), samples[sample_i].ns.end());
-        std::cout << "case=" << disabled_cases[i].name << " median_ns=" << med << " min_ns=" << *lo
+        std::cout << "case=" << late_cases[i].name << " median_ns=" << med << " min_ns=" << *lo
                   << " max_ns=" << *hi << '\n';
     }
 
@@ -993,10 +1064,12 @@ int main()
          !g_tags->has<BenchMarkA>(tag_entity) && !g_tags->has<BenchMarkD>(tag_entity))
             ? 1
             : 0;
+    const int rel_match = (g_rel_term_sum != 0 && g_rel_term_sum == g_rel_walk_sum) ? 1 : 0;
     std::cout << "checksum " << checksum << " parallel_checksum " << parallel_checksum
               << " stripped " << stripped << " living " << g_structural->living_count()
               << " span_clear " << span_clear << " tag_clear " << tag_clear << " tag_errors "
               << g_tag_errors << " sparse_sum " << g_changed_sparse_sum << " plain_read_sum "
-              << g_plain_read_sum << " disabled_sum " << g_disabled_sum << '\n';
-    return tag_clear == 1 ? 0 : 1;
+              << g_plain_read_sum << " rel_sum " << g_rel_term_sum << " disabled_sum "
+              << g_disabled_sum << '\n';
+    return (tag_clear == 1 && rel_match == 1) ? 0 : 1;
 }

@@ -410,8 +410,7 @@ namespace ecs::detail
 #else
     [[gnu::noinline]] [[gnu::cold]]
 #endif
-    void
-    RelationStore::release_bulk_capacity(Bucket& bucket)
+    void RelationStore::release_bulk_capacity(Bucket& bucket)
     {
         if (bucket.links.capacity() > kParkedLimit)
         {
@@ -992,6 +991,34 @@ namespace ecs::detail
         {
             fn(user, Entity{link.index, link.generation});
         }
+    }
+
+    void RelationStore::each_source(std::uint16_t id, void* user, void (*fn)(void*, Entity)) const
+    {
+        if (id >= types_.size() || fn == nullptr)
+        {
+            return;
+        }
+
+        const Type& type = types_[id];
+
+        // An outgoing bucket holds one source's links, so one call per bucket visits each
+        // source once, in index order.
+        type.outgoing.for_each(
+            [&](EntityIndex, const Bucket& bucket)
+            {
+                for (const Link& link : bucket.links)
+                {
+                    const Bucket* incoming = type.incoming.find(link.index);
+
+                    if (incoming != nullptr && link.mirror < incoming->links.size())
+                    {
+                        const Link& back = incoming->links[link.mirror];
+                        fn(user, Entity{back.index, back.generation});
+                        return;
+                    }
+                }
+            });
     }
 
     void RelationStore::each_added(std::uint16_t id,

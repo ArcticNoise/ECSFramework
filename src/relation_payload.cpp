@@ -198,6 +198,14 @@ namespace ecs::detail
         }
     }
 
+    void RelationStore::note_written(std::uint16_t id, Entity source, Entity target)
+    {
+        if (id < types_.size())
+        {
+            note_changed(types_[id], source, target);
+        }
+    }
+
     void RelationStore::erase_payload(std::uint16_t id, Entity source, Entity target)
     {
         if (id >= types_.size() || !payloads_)

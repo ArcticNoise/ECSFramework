@@ -319,6 +319,14 @@ namespace ecs
             }
         };
 
+        struct RelationEvent
+        {
+            EObserverKind kind = EObserverKind::Added;
+            const void* type_key = nullptr;
+            Entity source{};
+            Entity target{};
+        };
+
         struct SystemRecord
         {
             const void* key = nullptr;
@@ -345,6 +353,7 @@ namespace ecs
             EStatus access_status = EStatus::Ok;
             std::string access_error;
             bool enabled = true;
+            std::vector<RelationEvent> relation_events;
         };
 
         struct SystemJob
@@ -369,6 +378,7 @@ namespace ecs
             std::vector<ComponentTypeId>* pending_track_changed = nullptr;
             std::vector<ComponentTypeId>* pending_track_added = nullptr;
             float dt = 0.f;
+            std::vector<RelationEvent>* relation_events = nullptr;
         };
 
         struct ThreadFrame
@@ -390,6 +400,7 @@ namespace ecs
             std::vector<ComponentTypeId>* pending_track_changed = nullptr;
             std::vector<ComponentTypeId>* pending_track_added = nullptr;
             bool enforce_access = false;
+            std::vector<RelationEvent>* relation_events = nullptr;
         };
 
         struct ThreadSlot
@@ -1032,14 +1043,6 @@ namespace ecs
         bool draining_ = false;
         bool stripping_ = false;
         SystemRecord* playback_record_ = nullptr;
-        struct RelationEvent
-        {
-            EObserverKind kind = EObserverKind::Added;
-            const void* type_key = nullptr;
-            Entity source{};
-            Entity target{};
-        };
-
         std::vector<RelationEvent> relation_queue_;
         bool relation_draining_ = false;
         bool relation_overflow_ = false;
