@@ -284,11 +284,21 @@ namespace ecs::detail
             }
         }
 
+        if (any_disabled_ != 0)
+        {
+            release_row_enabled(id, row);
+        }
+
         chunk.erase_swap(local);
 
         while (archetype.chunks.size() > 1 && archetype.chunks.back().count() == 0)
         {
             archetype.chunks.pop_back();
+        }
+
+        if (any_disabled_ != 0)
+        {
+            trim_disabled_pages(id);
         }
 
         return moved;
@@ -424,6 +434,11 @@ namespace ecs::detail
             }
 
             std::memcpy(dst, src_ptr, info.size);
+        }
+
+        if (any_disabled_ != 0)
+        {
+            copy_enabled_rows(from, from_row, to, to_row, 1);
         }
     }
 
@@ -755,6 +770,11 @@ namespace ecs::detail
 
         Chunk& chunk_ref = archetypes_[id].chunks[chunk];
 
+        if (any_disabled_ != 0)
+        {
+            clear_disabled_suffix(id, chunk, n);
+        }
+
         if (track_hot_ == 0)
         {
             chunk_ref.discard_suffix(n);
@@ -797,6 +817,11 @@ namespace ecs::detail
                 chunks.pop_back();
             }
 
+            if (any_disabled_ != 0)
+            {
+                trim_disabled_pages(id);
+            }
+
             return;
         }
 
@@ -820,6 +845,11 @@ namespace ecs::detail
             {
                 mark_pages_[id].pop_back();
             }
+        }
+
+        if (any_disabled_ != 0)
+        {
+            trim_disabled_pages(id);
         }
     }
 
@@ -1121,6 +1151,11 @@ namespace ecs::detail
             }
         }
 
+        if (any_disabled_ != 0)
+        {
+            release_row_enabled(id, row);
+        }
+
         Chunk::MarkStorage* storage = mark_page(id, chunk_index, false);
 
         if (storage != nullptr && Chunk::mark_storage_live(*storage))
@@ -1140,6 +1175,11 @@ namespace ecs::detail
             {
                 mark_pages_[id].pop_back();
             }
+        }
+
+        if (any_disabled_ != 0)
+        {
+            trim_disabled_pages(id);
         }
 
         return moved;

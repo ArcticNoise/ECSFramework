@@ -22,6 +22,10 @@ namespace ecs
     template <typename... Ts>
     struct Or;
 
+    struct IncludeDisabled;
+
+    struct OnlyDisabled;
+
     template <typename T>
     inline constexpr bool is_query_wrapper_v = false;
 
@@ -45,6 +49,15 @@ namespace ecs
 
     template <typename R>
     inline constexpr bool is_query_wrapper_v<RelationAny<R>> = true;
+
+    template <typename T>
+    inline constexpr bool is_enable_term_v = false;
+
+    template <>
+    inline constexpr bool is_enable_term_v<IncludeDisabled> = true;
+
+    template <>
+    inline constexpr bool is_enable_term_v<OnlyDisabled> = true;
 
     template <typename T>
     inline constexpr bool is_relation_to_v = false;
@@ -75,6 +88,11 @@ namespace ecs
     template <typename R>
     inline constexpr bool relation_payload_const_v<RelationTo<R>> =
         std::is_const_v<R> || std::is_empty_v<std::remove_cv_t<R>>;
+    template <>
+    inline constexpr bool is_query_wrapper_v<IncludeDisabled> = true;
+
+    template <>
+    inline constexpr bool is_query_wrapper_v<OnlyDisabled> = true;
 
     template <typename T>
     inline constexpr std::size_t or_term_count_v = 0;
@@ -161,6 +179,30 @@ namespace ecs
         static constexpr bool is_changed = false;
         static constexpr bool is_added = false;
         static constexpr bool is_or = true;
+        static constexpr bool is_const = true;
+    };
+
+    template <>
+    struct QueryTerm<IncludeDisabled>
+    {
+        using component = void;
+        static constexpr bool is_exclude = false;
+        static constexpr bool is_optional = false;
+        static constexpr bool is_changed = false;
+        static constexpr bool is_added = false;
+        static constexpr bool is_or = false;
+        static constexpr bool is_const = true;
+    };
+
+    template <>
+    struct QueryTerm<OnlyDisabled>
+    {
+        using component = void;
+        static constexpr bool is_exclude = false;
+        static constexpr bool is_optional = false;
+        static constexpr bool is_changed = false;
+        static constexpr bool is_added = false;
+        static constexpr bool is_or = false;
         static constexpr bool is_const = true;
     };
 

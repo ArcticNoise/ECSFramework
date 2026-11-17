@@ -60,6 +60,8 @@ namespace ecs
         [[nodiscard]] Entity instantiate(PrefabId id);
         EStatus instantiate_n(PrefabId id, std::uint32_t count, Entity* out);
         [[nodiscard]] Entity clone(Entity source);
+        EStatus set_enabled(Entity entity, bool enabled);
+        [[nodiscard]] bool is_enabled(Entity entity) const;
         EStatus create_n(std::uint32_t count, Entity* out);
 
         template <typename T, typename... Rest>

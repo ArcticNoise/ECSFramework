@@ -184,6 +184,26 @@ namespace ecs::detail
                              std::uint32_t dst_column,
                              EColumnMark mark);
         void clear_change_marks();
+        [[nodiscard]] bool any_disabled() const
+        {
+            return any_disabled_ != 0;
+        }
+        void set_row_enabled(ArchetypeId id, std::uint32_t row, bool enabled);
+        [[nodiscard]] bool row_is_enabled(ArchetypeId id, std::uint32_t row) const;
+        // Null when the chunk has no disabled row; otherwise one bit per local row, set when
+        // that row is disabled.
+        [[nodiscard]] const std::uint64_t* disabled_words(ArchetypeId id,
+                                                          std::uint32_t chunk) const;
+        [[nodiscard]] std::uint32_t archetype_disabled_count(ArchetypeId id) const;
+        void copy_enabled_rows(ArchetypeId from,
+                               std::uint32_t from_row,
+                               ArchetypeId to,
+                               std::uint32_t to_row,
+                               std::uint32_t count);
+        void release_row_enabled(ArchetypeId id, std::uint32_t row);
+        void clear_disabled_suffix(ArchetypeId id, std::uint32_t chunk, std::uint32_t n);
+        void trim_disabled_pages(ArchetypeId id);
+        void clear_disabled_state();
         [[nodiscard]] bool tracks() const
         {
             return track_hot_ != 0;
@@ -208,6 +228,18 @@ namespace ecs::detail
             std::uint32_t chunk_capacity = 0;
             std::vector<std::pair<ComponentTypeId, ArchetypeId>> add_edges;
             std::vector<std::pair<ComponentTypeId, ArchetypeId>> remove_edges;
+            struct DisablePage
+            {
+                std::uint32_t count = 0;
+                std::vector<std::uint64_t> words;
+            };
+            struct DisableState
+            {
+                std::uint32_t rows = 0;
+                std::vector<DisablePage> pages;
+            };
+            // A pointer keeps the record small for archetypes that never disable a row.
+            std::unique_ptr<DisableState> disabled;
         };
 
         [[nodiscard]] const ComponentInfo* find_info(ComponentTypeId id) const;
@@ -219,12 +251,14 @@ namespace ecs::detail
 
         std::uint32_t chunk_bytes_ = 0;
         mutable std::uint8_t track_hot_ = 0;
+        std::uint8_t any_disabled_ = 0;
         std::vector<ComponentInfo> infos_;
         std::vector<Archetype> archetypes_;
         std::map<std::uint64_t, std::vector<ArchetypeId>> by_hash_;
         mutable std::vector<std::vector<std::unique_ptr<Chunk::MarkStorage>>> mark_pages_;
 
         void trim_empty_chunks_tracked(ArchetypeId id);
+        void drop_disabled(Archetype& archetype, std::uint32_t chunk, std::uint32_t n);
         void discard_suffix_tracked(Chunk& chunk_ref,
                                     ArchetypeId id,
                                     std::uint32_t chunk,
