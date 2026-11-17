@@ -190,15 +190,20 @@ namespace ecs::detail
         }
         void set_row_enabled(ArchetypeId id, std::uint32_t row, bool enabled);
         [[nodiscard]] bool row_is_enabled(ArchetypeId id, std::uint32_t row) const;
+        // Null when the chunk has no disabled row; otherwise one bit per local row, set when
+        // that row is disabled.
+        [[nodiscard]] const std::uint64_t* disabled_words(ArchetypeId id,
+                                                          std::uint32_t chunk) const;
         [[nodiscard]] std::uint32_t chunk_disabled_count(ArchetypeId id, std::uint32_t chunk) const;
-        void copy_row_enabled(ArchetypeId from,
-                              std::uint32_t from_row,
-                              ArchetypeId to,
-                              std::uint32_t to_row);
+        void copy_enabled_rows(ArchetypeId from,
+                               std::uint32_t from_row,
+                               ArchetypeId to,
+                               std::uint32_t to_row,
+                               std::uint32_t count);
         void release_row_enabled(ArchetypeId id, std::uint32_t row);
+        void clear_disabled_suffix(ArchetypeId id, std::uint32_t chunk, std::uint32_t n);
         void trim_disabled_pages(ArchetypeId id);
         void clear_disabled_state();
-        void clear_disabled_suffix(ArchetypeId id, std::uint32_t chunk, std::uint32_t n);
         [[nodiscard]] bool tracks() const
         {
             return track_hot_ != 0;
@@ -226,13 +231,14 @@ namespace ecs::detail
             struct DisablePage
             {
                 std::uint32_t count = 0;
-                std::vector<std::uint8_t> bits;
+                std::vector<std::uint64_t> words;
             };
             struct DisableState
             {
                 std::uint32_t rows = 0;
                 std::vector<DisablePage> pages;
             };
+            // A pointer keeps the record small for archetypes that never disable a row.
             std::unique_ptr<DisableState> disabled;
         };
 
@@ -252,6 +258,7 @@ namespace ecs::detail
         mutable std::vector<std::vector<std::unique_ptr<Chunk::MarkStorage>>> mark_pages_;
 
         void trim_empty_chunks_tracked(ArchetypeId id);
+        void drop_disabled(Archetype& archetype, std::uint32_t chunk, std::uint32_t n);
         void discard_suffix_tracked(Chunk& chunk_ref,
                                     ArchetypeId id,
                                     std::uint32_t chunk,

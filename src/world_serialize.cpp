@@ -930,7 +930,7 @@ namespace ecs
             {
                 const std::uint8_t flag = in.u8();
 
-                if (!in.ok)
+                if (!in.ok || flag > 1u)
                 {
                     note_status(EStatus::CorruptData, "CorruptData");
                     return EStatus::CorruptData;

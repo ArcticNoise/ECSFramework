@@ -21,6 +21,12 @@ struct EnVel
 };
 ECS_COMPONENT(EnVel);
 
+struct EnHit
+{
+    int damage;
+};
+ECS_COMPONENT_ONEFRAME(EnHit);
+
 struct EnLink
 {
     int weight;
@@ -41,6 +47,7 @@ namespace
         ecs::World world{config};
         EXPECT_EQ(world.register_component<EnPos>(), ecs::EStatus::Ok);
         EXPECT_EQ(world.register_component<EnVel>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_component<EnHit>(), ecs::EStatus::Ok);
         EXPECT_EQ(world.register_relation<EnLink>(), ecs::EStatus::Ok);
         EXPECT_EQ(world.register_relation<EnChild>(), ecs::EStatus::Ok);
         return world;
@@ -471,7 +478,7 @@ TEST(Enable, SaveLoadPreservesAndOldBlobsStayEnabled)
     EXPECT_EQ(disabled, 1);
 }
 
-TEST(Enable, RelationsSkipDisabledSource)
+TEST(Enable, RelationWalksSeeDisabledAndTermsSkipThem)
 {
     ecs::World world = make_world();
     const ecs::Entity parent = world.create();
@@ -486,45 +493,165 @@ TEST(Enable, RelationsSkipDisabledSource)
         {
             ++pairs;
         });
-    EXPECT_EQ(pairs, 1);
-    int to_parent = 0;
+    EXPECT_EQ(pairs, 2);
+    std::vector<ecs::Entity> to_parent;
     world.each_relation_to<EnChild>(parent,
-                                    [&](ecs::Entity)
+                                    [&](ecs::Entity source)
                                     {
-                                        ++to_parent;
+                                        to_parent.push_back(source);
                                     });
-    EXPECT_EQ(to_parent, 0);
-    int from_child = 0;
-    world.each_relation_from<EnChild>(child,
-                                      [&](ecs::Entity)
-                                      {
-                                          ++from_child;
-                                      });
-    EXPECT_EQ(from_child, 0);
-    int from_grand = 0;
-    world.each_relation_from<EnChild>(grand,
-                                      [&](ecs::Entity target)
-                                      {
-                                          ++from_grand;
-                                          EXPECT_EQ(target, child);
-                                      });
-    EXPECT_EQ(from_grand, 1);
+    EXPECT_EQ(to_parent, std::vector<ecs::Entity>{child});
     std::vector<ecs::Entity> down;
     world.each_descendants<EnChild>(parent,
                                     [&](ecs::Entity entity)
                                     {
                                         down.push_back(entity);
                                     });
-    ASSERT_EQ(down.size(), 1u);
-    EXPECT_EQ(down[0], grand);
-    std::vector<ecs::Entity> up;
-    world.each_ancestors<EnChild>(grand,
-                                  [&](ecs::Entity entity)
-                                  {
-                                      up.push_back(entity);
-                                  });
-    ASSERT_EQ(up.size(), 1u);
-    EXPECT_EQ(up[0], parent);
+    EXPECT_EQ(down, (std::vector<ecs::Entity>{child, grand}));
+
+    EXPECT_EQ(world.query<ecs::RelationTo<EnChild>>(parent).count(), 0u);
+    EXPECT_EQ((world.query<ecs::RelationTo<EnChild>, ecs::IncludeDisabled>(parent).count()), 1u);
+    EXPECT_EQ((world.query<ecs::RelationTo<EnChild>, ecs::OnlyDisabled>(parent).count()), 1u);
+    EXPECT_EQ((world.query<ecs::RelationTo<EnChild>, ecs::OnlyDisabled>(child).count()), 0u);
+    std::vector<ecs::Entity> any;
+    world.query<ecs::RelationAny<EnChild>>().each(
+        [&](ecs::Entity source)
+        {
+            any.push_back(source);
+        });
+    EXPECT_EQ(any, std::vector<ecs::Entity>{grand});
+    std::vector<ecs::Entity> any_all;
+    world.query<ecs::RelationAny<EnChild>, ecs::IncludeDisabled>().each(
+        [&](ecs::Entity source)
+        {
+            any_all.push_back(source);
+        });
+    EXPECT_EQ(any_all.size(), 2u);
+}
+
+TEST(Enable, OneFrameStripKeepsDisabledBit)
+{
+    ecs::World world = make_world();
+    std::vector<ecs::Entity> entities;
+
+    for (int i = 0; i < 5; ++i)
+    {
+        const ecs::Entity entity = world.create();
+        ASSERT_EQ(world.add<EnPos>(entity, {i}), ecs::EStatus::Ok);
+        ASSERT_EQ(world.add<EnHit>(entity, {i}), ecs::EStatus::Ok);
+        entities.push_back(entity);
+    }
+
+    ASSERT_EQ(world.set_enabled(entities[1], false), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_enabled(entities[3], false), ecs::EStatus::Ok);
+    ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
+
+    for (int i = 0; i < 5; ++i)
+    {
+        EXPECT_FALSE(world.has<EnHit>(entities[static_cast<std::size_t>(i)]));
+        EXPECT_EQ(world.is_enabled(entities[static_cast<std::size_t>(i)]), i != 1 && i != 3);
+    }
+
+    EXPECT_EQ(world.query<const EnPos>().count(), 3u);
+    EXPECT_EQ((world.query<const EnPos, ecs::OnlyDisabled>().count()), 2u);
+}
+
+TEST(Enable, WriteMarksChangedOnVisitedRowsOnly)
+{
+    for (const std::uint32_t threads : {1u, 4u})
+    {
+        ecs::World world = make_world(threads);
+        EXPECT_EQ(world.query<ecs::Changed<const EnPos>>().count(), 0u);
+        std::vector<ecs::Entity> entities;
+
+        for (int i = 0; i < 3; ++i)
+        {
+            const ecs::Entity entity = world.create();
+            ASSERT_EQ(world.add<EnPos>(entity, {i}), ecs::EStatus::Ok);
+            entities.push_back(entity);
+        }
+
+        ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
+        ASSERT_EQ((world.query<ecs::Changed<const EnPos>, ecs::IncludeDisabled>().count()), 0u);
+        ASSERT_EQ(world.set_enabled(entities[1], false), ecs::EStatus::Ok);
+        auto write = [](ecs::Entity, EnPos& position)
+        {
+            position.x += 10;
+        };
+
+        if (threads == 1)
+        {
+            world.query<EnPos>().each(write);
+        }
+        else
+        {
+            world.query<EnPos>().parallel_each(write);
+        }
+
+        EXPECT_EQ(world.query<ecs::Changed<const EnPos>>().count(), 2u);
+        EXPECT_EQ((world.query<ecs::Changed<const EnPos>, ecs::IncludeDisabled>().count()), 2u);
+        EXPECT_EQ(world.get<EnPos>(entities[1])->x, 1);
+        ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
+        world.query<EnPos, ecs::OnlyDisabled>().each(write);
+        EXPECT_EQ((world.query<ecs::Changed<const EnPos>, ecs::OnlyDisabled>().count()), 1u);
+        EXPECT_EQ((world.query<ecs::Changed<const EnPos>, ecs::IncludeDisabled>().count()), 1u);
+    }
+}
+
+TEST(Enable, HashSeesOnlyTheDisabledBit)
+{
+    ecs::World world = make_world();
+    const ecs::Entity first = world.create();
+    const ecs::Entity second = world.create();
+    ASSERT_EQ(world.add<EnPos>(first, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<EnPos>(second, {2}), ecs::EStatus::Ok);
+    const std::uint64_t enabled = world.state_hash();
+    ASSERT_EQ(world.set_enabled(first, false), ecs::EStatus::Ok);
+    const std::uint64_t first_off = world.state_hash();
+    ASSERT_EQ(world.set_enabled(first, true), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_enabled(second, false), ecs::EStatus::Ok);
+    const std::uint64_t second_off = world.state_hash();
+    ASSERT_EQ(world.set_enabled(second, true), ecs::EStatus::Ok);
+    EXPECT_NE(first_off, enabled);
+    EXPECT_NE(second_off, enabled);
+    EXPECT_NE(first_off, second_off);
+    EXPECT_EQ(world.state_hash(), enabled);
+}
+
+TEST(Enable, LoadRejectsAnEnabledByteOtherThanZeroOrOne)
+{
+    ecs::World world = make_world();
+    const ecs::Entity entity = world.create();
+    ASSERT_EQ(world.add<EnPos>(entity, {0x5a5a5a5a}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_enabled(entity, false), ecs::EStatus::Ok);
+    const auto saved = world.save();
+    ASSERT_TRUE(saved.has_value());
+    std::vector<std::byte> blob = saved.value();
+    const int marker = 0x5a5a5a5a;
+    std::size_t flag = 0;
+
+    for (std::size_t i = 0; i + sizeof(marker) < blob.size(); ++i)
+    {
+        if (std::memcmp(blob.data() + i, &marker, sizeof(marker)) == 0)
+        {
+            flag = i + sizeof(marker);
+            break;
+        }
+    }
+
+    ASSERT_NE(flag, 0u);
+    ASSERT_EQ(blob[flag], std::byte{0});
+    blob[flag] = std::byte{2};
+    ecs::World corrupt = make_world();
+    EXPECT_EQ(corrupt.load(blob), ecs::EStatus::CorruptData);
+    EXPECT_EQ(corrupt.living_count(), 0u);
+    blob[flag] = std::byte{1};
+    ecs::World enabled = make_world();
+    ASSERT_EQ(enabled.load(blob), ecs::EStatus::Ok);
+    EXPECT_TRUE(enabled.is_enabled(entity));
+    blob.resize(flag);
+    ecs::World truncated = make_world();
+    EXPECT_EQ(truncated.load(blob), ecs::EStatus::CorruptData);
 }
 
 TEST(Enable, ParallelEachMatchesSerialAndDefers)

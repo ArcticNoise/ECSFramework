@@ -438,7 +438,7 @@ namespace ecs::detail
 
         if (any_disabled_ != 0)
         {
-            copy_row_enabled(from, from_row, to, to_row);
+            copy_enabled_rows(from, from_row, to, to_row, 1);
         }
     }
 

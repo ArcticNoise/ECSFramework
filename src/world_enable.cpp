@@ -5,157 +5,132 @@
 
 namespace
 {
-    [[nodiscard]] bool read_disabled_bit(const std::vector<std::uint8_t>& bits, std::uint32_t local)
+    [[nodiscard]] bool read_bit(const std::vector<std::uint64_t>& words, std::uint32_t local)
     {
-        const std::uint32_t index = local >> 3u;
-
-        if (index >= bits.size())
-        {
-            return false;
-        }
-
-        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (local & 7u));
-        return (bits[index] & mask) != 0;
+        return ((words[local >> 6u] >> (local & 63u)) & 1u) != 0;
     }
 
-    void write_disabled_bit(std::vector<std::uint8_t>& bits, std::uint32_t local, bool disabled)
+    void write_bit(std::vector<std::uint64_t>& words, std::uint32_t local, bool value)
     {
-        const std::uint32_t bytes = (local >> 3u) + 1u;
+        const std::uint64_t mask = std::uint64_t{1} << (local & 63u);
 
-        if (bits.size() < bytes)
+        if (value)
         {
-            bits.resize(bytes, 0);
-        }
-
-        const std::uint32_t index = local >> 3u;
-        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (local & 7u));
-
-        if (disabled)
-        {
-            bits[index] = static_cast<std::uint8_t>(bits[index] | mask);
+            words[local >> 6u] |= mask;
         }
         else
         {
-            bits[index] = static_cast<std::uint8_t>(bits[index] & static_cast<std::uint8_t>(~mask));
+            words[local >> 6u] &= ~mask;
         }
     }
 } // namespace
 
 namespace ecs::detail
 {
-    void ArchetypeStore::set_row_enabled(ArchetypeId id, std::uint32_t row, bool enabled)
+    void ArchetypeStore::drop_disabled(Archetype& archetype, std::uint32_t chunk, std::uint32_t n)
     {
-        if (id >= archetypes_.size())
+        archetype.disabled->pages[chunk].count -= n;
+        archetype.disabled->rows -= n;
+
+        if (archetype.disabled->rows != 0)
         {
             return;
         }
 
-        Archetype& archetype = archetypes_[id];
-        const std::uint32_t cap = archetype.chunk_capacity;
+        any_disabled_ = 0;
 
-        if (cap == 0 || archetype.chunks.empty())
+        for (const Archetype& other : archetypes_)
         {
-            return;
-        }
-
-        const std::uint32_t chunk_index = row / cap;
-        const std::uint32_t local = row % cap;
-
-        if (chunk_index >= archetype.chunks.size() ||
-            local >= archetype.chunks[chunk_index].count())
-        {
-            return;
-        }
-
-        if (enabled &&
-            (archetype.disabled == nullptr || chunk_index >= archetype.disabled->pages.size() ||
-             archetype.disabled->pages[chunk_index].count == 0))
-        {
-            return;
-        }
-
-        if (archetype.disabled == nullptr)
-        {
-            archetype.disabled = std::make_unique<Archetype::DisableState>();
-        }
-
-        if (archetype.disabled->pages.size() <= chunk_index)
-        {
-            archetype.disabled->pages.resize(static_cast<std::size_t>(chunk_index) + 1u);
-        }
-
-        Archetype::DisablePage& page = archetype.disabled->pages[chunk_index];
-        const bool was = read_disabled_bit(page.bits, local);
-        const bool now = !enabled;
-
-        if (was == now)
-        {
-            return;
-        }
-
-        write_disabled_bit(page.bits, local, now);
-
-        if (now)
-        {
-            ++page.count;
-            ++archetype.disabled->rows;
-            any_disabled_ = 1;
-        }
-        else if (page.count > 0)
-        {
-            --page.count;
-            --archetype.disabled->rows;
-
-            if (archetype.disabled->rows == 0)
+            if (other.disabled != nullptr && other.disabled->rows != 0)
             {
-                any_disabled_ = 0;
-
-                for (const Archetype& other : archetypes_)
-                {
-                    if (other.disabled != nullptr && other.disabled->rows != 0)
-                    {
-                        any_disabled_ = 1;
-                        break;
-                    }
-                }
+                any_disabled_ = 1;
+                return;
             }
         }
     }
 
-    bool ArchetypeStore::row_is_enabled(ArchetypeId id, std::uint32_t row) const
+    void ArchetypeStore::set_row_enabled(ArchetypeId id, std::uint32_t row, bool enabled)
     {
-        if (any_disabled_ == 0 || id >= archetypes_.size())
-        {
-            return true;
-        }
-
-        const Archetype& archetype = archetypes_[id];
+        Archetype& archetype = archetypes_[id];
         const std::uint32_t cap = archetype.chunk_capacity;
-
-        if (cap == 0)
-        {
-            return true;
-        }
-
-        const std::uint32_t chunk_index = row / cap;
+        const std::uint32_t chunk = row / cap;
         const std::uint32_t local = row % cap;
 
-        if (archetype.disabled == nullptr || chunk_index >= archetype.disabled->pages.size() ||
-            archetype.disabled->pages[chunk_index].count == 0)
+        if (archetype.disabled == nullptr)
         {
-            return true;
+            if (enabled)
+            {
+                return;
+            }
+
+            archetype.disabled = std::make_unique<Archetype::DisableState>();
         }
 
-        return !read_disabled_bit(archetype.disabled->pages[chunk_index].bits, local);
+        std::vector<Archetype::DisablePage>& pages = archetype.disabled->pages;
+
+        if (pages.size() <= chunk)
+        {
+            if (enabled)
+            {
+                return;
+            }
+
+            pages.resize(static_cast<std::size_t>(chunk) + 1u);
+        }
+
+        Archetype::DisablePage& page = pages[chunk];
+
+        if (page.words.empty())
+        {
+            if (enabled)
+            {
+                return;
+            }
+
+            page.words.assign((static_cast<std::size_t>(cap) + 63u) / 64u, 0);
+        }
+
+        if (read_bit(page.words, local) == !enabled)
+        {
+            return;
+        }
+
+        write_bit(page.words, local, !enabled);
+
+        if (enabled)
+        {
+            drop_disabled(archetype, chunk, 1);
+            return;
+        }
+
+        ++page.count;
+        ++archetype.disabled->rows;
+        any_disabled_ = 1;
+    }
+
+    bool ArchetypeStore::row_is_enabled(ArchetypeId id, std::uint32_t row) const
+    {
+        const std::uint32_t cap = archetypes_[id].chunk_capacity;
+        const std::uint64_t* words = disabled_words(id, row / cap);
+        const std::uint32_t local = row % cap;
+        return words == nullptr || ((words[local >> 6u] >> (local & 63u)) & 1u) == 0;
+    }
+
+    const std::uint64_t* ArchetypeStore::disabled_words(ArchetypeId id, std::uint32_t chunk) const
+    {
+        const Archetype& archetype = archetypes_[id];
+
+        if (archetype.disabled == nullptr || chunk >= archetype.disabled->pages.size() ||
+            archetype.disabled->pages[chunk].count == 0)
+        {
+            return nullptr;
+        }
+
+        return archetype.disabled->pages[chunk].words.data();
     }
 
     std::uint32_t ArchetypeStore::chunk_disabled_count(ArchetypeId id, std::uint32_t chunk) const
     {
-        if (any_disabled_ == 0 || id >= archetypes_.size())
-        {
-            return 0;
-        }
-
         const Archetype& archetype = archetypes_[id];
 
         if (archetype.disabled == nullptr || chunk >= archetype.disabled->pages.size())
@@ -166,95 +141,71 @@ namespace ecs::detail
         return archetype.disabled->pages[chunk].count;
     }
 
-    void ArchetypeStore::copy_row_enabled(ArchetypeId from,
-                                          std::uint32_t from_row,
-                                          ArchetypeId to,
-                                          std::uint32_t to_row)
+    void ArchetypeStore::copy_enabled_rows(ArchetypeId from,
+                                           std::uint32_t from_row,
+                                           ArchetypeId to,
+                                           std::uint32_t to_row,
+                                           std::uint32_t count)
     {
-        if (any_disabled_ == 0)
+        for (std::uint32_t i = 0; i < count; ++i)
         {
-            return;
+            set_row_enabled(to, to_row + i, row_is_enabled(from, from_row + i));
         }
-
-        set_row_enabled(to, to_row, row_is_enabled(from, from_row));
     }
 
     void ArchetypeStore::release_row_enabled(ArchetypeId id, std::uint32_t row)
     {
-        if (any_disabled_ == 0 || id >= archetypes_.size())
+        Archetype& archetype = archetypes_[id];
+        const std::uint32_t cap = archetype.chunk_capacity;
+        const std::uint32_t chunk = row / cap;
+
+        if (disabled_words(id, chunk) == nullptr)
+        {
+            return;
+        }
+
+        std::vector<std::uint64_t>& words = archetype.disabled->pages[chunk].words;
+        const std::uint32_t local = row % cap;
+        const std::uint32_t last = archetype.chunks[chunk].count() - 1u;
+        const bool removed = read_bit(words, local);
+        write_bit(words, local, read_bit(words, last));
+        write_bit(words, last, false);
+
+        if (removed)
+        {
+            drop_disabled(archetype, chunk, 1);
+        }
+    }
+
+    void ArchetypeStore::clear_disabled_suffix(ArchetypeId id, std::uint32_t chunk, std::uint32_t n)
+    {
+        if (disabled_words(id, chunk) == nullptr)
         {
             return;
         }
 
         Archetype& archetype = archetypes_[id];
+        std::vector<std::uint64_t>& words = archetype.disabled->pages[chunk].words;
+        const std::uint32_t rows = archetype.chunks[chunk].count();
+        std::uint32_t cleared = 0;
 
-        if (archetype.disabled == nullptr || archetype.disabled->rows == 0 ||
-            archetype.chunk_capacity == 0)
+        for (std::uint32_t local = rows - n; local < rows; ++local)
         {
-            return;
-        }
-
-        const std::uint32_t chunk_index = row / archetype.chunk_capacity;
-        const std::uint32_t local = row % archetype.chunk_capacity;
-
-        if (chunk_index >= archetype.chunks.size() ||
-            chunk_index >= archetype.disabled->pages.size())
-        {
-            return;
-        }
-
-        Archetype::DisablePage& page = archetype.disabled->pages[chunk_index];
-
-        if (page.count == 0)
-        {
-            return;
-        }
-
-        const std::uint32_t rows = archetype.chunks[chunk_index].count();
-
-        if (local >= rows || rows == 0)
-        {
-            return;
-        }
-
-        const std::uint32_t last = rows - 1u;
-        const bool removed = read_disabled_bit(page.bits, local);
-
-        if (local != last)
-        {
-            write_disabled_bit(page.bits, local, read_disabled_bit(page.bits, last));
-        }
-
-        write_disabled_bit(page.bits, last, false);
-
-        if (removed && page.count > 0)
-        {
-            --page.count;
-            --archetype.disabled->rows;
-
-            if (archetype.disabled->rows == 0)
+            if (read_bit(words, local))
             {
-                any_disabled_ = 0;
-
-                for (const Archetype& other : archetypes_)
-                {
-                    if (other.disabled != nullptr && other.disabled->rows != 0)
-                    {
-                        any_disabled_ = 1;
-                        break;
-                    }
-                }
+                write_bit(words, local, false);
+                ++cleared;
             }
+        }
+
+        if (cleared != 0)
+        {
+            drop_disabled(archetype, chunk, cleared);
         }
     }
 
     void ArchetypeStore::trim_disabled_pages(ArchetypeId id)
     {
-        if (any_disabled_ == 0 || id >= archetypes_.size())
-        {
-            return;
-        }
-
         Archetype& archetype = archetypes_[id];
 
         if (archetype.disabled == nullptr)
@@ -262,35 +213,10 @@ namespace ecs::detail
             return;
         }
 
-        while (archetype.disabled->pages.size() > archetype.chunks.size())
+        // Rows of a popped chunk were already released, so a dropped page holds no set bit.
+        if (archetype.disabled->pages.size() > archetype.chunks.size())
         {
-            const std::uint32_t dropped = archetype.disabled->pages.back().count;
-            archetype.disabled->pages.pop_back();
-
-            if (archetype.disabled->rows >= dropped)
-            {
-                archetype.disabled->rows -= dropped;
-            }
-            else
-            {
-                archetype.disabled->rows = 0;
-            }
-        }
-
-        if (archetype.disabled->rows != 0)
-        {
-            return;
-        }
-
-        any_disabled_ = 0;
-
-        for (const Archetype& other : archetypes_)
-        {
-            if (other.disabled != nullptr && other.disabled->rows != 0)
-            {
-                any_disabled_ = 1;
-                break;
-            }
+            archetype.disabled->pages.resize(archetype.chunks.size());
         }
     }
 
@@ -301,69 +227,6 @@ namespace ecs::detail
         for (Archetype& archetype : archetypes_)
         {
             archetype.disabled.reset();
-        }
-    }
-
-    void ArchetypeStore::clear_disabled_suffix(ArchetypeId id, std::uint32_t chunk, std::uint32_t n)
-    {
-        if (any_disabled_ == 0 || n == 0 || id >= archetypes_.size())
-        {
-            return;
-        }
-
-        Archetype& archetype = archetypes_[id];
-
-        if (archetype.disabled == nullptr || chunk >= archetype.chunks.size() ||
-            chunk >= archetype.disabled->pages.size())
-        {
-            return;
-        }
-
-        Archetype::DisablePage& page = archetype.disabled->pages[chunk];
-
-        if (page.count == 0)
-        {
-            return;
-        }
-
-        const std::uint32_t rows = archetype.chunks[chunk].count();
-        const std::uint32_t drop = n < rows ? n : rows;
-        const std::uint32_t begin = rows - drop;
-
-        for (std::uint32_t local = begin; local < rows; ++local)
-        {
-            if (!read_disabled_bit(page.bits, local))
-            {
-                continue;
-            }
-
-            write_disabled_bit(page.bits, local, false);
-
-            if (page.count > 0)
-            {
-                --page.count;
-            }
-
-            if (archetype.disabled->rows > 0)
-            {
-                --archetype.disabled->rows;
-            }
-        }
-
-        if (archetype.disabled->rows != 0)
-        {
-            return;
-        }
-
-        any_disabled_ = 0;
-
-        for (const Archetype& other : archetypes_)
-        {
-            if (other.disabled != nullptr && other.disabled->rows != 0)
-            {
-                any_disabled_ = 1;
-                break;
-            }
         }
     }
 } // namespace ecs::detail
@@ -441,18 +304,60 @@ namespace ecs
         return impl_->store_.chunk_disabled_count(archetype, chunk);
     }
 
-    bool World::query_row_enabled(std::uint32_t archetype,
-                                  std::uint32_t chunk,
-                                  std::uint32_t local) const
+    const std::uint64_t* World::query_disabled_words(std::uint32_t archetype,
+                                                     std::uint32_t chunk) const
     {
-        const std::uint32_t cap = impl_->store_.chunk_capacity(archetype);
+        return impl_->store_.disabled_words(archetype, chunk);
+    }
 
-        if (cap == 0)
+    void World::query_fill_changed_rows(std::uint32_t archetype,
+                                        std::uint32_t column,
+                                        bool disabled)
+    {
+        if (!impl_->any_track_changed_)
         {
-            return true;
+            return;
         }
 
-        return impl_->store_.row_is_enabled(archetype, chunk * cap + local);
+        const std::vector<ComponentTypeId>& signature = impl_->store_.signature(archetype);
+
+        if (column >= signature.size() || !impl_->tracks_changed(signature[column]))
+        {
+            return;
+        }
+
+        const std::uint32_t cap = impl_->store_.chunk_capacity(archetype);
+        const std::uint32_t nchunks = impl_->store_.chunk_count(archetype);
+
+        for (std::uint32_t chunk = 0; chunk < nchunks; ++chunk)
+        {
+            const std::uint64_t* words = impl_->store_.disabled_words(archetype, chunk);
+            const std::uint32_t rows = impl_->store_.chunk_row_count(archetype, chunk);
+            std::uint32_t begin = 0;
+
+            for (std::uint32_t local = 0; local <= rows; ++local)
+            {
+                const bool match =
+                    local < rows && (words != nullptr &&
+                                     ((words[local >> 6u] >> (local & 63u)) & 1u) != 0) == disabled;
+
+                if (match)
+                {
+                    continue;
+                }
+
+                if (local > begin)
+                {
+                    impl_->store_.fill_mark_span(archetype,
+                                                 chunk * cap + begin,
+                                                 local - begin,
+                                                 column,
+                                                 detail::EColumnMark::Changed);
+                }
+
+                begin = local + 1;
+            }
+        }
     }
 
     EStatus World::CommandSink::set_enabled(Entity entity, bool enabled)

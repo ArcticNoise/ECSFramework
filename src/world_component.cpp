@@ -1629,6 +1629,15 @@ namespace ecs
                     locations_[entity.index].row = row0 + i;
                 }
 
+                if (store_.any_disabled())
+                {
+                    store_.copy_enabled_rows(src,
+                                             chunk * store_.chunk_capacity(src) + begin,
+                                             dst,
+                                             row0,
+                                             n);
+                }
+
                 store_.discard_suffix(src, chunk, n);
             }
         }

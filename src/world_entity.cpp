@@ -539,8 +539,9 @@ namespace ecs
 
             if (hash_disabled && !impl_->store_.row_is_enabled(loc.archetype, loc.row))
             {
-                const std::uint8_t disabled_flag = 0;
-                fnv1a_feed(hash, &disabled_flag, sizeof(disabled_flag));
+                // Fed where a component id would go; no component has this id.
+                const ComponentTypeId disabled_marker = kNoTermType;
+                fnv1a_feed(hash, &disabled_marker, sizeof(disabled_marker));
             }
         }
 
