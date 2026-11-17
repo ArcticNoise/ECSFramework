@@ -55,6 +55,7 @@ add_executable(ecs_tests
     test_parallel_each.cpp
     test_relation_query.cpp
     test_enable.cpp
+    test_chunk_entities.cpp
 )
 
 target_link_libraries(ecs_tests

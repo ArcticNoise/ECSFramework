@@ -1027,6 +1027,12 @@ namespace ecs
         template <typename Fn, typename... Acc>
         void invoke_each(Fn&& fn, Entity entity, Acc&&... acc);
 
+        template <typename Fn, typename... Spans>
+        static void invoke_chunk(Fn&& fn,
+                                 std::uint32_t count,
+                                 const Entity* entities,
+                                 Spans&&... spans);
+
         template <typename Term, typename... Rest, typename Fn, typename... Acc>
         void query_apply_row(Fn&& fn,
                              Entity entity,
@@ -1390,6 +1396,23 @@ namespace ecs
         {
             static_cast<void>(entity);
             fn(std::forward<Acc>(acc)...);
+        }
+    }
+
+    template <typename Fn, typename... Spans>
+    void World::invoke_chunk(Fn&& fn, std::uint32_t count, const Entity* entities, Spans&&... spans)
+    {
+        using FnObj = std::remove_reference_t<Fn>;
+
+        // The plain shape wins, so `(count, auto&&... spans)` keeps receiving only spans.
+        if constexpr (std::is_invocable_v<FnObj&, std::uint32_t, Spans...>)
+        {
+            static_cast<void>(entities);
+            fn(count, std::forward<Spans>(spans)...);
+        }
+        else
+        {
+            fn(count, entities, std::forward<Spans>(spans)...);
         }
     }
 
@@ -2256,7 +2279,7 @@ namespace ecs
         {
             if constexpr (sizeof...(Rest) == 0)
             {
-                fn(count, std::forward<Acc>(acc)...);
+                invoke_chunk(fn, count, entities + begin, std::forward<Acc>(acc)...);
             }
             else
             {
@@ -2309,7 +2332,7 @@ namespace ecs
 
             if constexpr (sizeof...(Rest) == 0)
             {
-                fn(count, std::forward<Acc>(acc)..., span);
+                invoke_chunk(fn, count, entities + begin, std::forward<Acc>(acc)..., span);
             }
             else
             {
@@ -2686,7 +2709,7 @@ namespace ecs
             {
                 if constexpr (sizeof...(Cs) == 0)
                 {
-                    fn(count);
+                    invoke_chunk(fn, count, entities + begin);
                 }
                 else
                 {
@@ -2746,7 +2769,7 @@ namespace ecs
             {
                 if constexpr (sizeof...(Cs) == 0)
                 {
-                    fn(count);
+                    invoke_chunk(fn, count, entities + begin);
                 }
                 else
                 {
