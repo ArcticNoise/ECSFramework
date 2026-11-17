@@ -1,5 +1,8 @@
 #pragma once
 
+#include <ecs/RelationAny.hpp>
+#include <ecs/RelationTo.hpp>
+
 #include <type_traits>
 
 namespace ecs
@@ -36,6 +39,42 @@ namespace ecs
 
     template <typename... Ts>
     inline constexpr bool is_query_wrapper_v<Or<Ts...>> = true;
+
+    template <typename R>
+    inline constexpr bool is_query_wrapper_v<RelationTo<R>> = true;
+
+    template <typename R>
+    inline constexpr bool is_query_wrapper_v<RelationAny<R>> = true;
+
+    template <typename T>
+    inline constexpr bool is_relation_to_v = false;
+
+    template <typename R>
+    inline constexpr bool is_relation_to_v<RelationTo<R>> = true;
+
+    template <typename T>
+    inline constexpr bool is_relation_any_v = false;
+
+    template <typename R>
+    inline constexpr bool is_relation_any_v<RelationAny<R>> = true;
+
+    template <typename T>
+    inline constexpr bool is_relation_term_v = is_relation_to_v<T> || is_relation_any_v<T>;
+
+    // Empty relations store no bytes, so the term is presence-only and always a read.
+    template <typename T>
+    inline constexpr bool relation_passes_payload_v = false;
+
+    template <typename R>
+    inline constexpr bool relation_passes_payload_v<RelationTo<R>> =
+        !std::is_empty_v<std::remove_cv_t<R>>;
+
+    template <typename T>
+    inline constexpr bool relation_payload_const_v = true;
+
+    template <typename R>
+    inline constexpr bool relation_payload_const_v<RelationTo<R>> =
+        std::is_const_v<R> || std::is_empty_v<std::remove_cv_t<R>>;
 
     template <typename T>
     inline constexpr std::size_t or_term_count_v = 0;
@@ -122,6 +161,32 @@ namespace ecs
         static constexpr bool is_changed = false;
         static constexpr bool is_added = false;
         static constexpr bool is_or = true;
+        static constexpr bool is_const = true;
+    };
+
+    template <typename R>
+    struct QueryTerm<RelationTo<R>>
+    {
+        static_assert(!is_query_wrapper_v<std::remove_cv_t<R>>);
+        using relation = std::remove_cv_t<R>;
+        static constexpr bool is_exclude = false;
+        static constexpr bool is_optional = false;
+        static constexpr bool is_changed = false;
+        static constexpr bool is_added = false;
+        static constexpr bool is_or = false;
+        static constexpr bool is_const = relation_payload_const_v<RelationTo<R>>;
+    };
+
+    template <typename R>
+    struct QueryTerm<RelationAny<R>>
+    {
+        static_assert(!is_query_wrapper_v<std::remove_cv_t<R>>);
+        using relation = std::remove_cv_t<R>;
+        static constexpr bool is_exclude = false;
+        static constexpr bool is_optional = false;
+        static constexpr bool is_changed = false;
+        static constexpr bool is_added = false;
+        static constexpr bool is_or = false;
         static constexpr bool is_const = true;
     };
 } // namespace ecs

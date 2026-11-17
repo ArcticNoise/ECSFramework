@@ -50,6 +50,11 @@ namespace ecs
         {
             return world.testing_row_bytes(entity);
         }
+
+        static std::uint64_t query_cache_fingerprint(const World& world)
+        {
+            return world.testing_query_cache_fingerprint();
+        }
     };
 
     namespace testing
@@ -84,6 +89,11 @@ namespace ecs
         inline std::uint32_t row_bytes(const World& world, Entity entity)
         {
             return World::TestAccess::row_bytes(world, entity);
+        }
+
+        inline std::uint64_t query_cache_fingerprint(const World& world)
+        {
+            return World::TestAccess::query_cache_fingerprint(world);
         }
     } // namespace testing
 } // namespace ecs

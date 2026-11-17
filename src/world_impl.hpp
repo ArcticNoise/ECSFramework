@@ -580,13 +580,17 @@ namespace ecs
             out_ids.clear();
             out_groups.clear();
 
-            if (group_count == 0 || ids == nullptr || groups == nullptr)
+            // Keep ids with no groups. A relation term appends a suffix after
+            // the Or ids; matching reads only the groups.
+            if (ids != nullptr && id_count > 0)
             {
-                return;
+                out_ids.assign(ids, ids + id_count);
             }
 
-            out_ids.assign(ids, ids + id_count);
-            out_groups.assign(groups, groups + group_count);
+            if (groups != nullptr && group_count > 0)
+            {
+                out_groups.assign(groups, groups + group_count);
+            }
         }
 
         static bool same_or(const std::vector<ComponentTypeId>& cached_ids,
@@ -601,27 +605,27 @@ namespace ecs
                 return false;
             }
 
+            if (id_count > 0)
+            {
+                if (ids == nullptr ||
+                    std::memcmp(cached_ids.data(), ids, id_count * sizeof(ComponentTypeId)) != 0)
+                {
+                    return false;
+                }
+            }
+
             if (group_count == 0)
             {
                 return true;
             }
 
-            if (ids == nullptr || groups == nullptr)
+            if (groups == nullptr)
             {
                 return false;
             }
 
-            if (std::memcmp(cached_groups.data(), groups, group_count * sizeof(std::uint32_t)) != 0)
-            {
-                return false;
-            }
-
-            if (id_count == 0)
-            {
-                return true;
-            }
-
-            return std::memcmp(cached_ids.data(), ids, id_count * sizeof(ComponentTypeId)) == 0;
+            return std::memcmp(cached_groups.data(), groups, group_count * sizeof(std::uint32_t)) ==
+                   0;
         }
 
         void extend_query(QueryCacheEntry& entry) const

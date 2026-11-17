@@ -52,6 +52,7 @@ add_executable(ecs_tests
     test_p25.cpp
     test_relation_scale.cpp
     test_load_fuzz.cpp
+    test_relation_query.cpp
 )
 
 target_link_libraries(ecs_tests
