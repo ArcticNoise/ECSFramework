@@ -726,39 +726,6 @@ namespace ecs
             return {static_cast<T*>(bytes), count};
         }
 
-        template <typename T, typename Fn>
-        void each_array_added(Fn&& fn)
-        {
-            static_cast<void>(kInterestAdded<T>);
-            each_array_added_impl(component_type_key<T>(),
-                                  &fn,
-                                  [](void* user, Entity entity)
-                                  {
-                                      (*static_cast<std::remove_reference_t<Fn>*>(user))(entity);
-                                  });
-        }
-
-        template <typename T, typename Fn>
-        void each_array_changed(Fn&& fn)
-        {
-            static_cast<void>(kInterestChanged<T>);
-            each_array_changed_impl(component_type_key<T>(),
-                                    &fn,
-                                    [](void* user, Entity entity)
-                                    {
-                                        (*static_cast<std::remove_reference_t<Fn>*>(user))(entity);
-                                    });
-        }
-
-        template <typename T>
-        EStatus prefab_set_array(PrefabId node, std::span<const T> elements)
-        {
-            return prefab_set_array_impl(component_type_key<T>(),
-                                         node,
-                                         elements.data(),
-                                         static_cast<std::uint32_t>(elements.size()));
-        }
-
         template <typename T>
         EStatus set_system_enabled(bool enabled)
         {
@@ -1438,10 +1405,8 @@ namespace ecs
             const char* name = nullptr;
             const void* key = nullptr;
             Entity entity{};
-            std::uint32_t node = 0;
             std::uint32_t count = 0;
             std::uint32_t stride = 0;
-            bool prefab = false;
             std::vector<std::byte> bytes;
         };
 
@@ -1474,18 +1439,6 @@ namespace ecs
                                  Entity entity,
                                  void*& bytes,
                                  std::uint32_t& count);
-        void each_array_added_impl(const void* key, void* user, void (*fn)(void*, Entity));
-        void each_array_changed_impl(const void* key, void* user, void (*fn)(void*, Entity));
-        void each_array_mark_impl(const void* key,
-                                  void* user,
-                                  void (*fn)(void*, Entity),
-                                  bool added);
-        EStatus prefab_set_array_impl(const void* key,
-                                      PrefabId node,
-                                      const void* bytes,
-                                      std::uint32_t count);
-        void arrays_copy_prefab(PrefabId node, Entity dest);
-        void arrays_drop_prefab(PrefabId id);
         EStatus arrays_release_entity(Entity entity);
         void arrays_reset();
         EStatus arrays_check_clone(Entity source);
@@ -1495,18 +1448,11 @@ namespace ecs
         void arrays_prepare_frame();
         void arrays_stash_system(std::size_t index);
         void arrays_drain_system(std::size_t index);
-        void arrays_clear_marks();
         void export_saved_arrays(const Entity* filter,
                                  std::uint32_t filter_count,
-                                 std::vector<SavedArray>& entities,
-                                 std::vector<SavedArray>& prefabs) const;
+                                 std::vector<SavedArray>& entities) const;
         EStatus import_entity_array(const char* name,
                                     Entity entity,
-                                    std::uint32_t count,
-                                    const void* bytes,
-                                    std::uint32_t size);
-        EStatus import_prefab_array(std::uint32_t node,
-                                    const char* name,
                                     std::uint32_t count,
                                     const void* bytes,
                                     std::uint32_t size);
@@ -3654,17 +3600,6 @@ namespace ecs
         }
 
         return world_->array_mut<T>(entity);
-    }
-
-    template <typename T>
-    EStatus SystemContext::prefab_set_array(PrefabId node, std::span<const T> elements)
-    {
-        if (world_ == nullptr)
-        {
-            return EStatus::Internal;
-        }
-
-        return world_->prefab_set_array<T>(node, elements);
     }
 
     template <typename T>

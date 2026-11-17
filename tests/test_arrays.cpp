@@ -297,21 +297,6 @@ namespace
     int DeferredAdded::inside = -1;
 
     int DeferredAdded::added = 0;
-
-    struct FailParallel
-    {
-        static constexpr const char* ecs_name = "FailParallel";
-        using Writes = ecs::Writes<ArrMarker, ArrItem>;
-
-        void update(ecs::SystemContext& ctx)
-        {
-            ctx.parallel_each(
-                [&](ecs::Entity entity, ArrMarker&)
-                {
-                    static_cast<void>(ctx.array_mut<ArrItem>(entity));
-                });
-        }
-    };
 } // namespace
 
 TEST(Arrays, ResizeReadWriteAndShrink)
@@ -427,72 +412,17 @@ TEST(Arrays, CloneCopiesAndNeedsWrites)
     EXPECT_EQ(denied.array<ArrItem>(source)[0].v, 0);
 }
 
-TEST(Arrays, PrefabInstantiateCopies)
+TEST(Arrays, InstantiateStartsEmpty)
 {
     ecs::World world{cfg()};
     prepare(world);
     const ecs::PrefabId root = world.create_prefab();
     ASSERT_FALSE(root.is_null());
-    const auto child = world.prefab_add_node(root);
-    ASSERT_TRUE(child.has_value());
-    const ArrItem root_value{2};
-    const ArrItem child_value{7};
-    ASSERT_EQ(world.prefab_set_array<ArrItem>(root, std::span<const ArrItem>(&root_value, 1)),
-              ecs::EStatus::Ok);
-    ASSERT_EQ(
-        world.prefab_set_array<ArrItem>(child.value(), std::span<const ArrItem>(&child_value, 1)),
-        ecs::EStatus::Ok);
     const ecs::Entity first = world.instantiate(root);
     ASSERT_FALSE(first.is_null());
-    std::vector<int> values;
-    world.query<ArrMarker>().each(
-        [&](ecs::Entity, ArrMarker&)
-        {
-        });
-
-    for (ecs::EntityIndex index = 1; index < 64; ++index)
-    {
-        const auto span = world.array<ArrItem>(ecs::Entity{index, 0});
-
-        if (span.size() == 1u)
-        {
-            values.push_back(span[0].v);
-        }
-    }
-
-    ASSERT_EQ(values.size(), 2u);
-    EXPECT_NE(values[0], values[1]);
-    world.array_mut<ArrItem>(first)[0].v = 100;
-    const ecs::Entity second = world.instantiate(root);
-    ASSERT_FALSE(second.is_null());
-    int hundreds = 0;
-    int originals = 0;
-
-    for (ecs::EntityIndex index = 1; index < 64; ++index)
-    {
-        for (ecs::EntityGeneration generation = 0; generation < 4; ++generation)
-        {
-            const auto span = world.array<ArrItem>(ecs::Entity{index, generation});
-
-            if (span.size() != 1u)
-            {
-                continue;
-            }
-
-            if (span[0].v == 100)
-            {
-                ++hundreds;
-            }
-
-            if (span[0].v == 2 || span[0].v == 7)
-            {
-                ++originals;
-            }
-        }
-    }
-
-    EXPECT_EQ(hundreds, 1);
-    EXPECT_GE(originals, 3);
+    EXPECT_EQ(world.array_count<ArrItem>(first), 0u);
+    ASSERT_EQ(world.array_resize<ArrItem>(first, 2), ecs::EStatus::Ok);
+    EXPECT_EQ(world.array_count<ArrItem>(world.instantiate(root)), 0u);
 }
 
 TEST(Arrays, ResetClearsAndMatchesFreshHash)
@@ -788,7 +718,7 @@ TEST(Arrays, AccessConflicts)
     EXPECT_NE(message.find("ArrItem"), std::string::npos);
 }
 
-TEST(Arrays, ChangedMarksAndObservers)
+TEST(Arrays, Observers)
 {
     ecs::World world{cfg()};
     prepare(world);
@@ -825,53 +755,6 @@ TEST(Arrays, ChangedMarksAndObservers)
     EXPECT_EQ(modified, 0);
     world.array_mut<ArrItem>(entity)[0].v = 5;
     EXPECT_EQ(modified, 1);
-    int added_visits = 0;
-    int changed_visits = 0;
-    world.each_array_added<ArrItem>(
-        [&](ecs::Entity)
-        {
-            ++added_visits;
-        });
-    world.each_array_changed<ArrItem>(
-        [&](ecs::Entity)
-        {
-            ++changed_visits;
-        });
-    EXPECT_EQ(added_visits, 1);
-    EXPECT_EQ(changed_visits, 1);
-    ASSERT_EQ(world.update(0.f), ecs::EStatus::Ok);
-    added_visits = 0;
-    changed_visits = 0;
-    world.each_array_added<ArrItem>(
-        [&](ecs::Entity)
-        {
-            ++added_visits;
-        });
-    world.each_array_changed<ArrItem>(
-        [&](ecs::Entity)
-        {
-            ++changed_visits;
-        });
-    EXPECT_EQ(added_visits, 0);
-    EXPECT_EQ(changed_visits, 0);
-
-    ecs::World failing{cfg()};
-    ASSERT_EQ(failing.register_component<ArrMarker>(), ecs::EStatus::Ok);
-    ASSERT_EQ(failing.register_array<ArrItem>(), ecs::EStatus::Ok);
-    ASSERT_EQ(failing.register_system<FailParallel>(), ecs::EStatus::Ok);
-    ASSERT_EQ(failing.build(), ecs::EStatus::Ok);
-    const ecs::Entity marked = failing.create();
-    ASSERT_EQ(failing.add<ArrMarker>(marked, {1}), ecs::EStatus::Ok);
-    ASSERT_EQ(failing.array_resize<ArrItem>(marked, 1), ecs::EStatus::Ok);
-    EXPECT_EQ(failing.update(0.f), ecs::EStatus::AccessConflict);
-    int still = 0;
-    failing.each_array_added<ArrItem>(
-        [&](ecs::Entity)
-        {
-            ++still;
-        });
-    EXPECT_EQ(still, 1);
-
     ASSERT_EQ(world.array_resize<ArrItem>(entity, 0), ecs::EStatus::Ok);
     EXPECT_EQ(removed, 1);
     EXPECT_EQ(removed_value, 5);

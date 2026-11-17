@@ -17,7 +17,6 @@ namespace
     {
         std::string name;
         ecs::Entity entity{};
-        std::uint32_t node = 0;
         std::uint32_t count = 0;
         std::vector<std::byte> bytes;
     };
@@ -476,17 +475,16 @@ namespace ecs
         }
 
         std::vector<SavedArray> saved_entity_arrays;
-        std::vector<SavedArray> saved_prefab_arrays;
 
         if (impl_->arrays_ != nullptr)
         {
             const Entity* filter = selection.entities == nullptr ? nullptr : entities.data();
             const auto filter_count =
                 static_cast<std::uint32_t>(selection.entities == nullptr ? 0 : entities.size());
-            export_saved_arrays(filter, filter_count, saved_entity_arrays, saved_prefab_arrays);
+            export_saved_arrays(filter, filter_count, saved_entity_arrays);
         }
 
-        const bool write_arrays = !saved_entity_arrays.empty() || !saved_prefab_arrays.empty();
+        const bool write_arrays = !saved_entity_arrays.empty();
 
         bool write_disabled = false;
 
@@ -709,20 +707,6 @@ namespace ecs
                 out.raw(name, length);
                 out.u32(row.entity.index);
                 out.u32(row.entity.generation);
-                out.u32(row.count);
-                out.u32(static_cast<std::uint32_t>(row.bytes.size()));
-                out.raw(row.bytes.data(), static_cast<std::uint32_t>(row.bytes.size()));
-            }
-
-            out.u32(static_cast<std::uint32_t>(saved_prefab_arrays.size()));
-
-            for (const SavedArray& row : saved_prefab_arrays)
-            {
-                out.u32(row.node);
-                const char* name = row.name != nullptr ? row.name : "";
-                const auto length = static_cast<std::uint16_t>(std::strlen(name));
-                out.u16(length);
-                out.raw(name, length);
                 out.u32(row.count);
                 out.u32(static_cast<std::uint32_t>(row.bytes.size()));
                 out.raw(row.bytes.data(), static_cast<std::uint32_t>(row.bytes.size()));
@@ -1235,7 +1219,6 @@ namespace ecs
         }
 
         std::vector<SavedArrayBlob> loaded_entity_arrays;
-        std::vector<SavedArrayBlob> loaded_prefab_arrays;
 
         if (version == kVersion4)
         {
@@ -1297,65 +1280,6 @@ namespace ecs
                 }
 
                 loaded_entity_arrays.push_back(std::move(row));
-            }
-
-            const std::uint32_t prefab_array_count = in.u32();
-
-            if (!in.ok || !count_fits(prefab_array_count, 14, in.left()))
-            {
-                note_status(EStatus::CorruptData, "CorruptData");
-                return EStatus::CorruptData;
-            }
-
-            loaded_prefab_arrays.reserve(prefab_array_count);
-
-            for (std::uint32_t i = 0; i < prefab_array_count; ++i)
-            {
-                SavedArrayBlob row;
-                row.node = in.u32();
-                const std::uint16_t length = in.u16();
-
-                if (!in.ok || length == 0 || length > kMaxName || length > in.left())
-                {
-                    note_status(EStatus::CorruptData, "CorruptData");
-                    return EStatus::CorruptData;
-                }
-
-                row.name.assign(length, '\0');
-
-                if (!in.take(row.name.data(), length))
-                {
-                    note_status(EStatus::CorruptData, "CorruptData");
-                    return EStatus::CorruptData;
-                }
-
-                row.count = in.u32();
-                const std::uint32_t size = in.u32();
-
-                if (!in.ok || size > kMaxBlobField || size > in.left())
-                {
-                    note_status(EStatus::CorruptData, "CorruptData");
-                    return EStatus::CorruptData;
-                }
-
-                row.bytes.resize(size);
-
-                if (size != 0 && !in.take(row.bytes.data(), size))
-                {
-                    note_status(EStatus::CorruptData, "CorruptData");
-                    return EStatus::CorruptData;
-                }
-
-                for (const SavedArrayBlob& prior : loaded_prefab_arrays)
-                {
-                    if (prior.node == row.node && prior.name == row.name)
-                    {
-                        note_status(EStatus::CorruptData, "CorruptData");
-                        return EStatus::CorruptData;
-                    }
-                }
-
-                loaded_prefab_arrays.push_back(std::move(row));
             }
         }
 
@@ -2041,24 +1965,6 @@ namespace ecs
             const EStatus imported =
                 import_entity_array(row.name.c_str(),
                                     dest,
-                                    row.count,
-                                    row.bytes.empty() ? nullptr : row.bytes.data(),
-                                    static_cast<std::uint32_t>(row.bytes.size()));
-
-            if (imported != EStatus::Ok)
-            {
-                rollback();
-                note_status(imported, "load");
-                return imported;
-            }
-        }
-
-        for (SavedArrayBlob& row : loaded_prefab_arrays)
-        {
-            remap_array(row.bytes, row.name.c_str(), row.count);
-            const EStatus imported =
-                import_prefab_array(row.node,
-                                    row.name.c_str(),
                                     row.count,
                                     row.bytes.empty() ? nullptr : row.bytes.data(),
                                     static_cast<std::uint32_t>(row.bytes.size()));

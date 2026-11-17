@@ -71,11 +71,6 @@ namespace ecs
             return EStatus::NotFound;
         }
 
-        if (impl_->arrays_ != nullptr)
-        {
-            arrays_drop_prefab(id);
-        }
-
         return impl_->prefabs_->destroy_graph(id);
     }
 
@@ -215,11 +210,6 @@ namespace ecs
                     status = added;
                     return kNullEntity;
                 }
-            }
-
-            if (impl_->arrays_ != nullptr)
-            {
-                arrays_copy_prefab(node, created[i]);
             }
         }
 

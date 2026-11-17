@@ -823,11 +823,6 @@ namespace ecs
             impl_->relations_->clear_marks();
         }
 
-        if (impl_->arrays_ != nullptr)
-        {
-            arrays_clear_marks();
-        }
-
         if (impl_->messages_ != nullptr)
         {
             impl_->messages_->clear_committed();

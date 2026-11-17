@@ -82,9 +82,6 @@ namespace ecs
         [[nodiscard]] std::span<T> array_mut(Entity entity);
 
         template <typename T>
-        EStatus prefab_set_array(PrefabId node, std::span<const T> elements);
-
-        template <typename T>
         EStatus emit(const T& value = {});
 
         template <typename T>

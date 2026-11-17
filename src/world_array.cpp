@@ -2,10 +2,8 @@
 #include "world_impl.hpp"
 
 #include <ecs/CommandSink.hpp>
-#include <ecs/PrefabId.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -35,8 +33,6 @@ namespace
         std::uint32_t align = 1;
         std::uint32_t count = 0;
         std::uint32_t capacity = 0;
-        std::uint8_t added = 0;
-        std::uint8_t changed = 0;
 
         Slot() = default;
         Slot(const Slot&) = delete;
@@ -45,15 +41,11 @@ namespace
             : data(other.data),
               align(other.align),
               count(other.count),
-              capacity(other.capacity),
-              added(other.added),
-              changed(other.changed)
+              capacity(other.capacity)
         {
             other.data = nullptr;
             other.count = 0;
             other.capacity = 0;
-            other.added = 0;
-            other.changed = 0;
         }
         Slot& operator=(Slot&&) = delete;
 
@@ -73,8 +65,6 @@ namespace
 
             count = 0;
             capacity = 0;
-            added = 0;
-            changed = 0;
         }
     };
 
@@ -92,17 +82,7 @@ namespace
         std::uint32_t stride = 0;
         std::uint32_t align = 1;
         std::uint16_t id = 0;
-        mutable std::uint8_t track_added = 0;
-        mutable std::uint8_t track_changed = 0;
         std::vector<std::unique_ptr<Page>> pages;
-    };
-
-    struct PrefabRec
-    {
-        std::uint32_t node = 0;
-        std::uint16_t type = 0;
-        std::uint32_t count = 0;
-        std::vector<std::byte> bytes;
     };
 
     struct ArrayEvent
@@ -117,22 +97,18 @@ namespace
         std::uint16_t type = 0;
         std::uint32_t index = 0;
         std::uint32_t count = 0;
-        std::uint8_t added = 0;
-        std::uint8_t changed = 0;
         std::vector<std::byte> bytes;
     };
 
     struct ArrayImage
     {
         std::vector<SlotCopy> slots;
-        std::vector<PrefabRec> prefabs;
         std::vector<ArrayEvent> pending;
     };
 
     struct Store
     {
         std::vector<TypeRec> types;
-        std::vector<PrefabRec> prefabs;
         std::vector<ArrayEvent> pending;
         std::vector<std::vector<ArrayEvent>> by_system;
         std::vector<ArrayEvent>* active = nullptr;
@@ -148,16 +124,6 @@ namespace
     {
         static thread_local std::vector<ArrayEvent> events;
         return events;
-    }
-
-    [[nodiscard]] bool tracked(std::uint8_t& flag)
-    {
-        return std::atomic_ref<std::uint8_t>(flag).load(std::memory_order_relaxed) != 0;
-    }
-
-    void set_tracked(std::uint8_t& flag)
-    {
-        std::atomic_ref<std::uint8_t>(flag).store(1, std::memory_order_relaxed);
     }
 
     [[nodiscard]] bool bytes_fit(std::uint32_t count, std::uint32_t stride, std::size_t& out)
@@ -410,8 +376,6 @@ namespace
 
         Page* page = ensure_page(type, index);
         Slot& slot = page->slots[index % kPageSlots];
-        const std::uint8_t added = slot.added;
-        const std::uint8_t changed = slot.changed;
         result.status = write_slot(slot, count, type.stride, type.align, bytes, zero_tail);
 
         if (result.status != ecs::EStatus::Ok)
@@ -424,18 +388,6 @@ namespace
             }
 
             return result;
-        }
-
-        slot.added = added;
-        slot.changed = changed;
-
-        if (result.effect == EArrayEffect::Added && tracked(type.track_added))
-        {
-            slot.added = 1;
-        }
-        else if (result.effect == EArrayEffect::Modified && tracked(type.track_changed))
-        {
-            slot.changed = 1;
         }
 
         note_live(type, index, old_count == 0, slot.count == 0);
@@ -454,7 +406,6 @@ namespace
             clear_type_pages(type);
         }
 
-        store.prefabs.clear();
         store.pending.clear();
 
         for (std::vector<ArrayEvent>& lane : store.by_system)
@@ -498,62 +449,6 @@ namespace
         }
 
         return nullptr;
-    }
-
-    void erase_prefab_node(Store& store, std::uint32_t node)
-    {
-        std::vector<PrefabRec> kept;
-        kept.reserve(store.prefabs.size());
-
-        for (PrefabRec& rec : store.prefabs)
-        {
-            if (rec.node != node)
-            {
-                kept.push_back(std::move(rec));
-            }
-        }
-
-        store.prefabs = std::move(kept);
-    }
-
-    void erase_prefab_node_type(Store& store, std::uint32_t node, std::uint16_t type);
-
-    void insert_prefab(Store& store, PrefabRec rec)
-    {
-        erase_prefab_node_type(store, rec.node, rec.type);
-
-        std::size_t at = 0;
-
-        while (at < store.prefabs.size())
-        {
-            const PrefabRec& current = store.prefabs[at];
-
-            if (current.node > rec.node || (current.node == rec.node && current.type > rec.type))
-            {
-                break;
-            }
-
-            ++at;
-        }
-
-        store.prefabs.insert(store.prefabs.begin() + static_cast<std::ptrdiff_t>(at),
-                             std::move(rec));
-    }
-
-    void erase_prefab_node_type(Store& store, std::uint32_t node, std::uint16_t type)
-    {
-        std::vector<PrefabRec> kept;
-        kept.reserve(store.prefabs.size());
-
-        for (PrefabRec& rec : store.prefabs)
-        {
-            if (rec.node != node || rec.type != type)
-            {
-                kept.push_back(std::move(rec));
-            }
-        }
-
-        store.prefabs = std::move(kept);
     }
 } // namespace
 
@@ -646,18 +541,7 @@ namespace ecs
 
         for (std::size_t i = 0; i < store->types.size(); ++i)
         {
-            TypeRec& type = store->types[i];
-            type.id = static_cast<std::uint16_t>(i);
-
-            if (relation_mark_interested(type.key, false, true))
-            {
-                set_tracked(type.track_added);
-            }
-
-            if (relation_mark_interested(type.key, true, false))
-            {
-                set_tracked(type.track_changed);
-            }
+            store->types[i].id = static_cast<std::uint16_t>(i);
         }
 
         store->ids_assigned = true;
@@ -1124,11 +1008,6 @@ namespace ecs
             return EStatus::Ok;
         }
 
-        if (tracked(type->track_changed))
-        {
-            slot->changed = 1;
-        }
-
         array_emit(store,
                    static_cast<std::uint8_t>(EObserverKind::Modified),
                    type->event_key,
@@ -1143,199 +1022,6 @@ namespace ecs
         out = slot->data;
         count = slot->count;
         return EStatus::Ok;
-    }
-
-    void World::each_array_added_impl(const void* key, void* user, void (*fn)(void*, Entity))
-    {
-        each_array_mark_impl(key, user, fn, true);
-    }
-
-    void World::each_array_changed_impl(const void* key, void* user, void (*fn)(void*, Entity))
-    {
-        each_array_mark_impl(key, user, fn, false);
-    }
-
-    void World::each_array_mark_impl(const void* key,
-                                     void* user,
-                                     void (*fn)(void*, Entity),
-                                     bool added)
-    {
-        if (fn == nullptr || check_declared_access(key, false) != EStatus::Ok)
-        {
-            return;
-        }
-
-        Store* store = static_cast<Store*>(impl_->arrays_);
-
-        if (store == nullptr || !store->ids_assigned)
-        {
-            return;
-        }
-
-        TypeRec* type = find_type(*store, key);
-
-        if (type == nullptr)
-        {
-            return;
-        }
-
-        if (added)
-        {
-            set_tracked(type->track_added);
-        }
-        else
-        {
-            set_tracked(type->track_changed);
-        }
-
-        std::vector<Entity> found;
-
-        for (std::uint32_t page_index = 0; page_index < type->pages.size(); ++page_index)
-        {
-            const Page* page = type->pages[page_index].get();
-
-            if (page == nullptr)
-            {
-                continue;
-            }
-
-            for (std::uint32_t local = 0; local < kPageSlots; ++local)
-            {
-                const Slot& slot = page->slots[local];
-                const bool marked = added ? slot.added != 0 : slot.changed != 0;
-
-                if (!marked || slot.count == 0)
-                {
-                    continue;
-                }
-
-                const EntityIndex index = page_index * kPageSlots + local;
-
-                if (!impl_->pool_.slot_alive(index))
-                {
-                    continue;
-                }
-
-                found.push_back(Entity{index, impl_->pool_.generation_at(index)});
-            }
-        }
-
-        for (Entity entity : found)
-        {
-            fn(user, entity);
-        }
-    }
-
-    EStatus World::prefab_set_array_impl(const void* key,
-                                         PrefabId node,
-                                         const void* bytes,
-                                         std::uint32_t count)
-    {
-        if (detail::part_emit_lane() != nullptr)
-        {
-            note_status(EStatus::AccessConflict, "parallel_each");
-            return EStatus::AccessConflict;
-        }
-
-        if (foreign_running())
-        {
-            note_foreign_system();
-            return EStatus::AccessConflict;
-        }
-
-        if (!impl_->built_)
-        {
-            return EStatus::WorldNotBuilt;
-        }
-
-        if (impl_->prefabs_ == nullptr || !impl_->prefabs_->alive(node))
-        {
-            return EStatus::NotFound;
-        }
-
-        Store* store = static_cast<Store*>(impl_->arrays_);
-
-        if (store == nullptr || !store->ids_assigned)
-        {
-            return EStatus::InvalidComponent;
-        }
-
-        const TypeRec* type = find_type(*store, key);
-
-        if (type == nullptr)
-        {
-            return EStatus::InvalidComponent;
-        }
-
-        std::size_t bytes_needed = 0;
-
-        if (!bytes_fit(count, type->stride, bytes_needed))
-        {
-            return EStatus::CapacityExceeded;
-        }
-
-        if (count == 0)
-        {
-            erase_prefab_node_type(*store, node.index, type->id);
-            return EStatus::Ok;
-        }
-
-        if (bytes == nullptr)
-        {
-            return EStatus::InvalidComponent;
-        }
-
-        PrefabRec rec;
-        rec.node = node.index;
-        rec.type = type->id;
-        rec.count = count;
-        rec.bytes.resize(bytes_needed);
-        std::memcpy(rec.bytes.data(), bytes, bytes_needed);
-        insert_prefab(*store, std::move(rec));
-        return EStatus::Ok;
-    }
-
-    void World::arrays_copy_prefab(PrefabId node, Entity dest)
-    {
-        Store* store = static_cast<Store*>(impl_->arrays_);
-
-        if (store == nullptr || !impl_->pool_.alive(dest))
-        {
-            return;
-        }
-
-        for (const PrefabRec& rec : store->prefabs)
-        {
-            if (rec.node != node.index || rec.type >= store->types.size())
-            {
-                continue;
-            }
-
-            TypeRec& type = store->types[rec.type];
-            static_cast<void>(array_touch(store,
-                                          &type,
-                                          dest,
-                                          rec.count,
-                                          rec.bytes.empty() ? nullptr : rec.bytes.data(),
-                                          false));
-        }
-    }
-
-    void World::arrays_drop_prefab(PrefabId id)
-    {
-        Store* store = static_cast<Store*>(impl_->arrays_);
-
-        if (store == nullptr || impl_->prefabs_ == nullptr || !impl_->prefabs_->alive(id))
-        {
-            return;
-        }
-
-        const std::uint32_t count = impl_->prefabs_->node_count(id);
-
-        for (std::uint32_t i = 0; i < count; ++i)
-        {
-            erase_prefab_node(*store, impl_->prefabs_->node_at(id, i).index);
-        }
     }
 
     EStatus World::arrays_release_entity(Entity entity)
@@ -1606,40 +1292,11 @@ namespace ecs
         }
     }
 
-    void World::arrays_clear_marks()
-    {
-        Store* store = static_cast<Store*>(impl_->arrays_);
-
-        if (store == nullptr)
-        {
-            return;
-        }
-
-        for (TypeRec& type : store->types)
-        {
-            for (const std::unique_ptr<Page>& page : type.pages)
-            {
-                if (page == nullptr)
-                {
-                    continue;
-                }
-
-                for (Slot& slot : page->slots)
-                {
-                    slot.added = 0;
-                    slot.changed = 0;
-                }
-            }
-        }
-    }
-
     void World::export_saved_arrays(const Entity* filter,
                                     std::uint32_t filter_count,
-                                    std::vector<SavedArray>& entities,
-                                    std::vector<SavedArray>& prefabs) const
+                                    std::vector<SavedArray>& entities) const
     {
         entities.clear();
-        prefabs.clear();
         const Store* store = static_cast<const Store*>(impl_->arrays_);
 
         if (store == nullptr)
@@ -1715,25 +1372,6 @@ namespace ecs
                 }
             }
         }
-
-        for (const PrefabRec& rec : store->prefabs)
-        {
-            if (rec.type >= store->types.size() || rec.count == 0)
-            {
-                continue;
-            }
-
-            const TypeRec& type = store->types[rec.type];
-            SavedArray row;
-            row.name = type.name;
-            row.node = rec.node;
-            row.prefab = true;
-            row.count = rec.count;
-            row.stride = type.stride;
-            row.key = type.key;
-            row.bytes = rec.bytes;
-            prefabs.push_back(std::move(row));
-        }
     }
 
     EStatus World::import_entity_array(const char* name,
@@ -1771,56 +1409,6 @@ namespace ecs
         return array_touch(store, type, entity, count, size == 0 ? nullptr : bytes, false);
     }
 
-    EStatus World::import_prefab_array(std::uint32_t node,
-                                       const char* name,
-                                       std::uint32_t count,
-                                       const void* bytes,
-                                       std::uint32_t size)
-    {
-        Store* store = static_cast<Store*>(impl_->arrays_);
-
-        if (store == nullptr || name == nullptr || impl_->prefabs_ == nullptr ||
-            !impl_->prefabs_->node_index_alive(node))
-        {
-            return store == nullptr || name == nullptr ? EStatus::InvalidComponent
-                                                       : EStatus::CorruptData;
-        }
-
-        const TypeRec* type = find_type_name(*store, name);
-
-        if (type == nullptr)
-        {
-            return EStatus::InvalidComponent;
-        }
-
-        std::size_t needed = 0;
-
-        if (!bytes_fit(count, type->stride, needed) || needed != size)
-        {
-            return EStatus::CorruptData;
-        }
-
-        if (count == 0)
-        {
-            erase_prefab_node_type(*store, node, type->id);
-            return EStatus::Ok;
-        }
-
-        PrefabRec rec;
-        rec.node = node;
-        rec.type = type->id;
-        rec.count = count;
-        rec.bytes.resize(needed);
-
-        if (bytes != nullptr && needed != 0)
-        {
-            std::memcpy(rec.bytes.data(), bytes, needed);
-        }
-
-        insert_prefab(*store, std::move(rec));
-        return EStatus::Ok;
-    }
-
     void World::arrays_load_begin()
     {
         Store* store = static_cast<Store*>(impl_->arrays_);
@@ -1849,7 +1437,7 @@ namespace ecs
                 {
                     Slot& slot = page->slots[local];
 
-                    if (slot.count == 0 && slot.added == 0 && slot.changed == 0)
+                    if (slot.count == 0)
                     {
                         continue;
                     }
@@ -1858,8 +1446,6 @@ namespace ecs
                     copy.type = type_index;
                     copy.index = page_index * kPageSlots + local;
                     copy.count = slot.count;
-                    copy.added = slot.added;
-                    copy.changed = slot.changed;
 
                     if (slot.data != nullptr && slot.count != 0)
                     {
@@ -1874,7 +1460,6 @@ namespace ecs
             }
         }
 
-        image->prefabs = store->prefabs;
         image->pending = store->pending;
         store->undo = std::move(image);
         store->hold = true;
@@ -1915,15 +1500,8 @@ namespace ecs
                                               copy.bytes.empty() ? nullptr : copy.bytes.data(),
                                               false));
             }
-
-            if (Slot* slot = existing_slot(type, copy.index))
-            {
-                slot->added = copy.added;
-                slot->changed = copy.changed;
-            }
         }
 
-        store->prefabs = std::move(image->prefabs);
         store->pending = std::move(image->pending);
     }
 
