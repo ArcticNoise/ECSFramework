@@ -296,11 +296,32 @@ namespace ecs::detail
                                        std::uint32_t generation,
                                        std::uint32_t count,
                                        std::uint32_t extra,
-                                       Entity* out)
+                                       Entity* out,
+                                       const std::uint32_t* override_indices,
+                                       const std::uint32_t* override_generations,
+                                       const ComponentTypeId* override_types,
+                                       const void* const* override_bytes,
+                                       const std::uint32_t* override_sizes,
+                                       std::uint32_t override_count)
     {
         if (out == nullptr || count == 0)
         {
             return EStatus::InvalidEntity;
+        }
+
+        if (override_count != 0 &&
+            (override_indices == nullptr || override_generations == nullptr ||
+             override_types == nullptr || override_bytes == nullptr || override_sizes == nullptr))
+        {
+            return EStatus::InvalidEntity;
+        }
+
+        for (std::uint32_t slot = 0; slot < override_count; ++slot)
+        {
+            if (override_sizes[slot] != 0 && override_bytes[slot] == nullptr)
+            {
+                return EStatus::InvalidEntity;
+            }
         }
 
         const EntityIndex max_entities = world.config().max_entities;
@@ -341,6 +362,9 @@ namespace ecs::detail
         }
 
         pending_creates_ += extra;
+        // Records sit after the pending entities. remap_part_payload walks this
+        // 12-byte header and those entities, and that function is compiled into
+        // the parallel translation unit.
         struct Header
         {
             std::uint32_t index = 0;
@@ -353,6 +377,23 @@ namespace ecs::detail
         append_raw(blob,
                    pendings.data(),
                    static_cast<std::uint32_t>(pendings.size() * sizeof(Entity)));
+        append_raw(blob, &override_count, static_cast<std::uint32_t>(sizeof(override_count)));
+
+        for (std::uint32_t slot = 0; slot < override_count; ++slot)
+        {
+            InstantiateOverrideRecord record{};
+            record.node_index = override_indices[slot];
+            record.node_generation = override_generations[slot];
+            record.type = override_types[slot];
+            record.size = override_sizes[slot];
+            append_raw(blob, &record, static_cast<std::uint32_t>(sizeof(record)));
+
+            if (record.size != 0)
+            {
+                append_raw(blob, override_bytes[slot], record.size);
+            }
+        }
+
         Command cmd;
         cmd.kind = EKind::Instantiate;
         cmd.entity = pendings.front();
@@ -573,6 +614,90 @@ namespace ecs::detail
 
         const auto* bytes = static_cast<const std::byte*>(data);
         blob.insert(blob.end(), bytes, bytes + size);
+    }
+
+    bool CommandBuffer::decode_instantiate(const Command& cmd, InstantiateArgs& out) const
+    {
+        out = {};
+        struct Header
+        {
+            std::uint32_t index = 0;
+            std::uint32_t generation = 0;
+            std::uint32_t count = 0;
+        };
+        static_assert(sizeof(Header) == 12);
+        static_assert(sizeof(InstantiateOverrideRecord) == 16);
+        Header header{};
+        const void* raw = payload(cmd);
+
+        if (!read_raw(raw, cmd.size, 0, &header, sizeof(Header)) || header.count == 0 ||
+            !read_entities(raw,
+                           cmd.size,
+                           static_cast<std::uint32_t>(sizeof(Header)),
+                           header.count,
+                           out.pendings))
+        {
+            return false;
+        }
+
+        const std::uint32_t entity_bytes =
+            header.count * static_cast<std::uint32_t>(sizeof(Entity));
+
+        if (entity_bytes / static_cast<std::uint32_t>(sizeof(Entity)) != header.count)
+        {
+            return false;
+        }
+
+        std::uint32_t offset = static_cast<std::uint32_t>(sizeof(Header)) + entity_bytes;
+        std::uint32_t override_count = 0;
+
+        if (offset > cmd.size ||
+            !read_raw(raw, cmd.size, offset, &override_count, sizeof(override_count)))
+        {
+            return false;
+        }
+
+        offset += static_cast<std::uint32_t>(sizeof(override_count));
+
+        if (override_count > (cmd.size - offset) / sizeof(InstantiateOverrideRecord))
+        {
+            return false;
+        }
+
+        out.index = header.index;
+        out.generation = header.generation;
+        out.node_indices.resize(override_count);
+        out.node_generations.resize(override_count);
+        out.types.resize(override_count);
+        out.bytes.resize(override_count);
+        out.sizes.resize(override_count);
+        const auto* base = static_cast<const std::byte*>(raw);
+
+        for (std::uint32_t slot = 0; slot < override_count; ++slot)
+        {
+            InstantiateOverrideRecord record{};
+
+            if (!read_raw(raw, cmd.size, offset, &record, sizeof(record)))
+            {
+                return false;
+            }
+
+            offset += static_cast<std::uint32_t>(sizeof(record));
+
+            if (record.type > 0xffffu || record.size > cmd.size - offset)
+            {
+                return false;
+            }
+
+            out.node_indices[slot] = record.node_index;
+            out.node_generations[slot] = record.node_generation;
+            out.types[slot] = static_cast<ComponentTypeId>(record.type);
+            out.sizes[slot] = record.size;
+            out.bytes[slot] = record.size == 0 ? nullptr : base + offset;
+            offset += record.size;
+        }
+
+        return offset == cmd.size;
     }
 
     bool CommandBuffer::read_raw(const void* payload,

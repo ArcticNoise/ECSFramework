@@ -60,7 +60,13 @@ namespace ecs
                                 std::uint32_t generation,
                                 std::uint32_t count,
                                 std::uint32_t extra,
-                                Entity* out);
+                                Entity* out,
+                                const std::uint32_t* override_indices = nullptr,
+                                const std::uint32_t* override_generations = nullptr,
+                                const ComponentTypeId* override_types = nullptr,
+                                const void* const* override_bytes = nullptr,
+                                const std::uint32_t* override_sizes = nullptr,
+                                std::uint32_t override_count = 0);
             void set_pending_origin(SystemId origin);
 
             template <typename Sink>
@@ -323,29 +329,29 @@ namespace ecs
                     }
                     case EKind::Instantiate:
                     {
-                        struct Header
-                        {
-                            std::uint32_t index = 0;
-                            std::uint32_t generation = 0;
-                            std::uint32_t count = 0;
-                        };
-                        Header header{};
-                        std::vector<Entity> pendings;
-                        const void* bytes = payload(cmd);
+                        InstantiateArgs args;
 
-                        if (!read_raw(bytes, cmd.size, 0, &header, sizeof(Header)) ||
-                            header.count == 0 ||
-                            !read_entities(bytes, cmd.size, sizeof(Header), header.count, pendings))
+                        if (!decode_instantiate(cmd, args))
                         {
                             s = EStatus::CorruptData;
                             break;
                         }
 
-                        for (Entity pending : pendings)
+                        const auto overrides = static_cast<std::uint32_t>(args.node_indices.size());
+
+                        for (Entity pending : args.pendings)
                         {
                             Entity real{};
-                            const EStatus step =
-                                sink.instantiate_prefab(header.index, header.generation, real);
+                            const EStatus step = sink.instantiate_prefab(
+                                args.index,
+                                args.generation,
+                                real,
+                                overrides == 0 ? nullptr : args.node_indices.data(),
+                                overrides == 0 ? nullptr : args.node_generations.data(),
+                                overrides == 0 ? nullptr : args.types.data(),
+                                overrides == 0 ? nullptr : args.bytes.data(),
+                                overrides == 0 ? nullptr : args.sizes.data(),
+                                overrides);
 
                             if (step != EStatus::Ok || real.is_null())
                             {
@@ -418,6 +424,27 @@ namespace ecs
                 std::uint32_t data_offset = 0;
             };
 
+            struct InstantiateOverrideRecord
+            {
+                std::uint32_t node_index = 0;
+                std::uint32_t node_generation = 0;
+                std::uint32_t type = 0;
+                std::uint32_t size = 0;
+            };
+
+            struct InstantiateArgs
+            {
+                std::uint32_t index = 0;
+                std::uint32_t generation = 0;
+                std::vector<Entity> pendings;
+                std::vector<std::uint32_t> node_indices;
+                std::vector<std::uint32_t> node_generations;
+                std::vector<ComponentTypeId> types;
+                std::vector<const void*> bytes;
+                std::vector<std::uint32_t> sizes;
+            };
+
+            [[nodiscard]] bool decode_instantiate(const Command& cmd, InstantiateArgs& out) const;
             std::uint32_t append_bytes(const void* bytes, std::uint32_t size);
             [[nodiscard]] const void* payload(const Command& cmd) const;
             static void append_raw(std::vector<std::byte>& blob,

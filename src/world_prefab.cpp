@@ -3,7 +3,63 @@
 
 #include <ecs/CommandSink.hpp>
 
+#include <algorithm>
+#include <cstring>
 #include <vector>
+
+namespace ecs::detail
+{
+    static void merge_prefab_overrides(std::vector<PrefabStore::ComponentBlob>& components,
+                                       PrefabId node,
+                                       const std::uint32_t* node_indices,
+                                       const std::uint32_t* node_generations,
+                                       const ComponentTypeId* types,
+                                       const void* const* bytes,
+                                       const std::uint32_t* sizes,
+                                       std::uint32_t override_count)
+    {
+        for (std::uint32_t index = 0; index < override_count; ++index)
+        {
+            if (node_indices[index] != node.index || node_generations[index] != node.generation)
+            {
+                continue;
+            }
+
+            PrefabStore::ComponentBlob* slot = nullptr;
+
+            for (PrefabStore::ComponentBlob& blob : components)
+            {
+                if (blob.type == types[index])
+                {
+                    slot = &blob;
+                    break;
+                }
+            }
+
+            if (slot == nullptr)
+            {
+                components.emplace_back();
+                components.back().type = types[index];
+                slot = &components.back();
+            }
+
+            slot->bytes.assign(sizes[index], std::byte{0});
+
+            if (sizes[index] != 0)
+            {
+                std::memcpy(slot->bytes.data(), bytes[index], sizes[index]);
+            }
+        }
+
+        std::sort(
+            components.begin(),
+            components.end(),
+            [](const PrefabStore::ComponentBlob& left, const PrefabStore::ComponentBlob& right)
+            {
+                return left.type < right.type;
+            });
+    }
+} // namespace ecs::detail
 
 namespace ecs
 {
@@ -30,6 +86,64 @@ namespace ecs
         }
 
         return created;
+    }
+
+    Result<PrefabId> World::derive_prefab(PrefabId base)
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return Result<PrefabId>::err(EStatus::AccessConflict, "cross-world");
+        }
+
+        if (impl_->prefabs_ == nullptr)
+        {
+            return Result<PrefabId>::err(EStatus::NotFound, "NotFound");
+        }
+
+        PrefabId created{};
+        const EStatus status = impl_->prefabs_->copy_graph(base, created);
+
+        if (status != EStatus::Ok)
+        {
+            const char* message = "NotFound";
+
+            if (status == EStatus::CapacityExceeded)
+            {
+                message = "CapacityExceeded";
+            }
+            else if (status == EStatus::Internal)
+            {
+                message = "Internal";
+            }
+
+            return Result<PrefabId>::err(status, message);
+        }
+
+        return Result<PrefabId>::ok(created);
+    }
+
+    Result<PrefabId> World::prefab_node(PrefabId member, std::uint32_t ordinal) const
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return Result<PrefabId>::err(EStatus::AccessConflict, "cross-world");
+        }
+
+        if (impl_->prefabs_ == nullptr)
+        {
+            return Result<PrefabId>::err(EStatus::NotFound, "NotFound");
+        }
+
+        const PrefabId node = impl_->prefabs_->node_at(member, ordinal);
+
+        if (!impl_->prefabs_->alive(node))
+        {
+            return Result<PrefabId>::err(EStatus::NotFound, "NotFound");
+        }
+
+        return Result<PrefabId>::ok(node);
     }
 
     Result<PrefabId> World::prefab_add_node(PrefabId member)
@@ -156,7 +270,93 @@ namespace ecs
                                              impl_->relations_->exclusive_at(relation));
     }
 
-    Entity World::instantiate_now(PrefabId id, EStatus& status)
+    const char* World::instantiate_override_message(EStatus status)
+    {
+        switch (status)
+        {
+        case EStatus::NotFound:
+            return "NotFound";
+        case EStatus::InvalidComponent:
+            return "InvalidComponent";
+        case EStatus::IsSingleton:
+            return "IsSingleton";
+        case EStatus::CapacityExceeded:
+            return "CapacityExceeded";
+        case EStatus::WorldNotBuilt:
+            return "WorldNotBuilt";
+        case EStatus::InvalidEntity:
+            return "InvalidEntity";
+        default:
+            return "InvalidComponent";
+        }
+    }
+
+    EStatus World::check_instantiate_overrides(PrefabId id,
+                                               const std::uint32_t* node_indices,
+                                               const std::uint32_t* node_generations,
+                                               const ComponentTypeId* types,
+                                               const void* const* bytes,
+                                               const std::uint32_t* sizes,
+                                               std::uint32_t override_count) const
+    {
+        if (override_count == 0)
+        {
+            return EStatus::Ok;
+        }
+
+        if (node_indices == nullptr || node_generations == nullptr || types == nullptr ||
+            sizes == nullptr || bytes == nullptr || impl_->prefabs_ == nullptr)
+        {
+            return EStatus::InvalidComponent;
+        }
+
+        const std::uint32_t graph = impl_->prefabs_->graph_of(id);
+
+        if (graph == 0)
+        {
+            return EStatus::NotFound;
+        }
+
+        for (std::uint32_t index = 0; index < override_count; ++index)
+        {
+            const PrefabId node{node_indices[index], node_generations[index]};
+
+            if (!impl_->prefabs_->alive(node) || impl_->prefabs_->graph_of(node) != graph)
+            {
+                return EStatus::NotFound;
+            }
+
+            EStatus valid = EStatus::Ok;
+
+            if (!impl_->validate_regular_id(types[index], valid))
+            {
+                return valid;
+            }
+
+            const auto info = impl_->components_.type_at(types[index]);
+
+            if (sizes[index] != info.size)
+            {
+                return EStatus::InvalidComponent;
+            }
+
+            if (sizes[index] != 0 && bytes[index] == nullptr)
+            {
+                return EStatus::InvalidComponent;
+            }
+        }
+
+        return EStatus::Ok;
+    }
+
+    Entity World::instantiate_now(PrefabId id,
+                                  EStatus& status,
+                                  const std::uint32_t* node_indices,
+                                  const std::uint32_t* node_generations,
+                                  const ComponentTypeId* types,
+                                  const void* const* bytes,
+                                  const std::uint32_t* sizes,
+                                  std::uint32_t override_count)
     {
         status = EStatus::Ok;
 
@@ -164,6 +364,22 @@ namespace ecs
         {
             status = EStatus::NotFound;
             return kNullEntity;
+        }
+
+        if (override_count != 0)
+        {
+            status = check_instantiate_overrides(id,
+                                                 node_indices,
+                                                 node_generations,
+                                                 types,
+                                                 bytes,
+                                                 sizes,
+                                                 override_count);
+
+            if (status != EStatus::Ok)
+            {
+                return kNullEntity;
+            }
         }
 
         const std::uint32_t count = impl_->prefabs_->node_count(id);
@@ -197,6 +413,18 @@ namespace ecs
             const PrefabId node = impl_->prefabs_->node_at(id, i);
             std::vector<detail::PrefabStore::ComponentBlob> components;
             impl_->prefabs_->components_of(node, components);
+
+            if (override_count != 0)
+            {
+                detail::merge_prefab_overrides(components,
+                                               node,
+                                               node_indices,
+                                               node_generations,
+                                               types,
+                                               bytes,
+                                               sizes,
+                                               override_count);
+            }
 
             for (const detail::PrefabStore::ComponentBlob& blob : components)
             {
@@ -245,6 +473,138 @@ namespace ecs
         }
 
         return created[impl_->prefabs_->ordinal_of(id)];
+    }
+
+    EStatus World::instantiate_with_overrides(PrefabId id,
+                                              std::uint32_t copies,
+                                              Entity* out,
+                                              const PrefabId* nodes,
+                                              const void* const* type_keys,
+                                              const void* const* bytes,
+                                              const std::uint32_t* sizes,
+                                              std::uint32_t override_count)
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
+        if (copies == 0)
+        {
+            return EStatus::Ok;
+        }
+
+        if (out == nullptr)
+        {
+            return EStatus::InvalidEntity;
+        }
+
+        if (!impl_->built_)
+        {
+            return EStatus::WorldNotBuilt;
+        }
+
+        if (impl_->prefabs_ == nullptr || !impl_->prefabs_->alive(id))
+        {
+            return EStatus::NotFound;
+        }
+
+        if (override_count == 0 || nodes == nullptr || type_keys == nullptr || sizes == nullptr)
+        {
+            return EStatus::InvalidComponent;
+        }
+
+        std::vector<std::uint32_t> indices(override_count);
+        std::vector<std::uint32_t> generations(override_count);
+        std::vector<ComponentTypeId> resolved(override_count);
+        std::vector<const void*> ptrs(override_count);
+        std::vector<std::uint32_t> stored(override_count);
+
+        for (std::uint32_t index = 0; index < override_count; ++index)
+        {
+            if (!impl_->prefabs_->alive(nodes[index]))
+            {
+                return EStatus::NotFound;
+            }
+
+            ComponentTypeId type = 0;
+            EStatus resolved_status = EStatus::Ok;
+
+            if (!impl_->resolve_regular(type_keys[index], type, resolved_status))
+            {
+                return resolved_status;
+            }
+
+            const auto info = impl_->components_.type_at(type);
+
+            if (sizes[index] != info.size)
+            {
+                return EStatus::InvalidComponent;
+            }
+
+            if (info.size != 0 && (bytes == nullptr || bytes[index] == nullptr))
+            {
+                return EStatus::InvalidComponent;
+            }
+
+            indices[index] = nodes[index].index;
+            generations[index] = nodes[index].generation;
+            resolved[index] = type;
+            stored[index] = info.size;
+            ptrs[index] = info.size == 0 ? nullptr : bytes[index];
+        }
+
+        const EStatus checked = check_instantiate_overrides(id,
+                                                            indices.data(),
+                                                            generations.data(),
+                                                            resolved.data(),
+                                                            ptrs.data(),
+                                                            stored.data(),
+                                                            override_count);
+
+        if (checked != EStatus::Ok)
+        {
+            return checked;
+        }
+
+        if (Commands* buf = impl_->active_commands(impl_->current_commands_))
+        {
+            const std::uint32_t node_count = impl_->prefabs_->node_count(id);
+            const std::uint32_t extra = node_count > 1 ? (node_count - 1) * copies : 0;
+            return buf->instantiate(*this,
+                                    id.index,
+                                    id.generation,
+                                    copies,
+                                    extra,
+                                    out,
+                                    indices.data(),
+                                    generations.data(),
+                                    resolved.data(),
+                                    ptrs.data(),
+                                    stored.data(),
+                                    override_count);
+        }
+
+        for (std::uint32_t copy = 0; copy < copies; ++copy)
+        {
+            EStatus status = EStatus::Ok;
+            out[copy] = instantiate_now(id,
+                                        status,
+                                        indices.data(),
+                                        generations.data(),
+                                        resolved.data(),
+                                        ptrs.data(),
+                                        stored.data(),
+                                        override_count);
+
+            if (status != EStatus::Ok)
+            {
+                return status;
+            }
+        }
+
+        return EStatus::Ok;
     }
 
     Entity World::instantiate(PrefabId id)
@@ -346,10 +706,23 @@ namespace ecs
 
     EStatus World::CommandSink::instantiate_prefab(std::uint32_t index,
                                                    std::uint32_t generation,
-                                                   Entity& out)
+                                                   Entity& out,
+                                                   const std::uint32_t* node_indices,
+                                                   const std::uint32_t* node_generations,
+                                                   const ComponentTypeId* types,
+                                                   const void* const* bytes,
+                                                   const std::uint32_t* sizes,
+                                                   std::uint32_t override_count)
     {
         EStatus status = EStatus::Ok;
-        out = world_->instantiate_now(PrefabId{index, generation}, status);
+        out = world_->instantiate_now(PrefabId{index, generation},
+                                      status,
+                                      node_indices,
+                                      node_generations,
+                                      types,
+                                      bytes,
+                                      sizes,
+                                      override_count);
         return status;
     }
 } // namespace ecs

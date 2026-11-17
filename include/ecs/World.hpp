@@ -26,6 +26,7 @@
 #include <ecs/OnRelationRemoved.hpp>
 #include <ecs/OnRemoved.hpp>
 #include <ecs/PrefabId.hpp>
+#include <ecs/PrefabOverride.hpp>
 #include <ecs/Query.hpp>
 #include <ecs/QueryTerm.hpp>
 #include <ecs/RelationQuery.hpp>
@@ -229,6 +230,8 @@ namespace ecs
         EStatus load(std::span<const std::byte> bytes, ELoadMode mode = ELoadMode::RestoreIds);
 
         [[nodiscard]] PrefabId create_prefab();
+        [[nodiscard]] Result<PrefabId> derive_prefab(PrefabId base);
+        [[nodiscard]] Result<PrefabId> prefab_node(PrefabId member, std::uint32_t ordinal) const;
         [[nodiscard]] Result<PrefabId> prefab_add_node(PrefabId member);
         EStatus destroy_prefab(PrefabId id);
 
@@ -252,6 +255,56 @@ namespace ecs
 
         [[nodiscard]] Entity instantiate(PrefabId id);
         EStatus instantiate_n(PrefabId id, std::uint32_t count, Entity* out);
+
+        template <typename T, typename... Rest>
+        [[nodiscard]] Entity instantiate(PrefabId id,
+                                         const PrefabOverride<T>& first,
+                                         const PrefabOverride<Rest>&... rest)
+        {
+            static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>);
+            static_assert((std::is_trivially_copyable_v<Rest> && ...));
+            static_assert((std::is_trivially_destructible_v<Rest> && ...));
+            constexpr std::uint32_t count = 1u + static_cast<std::uint32_t>(sizeof...(Rest));
+            const PrefabId nodes[] = {first.node, rest.node...};
+            const void* keys[] = {component_type_key<T>(), component_type_key<Rest>()...};
+            const void* bytes[] = {&first.value, &rest.value...};
+            const std::uint32_t sizes[] = {component_stored_size<T>(),
+                                           component_stored_size<Rest>()...};
+            Entity entity = kNullEntity;
+            const EStatus status =
+                instantiate_with_overrides(id, 1, &entity, nodes, keys, bytes, sizes, count);
+
+            if (status != EStatus::Ok)
+            {
+                if (status != EStatus::AccessConflict)
+                {
+                    note_status(status, instantiate_override_message(status));
+                }
+
+                return kNullEntity;
+            }
+
+            return entity;
+        }
+
+        template <typename T, typename... Rest>
+        EStatus instantiate_n(PrefabId id,
+                              std::uint32_t count,
+                              Entity* out,
+                              const PrefabOverride<T>& first,
+                              const PrefabOverride<Rest>&... rest)
+        {
+            static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>);
+            static_assert((std::is_trivially_copyable_v<Rest> && ...));
+            static_assert((std::is_trivially_destructible_v<Rest> && ...));
+            constexpr std::uint32_t overrides = 1u + static_cast<std::uint32_t>(sizeof...(Rest));
+            const PrefabId nodes[] = {first.node, rest.node...};
+            const void* keys[] = {component_type_key<T>(), component_type_key<Rest>()...};
+            const void* bytes[] = {&first.value, &rest.value...};
+            const std::uint32_t sizes[] = {component_stored_size<T>(),
+                                           component_stored_size<Rest>()...};
+            return instantiate_with_overrides(id, count, out, nodes, keys, bytes, sizes, overrides);
+        }
 
         template <typename T>
         EStatus add(Entity entity, const T& value = {})
@@ -1347,7 +1400,7 @@ namespace ecs
         }
 
         template <typename T>
-        static std::uint32_t entity_member_offset(Entity T::* member)
+        static std::uint32_t entity_member_offset(Entity T::*member)
         {
             static_assert(std::is_standard_layout_v<T>);
             alignas(T) unsigned char storage[sizeof(T)]{};
@@ -1492,7 +1545,30 @@ namespace ecs
                                 std::uint32_t size);
         EStatus prefab_remove_impl(PrefabId id, const void* type_key);
         EStatus prefab_relate_impl(PrefabId source, PrefabId target, const void* type_key);
-        Entity instantiate_now(PrefabId id, EStatus& status);
+        Entity instantiate_now(PrefabId id,
+                               EStatus& status,
+                               const std::uint32_t* node_indices = nullptr,
+                               const std::uint32_t* node_generations = nullptr,
+                               const ComponentTypeId* types = nullptr,
+                               const void* const* bytes = nullptr,
+                               const std::uint32_t* sizes = nullptr,
+                               std::uint32_t override_count = 0);
+        EStatus instantiate_with_overrides(PrefabId id,
+                                           std::uint32_t copies,
+                                           Entity* out,
+                                           const PrefabId* nodes,
+                                           const void* const* type_keys,
+                                           const void* const* bytes,
+                                           const std::uint32_t* sizes,
+                                           std::uint32_t override_count);
+        [[nodiscard]] EStatus check_instantiate_overrides(PrefabId id,
+                                                          const std::uint32_t* node_indices,
+                                                          const std::uint32_t* node_generations,
+                                                          const ComponentTypeId* types,
+                                                          const void* const* bytes,
+                                                          const std::uint32_t* sizes,
+                                                          std::uint32_t override_count) const;
+        [[nodiscard]] static const char* instantiate_override_message(EStatus status);
         Entity clone_now(Entity source, EStatus& status);
         EStatus create_n_impl(std::uint32_t count,
                               Entity* out,
@@ -3510,6 +3586,29 @@ namespace ecs
         }
 
         return world_->instantiate_n(id, count, out);
+    }
+
+    template <typename T, typename... Rest>
+    Entity SystemContext::instantiate(PrefabId id,
+                                      const PrefabOverride<T>& first,
+                                      const PrefabOverride<Rest>&... rest)
+    {
+        return world_ != nullptr ? world_->instantiate(id, first, rest...) : kNullEntity;
+    }
+
+    template <typename T, typename... Rest>
+    EStatus SystemContext::instantiate_n(PrefabId id,
+                                         std::uint32_t count,
+                                         Entity* out,
+                                         const PrefabOverride<T>& first,
+                                         const PrefabOverride<Rest>&... rest)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->instantiate_n(id, count, out, first, rest...);
     }
 
     inline Entity SystemContext::clone(Entity source)

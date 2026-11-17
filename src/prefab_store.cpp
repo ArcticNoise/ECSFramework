@@ -110,6 +110,122 @@ namespace ecs::detail
         return EStatus::Ok;
     }
 
+    bool PrefabStore::can_copy(std::uint32_t node_count) const
+    {
+        if (node_count == 0 || graphs_.empty())
+        {
+            return false;
+        }
+
+        if (free_graphs_.empty() && graphs_.size() >= kMaxPrefabIndex)
+        {
+            return false;
+        }
+
+        if (static_cast<std::size_t>(node_count) <= free_nodes_.size())
+        {
+            return true;
+        }
+
+        const std::size_t need = static_cast<std::size_t>(node_count) - free_nodes_.size();
+
+        if (nodes_.size() >= kMaxPrefabIndex)
+        {
+            return false;
+        }
+
+        return need <= static_cast<std::size_t>(kMaxPrefabIndex) - nodes_.size();
+    }
+
+    EStatus PrefabStore::copy_graph(PrefabId source, PrefabId& out)
+    {
+        out = {};
+        const Node* existing = node_get(source);
+
+        if (existing == nullptr || existing->graph >= graphs_.size() ||
+            !graphs_[existing->graph].alive)
+        {
+            return EStatus::NotFound;
+        }
+
+        // Snapshot first: later inserts can reallocate graphs_ and nodes_.
+        const std::vector<std::uint32_t> source_nodes = graphs_[existing->graph].nodes;
+        const auto count = static_cast<std::uint32_t>(source_nodes.size());
+
+        if (count == 0)
+        {
+            return EStatus::NotFound;
+        }
+
+        if (!can_copy(count))
+        {
+            return EStatus::CapacityExceeded;
+        }
+
+        PrefabId root{};
+        EStatus status = create_graph(root);
+
+        if (status != EStatus::Ok)
+        {
+            return status;
+        }
+
+        std::vector<std::uint32_t> copied;
+        copied.reserve(count);
+        copied.push_back(root.index);
+
+        for (std::uint32_t i = 1; i < count; ++i)
+        {
+            PrefabId child{};
+            status = add_node(root, child);
+
+            if (status != EStatus::Ok)
+            {
+                static_cast<void>(destroy_graph(root));
+                return status;
+            }
+
+            copied.push_back(child.index);
+        }
+
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const std::vector<ComponentBlob> components = nodes_[source_nodes[i]].components;
+            const std::vector<RelationLink> relations = nodes_[source_nodes[i]].relations;
+            Node& to = nodes_[copied[i]];
+            to.components = components;
+            to.relations.clear();
+            to.relations.reserve(relations.size());
+
+            for (const RelationLink& link : relations)
+            {
+                std::uint32_t ordinal = count;
+
+                for (std::uint32_t j = 0; j < count; ++j)
+                {
+                    if (source_nodes[j] == link.target)
+                    {
+                        ordinal = j;
+                        break;
+                    }
+                }
+
+                if (ordinal == count)
+                {
+                    static_cast<void>(destroy_graph(root));
+                    return EStatus::Internal;
+                }
+
+                RelationLink stored = link;
+                stored.target = copied[ordinal];
+                to.relations.push_back(stored);
+            }
+        }
+
+        out = root;
+        return EStatus::Ok;
+    }
+
     EStatus PrefabStore::add_node(PrefabId member, PrefabId& out)
     {
         const Node* existing = node_get(member);
