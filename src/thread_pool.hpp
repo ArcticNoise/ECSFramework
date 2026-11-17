@@ -26,6 +26,16 @@ namespace ecs::detail
 
         void run(Task* tasks, std::size_t count);
 
+        [[nodiscard]] std::uint32_t worker_count() const
+        {
+            return static_cast<std::uint32_t>(workers_.size());
+        }
+
+        [[nodiscard]] bool busy() const
+        {
+            return remaining_.load(std::memory_order_acquire) != 0;
+        }
+
     private:
         void worker_loop();
 

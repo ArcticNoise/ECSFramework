@@ -1,4 +1,24 @@
+#include "part_emit.hpp"
 #include "world_impl.hpp"
+
+namespace ecs::detail
+{
+    PartEmitLane*& part_emit_slot()
+    {
+        thread_local PartEmitLane* lane = nullptr;
+        return lane;
+    }
+
+    void set_part_emit_lane(PartEmitLane* lane)
+    {
+        part_emit_slot() = lane;
+    }
+
+    PartEmitLane* part_emit_lane()
+    {
+        return part_emit_slot();
+    }
+} // namespace ecs::detail
 
 namespace ecs
 {
@@ -61,6 +81,20 @@ namespace ecs
         if (impl_->messages_->size_at(id) != size)
         {
             return EStatus::InvalidComponent;
+        }
+
+        if (detail::PartEmitLane* lane = detail::part_emit_lane())
+        {
+            lane->ids.push_back(id);
+            lane->sizes.push_back(size);
+
+            if (size > 0 && bytes != nullptr)
+            {
+                const auto* src = static_cast<const std::byte*>(bytes);
+                lane->bytes.insert(lane->bytes.end(), src, src + size);
+            }
+
+            return EStatus::Ok;
         }
 
         Impl::ThreadFrame* frame = impl_->thread_frame();
