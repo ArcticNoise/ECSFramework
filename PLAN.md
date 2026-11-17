@@ -1373,9 +1373,9 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ### Task 31: Relation query terms
 
-**Files:** `include/ecs/RelationTo.hpp`, `include/ecs/RelationAny.hpp`, `include/ecs/RelationQuery.hpp`, `include/ecs/QueryTerm.hpp`, `include/ecs/World.hpp`, `include/ecs/ecs.hpp`, `src/world_relation_query.cpp`, `src/world_impl.hpp`, `tests/test_relation_query.cpp`, `bench/main.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
+**Files:** `include/ecs/RelationTo.hpp`, `include/ecs/RelationAny.hpp`, `include/ecs/RelationQuery.hpp`, `include/ecs/QueryTerm.hpp`, `include/ecs/World.hpp`, `include/ecs/ecs.hpp`, `src/world_relation_query.cpp`, `src/relation_store.cpp`, `tests/test_relation_query.cpp`, `bench/main.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
 
-**Contract:** `docs/design.md` Queries. `RelationTo<R>(target)` walks sources of R in `each_relation_to` order and can pass the payload. `RelationAny<R>` visits each source once. The terms compose with component reads and writes, `Exclude`, `Optional`, `Or`, and `Changed` / `Added`. The cache key stores the relation id and kind after the `Or` ids. The scheduler access is the same relation read or write as `Reads` / `Writes`. Worlds that never name the term allocate nothing extra per entity.
+**Contract:** `docs/design.md` Queries. `RelationTo<R>(target)` walks sources of R in `each_relation_to` order and can pass the payload. `RelationAny<R>` visits each source once. The terms compose with component reads and writes, `Exclude`, `Optional`, `Or`, and `Changed` / `Added`. The relation is not part of the cache key. The scheduler access is the same relation read or write as `Reads` / `Writes`. Worlds that never name the term allocate nothing extra per entity.
 
 - [x] Failing tests, then implementation, then green.
 

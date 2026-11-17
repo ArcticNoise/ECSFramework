@@ -346,7 +346,6 @@ namespace ecs
             std::vector<ComponentTypeId> excludes;
             Commands commands;
             std::vector<ModifiedMark> modified;
-            std::vector<RelationEvent> relation_events;
             std::vector<ObserverId> pending_removes;
             std::vector<std::pair<const void*, bool>> pending_enables;
             std::vector<ComponentTypeId> pending_track_changed;
@@ -354,6 +353,7 @@ namespace ecs
             EStatus access_status = EStatus::Ok;
             std::string access_error;
             bool enabled = true;
+            std::vector<RelationEvent> relation_events;
         };
 
         struct SystemJob
@@ -364,7 +364,6 @@ namespace ecs
             void* instance = nullptr;
             Commands* commands = nullptr;
             std::vector<ModifiedMark>* modified = nullptr;
-            std::vector<RelationEvent>* relation_events = nullptr;
             const ComponentTypeId* excludes = nullptr;
             std::size_t exclude_count = 0;
             const char* system_name = nullptr;
@@ -379,6 +378,7 @@ namespace ecs
             std::vector<ComponentTypeId>* pending_track_changed = nullptr;
             std::vector<ComponentTypeId>* pending_track_added = nullptr;
             float dt = 0.f;
+            std::vector<RelationEvent>* relation_events = nullptr;
         };
 
         struct ThreadFrame
@@ -386,7 +386,6 @@ namespace ecs
             std::size_t system_index = 0;
             Commands* commands = nullptr;
             std::vector<ModifiedMark>* modified = nullptr;
-            std::vector<RelationEvent>* relation_events = nullptr;
             const ComponentTypeId* excludes = nullptr;
             std::size_t exclude_count = 0;
             const void* const* write_keys = nullptr;
@@ -401,6 +400,7 @@ namespace ecs
             std::vector<ComponentTypeId>* pending_track_changed = nullptr;
             std::vector<ComponentTypeId>* pending_track_added = nullptr;
             bool enforce_access = false;
+            std::vector<RelationEvent>* relation_events = nullptr;
         };
 
         struct ThreadSlot
