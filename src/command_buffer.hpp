@@ -55,6 +55,7 @@ namespace ecs
             void remove_relation(Entity source, Entity target, ComponentTypeId relation);
             void set_enabled(Entity entity, bool enabled);
             void array_resize(Entity entity, std::uint16_t array_id, std::uint32_t count);
+            void set_name(Entity entity, const void* bytes, std::uint32_t size);
             EStatus instantiate(World& world,
                                 std::uint32_t index,
                                 std::uint32_t generation,
@@ -378,6 +379,11 @@ namespace ecs
 
                         break;
                     }
+                    case EKind::SetName:
+                        s = sink.set_name(remap(cmd.entity),
+                                          cmd.size == 0 ? nullptr : payload(cmd),
+                                          cmd.size);
+                        break;
                     }
 
                     statuses_[i] = s;
@@ -425,6 +431,7 @@ namespace ecs
                 CreateN,
                 SetEnabled,
                 ArrayResize,
+                SetName,
             };
 
             struct Command

@@ -169,6 +169,11 @@ namespace ecs
                 arrays_release_world();
             }
 
+            if (impl_ != nullptr && impl_->names_ != nullptr)
+            {
+                names_free();
+            }
+
             impl_ = std::move(other.impl_);
         }
 
@@ -180,6 +185,11 @@ namespace ecs
         if (impl_ != nullptr && impl_->arrays_ != nullptr)
         {
             arrays_release_world();
+        }
+
+        if (impl_ != nullptr && impl_->names_ != nullptr)
+        {
+            names_free();
         }
     }
 
