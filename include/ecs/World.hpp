@@ -1424,6 +1424,7 @@ namespace ecs
         void assign_array_ids();
         [[nodiscard]] bool array_id_of(const void* key, std::uint16_t& id) const;
         [[nodiscard]] const char* array_name_for(const void* key) const;
+        [[nodiscard]] EStatus check_array_access(const void* key, bool write) const;
         void arrays_release_world() noexcept;
         void array_observer_added(EObserverKind kind, std::uint32_t slot);
         [[nodiscard]] bool array_observer_removed(std::uint32_t slot);

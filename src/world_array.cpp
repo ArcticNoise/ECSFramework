@@ -632,6 +632,26 @@ namespace ecs
         return type->name;
     }
 
+    EStatus World::check_array_access(const void* key, bool write) const
+    {
+        Impl::ThreadFrame* frame = impl_->thread_frame();
+        const bool first = frame != nullptr && frame->access_status != nullptr &&
+                           *frame->access_status == EStatus::Ok;
+        const EStatus status = check_declared_access(key, write);
+
+        // check_declared_access names components, relations, and messages; name the array here
+        // so world_query.cpp stays unchanged.
+        if (status != EStatus::Ok && first && frame->access_error != nullptr)
+        {
+            const char* system = frame->system_name != nullptr ? frame->system_name : "system";
+            const char* name = array_name_for(key);
+            *frame->access_error = std::string(system) + (write ? " write " : " read ") +
+                                   (name != nullptr ? name : "array");
+        }
+
+        return status;
+    }
+
     void World::arrays_release_world() noexcept
     {
         delete static_cast<Store*>(impl_->arrays_);
@@ -890,7 +910,7 @@ namespace ecs
             return EStatus::AccessConflict;
         }
 
-        if (check_declared_access(key, true) != EStatus::Ok)
+        if (check_array_access(key, true) != EStatus::Ok)
         {
             return EStatus::AccessConflict;
         }
@@ -970,7 +990,7 @@ namespace ecs
 
     std::uint32_t World::array_count_impl(const void* key, Entity entity) const
     {
-        if (check_declared_access(key, false) != EStatus::Ok)
+        if (check_array_access(key, false) != EStatus::Ok)
         {
             return 0;
         }
@@ -1014,7 +1034,7 @@ namespace ecs
         out = nullptr;
         count = 0;
 
-        if (check_declared_access(key, false) != EStatus::Ok)
+        if (check_array_access(key, false) != EStatus::Ok)
         {
             return;
         }
@@ -1071,7 +1091,7 @@ namespace ecs
             return EStatus::AccessConflict;
         }
 
-        if (check_declared_access(key, true) != EStatus::Ok)
+        if (check_array_access(key, true) != EStatus::Ok)
         {
             return EStatus::AccessConflict;
         }
@@ -1247,7 +1267,7 @@ namespace ecs
                     return EStatus::AccessConflict;
                 }
             }
-            else if (check_declared_access(type.key, true) != EStatus::Ok)
+            else if (check_array_access(type.key, true) != EStatus::Ok)
             {
                 return EStatus::AccessConflict;
             }

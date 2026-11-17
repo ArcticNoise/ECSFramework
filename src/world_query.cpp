@@ -177,13 +177,6 @@ namespace ecs
                     {
                         component_name = impl_->messages_->name_at(extra);
                     }
-                    else if (impl_->arrays_ != nullptr)
-                    {
-                        if (const char* array_name = array_name_for(type_key))
-                        {
-                            component_name = array_name;
-                        }
-                    }
                 }
 
                 const char* system_name =
