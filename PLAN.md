@@ -1413,7 +1413,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ### Task 35: Prefab overrides
 
-**Files:** `include/ecs/PrefabOverride.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `src/prefab_store.hpp`, `src/prefab_store.cpp`, `src/world_prefab.cpp`, `src/command_buffer.hpp`, `src/command_buffer.cpp`, `tests/test_prefab_override.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
+**Files:** `include/ecs/PrefabOverride.hpp`, `include/ecs/World.hpp`, `include/ecs/CommandSink.hpp`, `include/ecs/SystemContext.hpp`, `src/prefab_store.hpp`, `src/prefab_store.cpp`, `src/world_prefab.cpp`, `src/command_buffer.hpp`, `src/command_buffer.cpp`, `tests/test_prefab_override.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
 
 **Contract:** `docs/design.md` Prefabs. `derive_prefab` copies a graph at the call and stores no base id. `prefab_node` names a node by ordinal. `prefab_remove` then `prefab_set` subtracts and adds on that copy. `PrefabOverride<T>` changes one instantiate call and does not write the template. Save versions stay 1 through 4. Prefab definitions stay out of `state_hash`. Instantiate still yields enabled entities and empty arrays.
 
