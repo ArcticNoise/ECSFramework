@@ -96,6 +96,7 @@ namespace ecs::detail
                             const void* payload,
                             std::uint32_t size);
         void write_payload(std::uint16_t id, Entity source, Entity target, const void* payload);
+        void note_written(std::uint16_t id, Entity source, Entity target);
         void erase_payload(std::uint16_t id, Entity source, Entity target);
         void clear_payloads();
         [[nodiscard]] const void* payload_ptr(std::uint16_t id, Entity source, Entity target) const;
@@ -112,6 +113,7 @@ namespace ecs::detail
                        void* user,
                        void (*fn)(void*, Entity)) const;
         void each_to(std::uint16_t id, Entity target, void* user, void (*fn)(void*, Entity)) const;
+        void each_source(std::uint16_t id, void* user, void (*fn)(void*, Entity)) const;
         void each_added(std::uint16_t id, void* user, void (*fn)(void*, Entity, Entity)) const;
         void each_changed(std::uint16_t id, void* user, void (*fn)(void*, Entity, Entity)) const;
         void visit_pairs(void* user, void (*fn)(void*, std::uint16_t, Entity, Entity)) const;
