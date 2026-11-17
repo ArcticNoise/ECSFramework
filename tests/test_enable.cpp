@@ -738,3 +738,26 @@ TEST(Enable, MovedWorldKeepsDisabledRows)
     EXPECT_TRUE(assigned.is_enabled(first));
     EXPECT_EQ((assigned.query<const EnPos, ecs::OnlyDisabled>().count()), 1u);
 }
+
+TEST(Enable, SerialEachDefersUntilItReturns)
+{
+    ecs::World world = make_world();
+
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_EQ(world.add<EnPos>(world.create(), {i}), ecs::EStatus::Ok);
+    }
+
+    int seen = 0;
+    world.query<EnPos>().each(
+        [&](ecs::Entity entity, EnPos&)
+        {
+            ++seen;
+            EXPECT_TRUE(world.is_enabled(entity));
+            EXPECT_EQ(world.set_enabled(entity, false), ecs::EStatus::Ok);
+            EXPECT_TRUE(world.is_enabled(entity));
+        });
+    EXPECT_EQ(seen, 3);
+    EXPECT_EQ(world.query<const EnPos>().count(), 0u);
+    EXPECT_EQ((world.query<const EnPos, ecs::OnlyDisabled>().count()), 3u);
+}
