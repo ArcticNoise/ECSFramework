@@ -15,4 +15,8 @@ namespace ecs::detail
 
     void set_part_emit_lane(PartEmitLane* lane);
     [[nodiscard]] PartEmitLane* part_emit_lane();
+    void record_part_emit(PartEmitLane& lane,
+                          std::uint16_t id,
+                          std::uint32_t size,
+                          const void* bytes);
 } // namespace ecs::detail

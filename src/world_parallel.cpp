@@ -47,6 +47,24 @@ namespace
     }
 } // namespace
 
+namespace ecs::detail
+{
+    void record_part_emit(PartEmitLane& lane,
+                          std::uint16_t id,
+                          std::uint32_t size,
+                          const void* bytes)
+    {
+        lane.ids.push_back(id);
+        lane.sizes.push_back(size);
+
+        if (size > 0 && bytes != nullptr)
+        {
+            const auto* src = static_cast<const std::byte*>(bytes);
+            lane.bytes.insert(lane.bytes.end(), src, src + size);
+        }
+    }
+} // namespace ecs::detail
+
 namespace ecs
 {
     void World::parallel_run(const ParallelChunk* chunks,

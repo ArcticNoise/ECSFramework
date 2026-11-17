@@ -85,15 +85,7 @@ namespace ecs
 
         if (detail::PartEmitLane* lane = detail::part_emit_lane())
         {
-            lane->ids.push_back(id);
-            lane->sizes.push_back(size);
-
-            if (size > 0 && bytes != nullptr)
-            {
-                const auto* src = static_cast<const std::byte*>(bytes);
-                lane->bytes.insert(lane->bytes.end(), src, src + size);
-            }
-
+            detail::record_part_emit(*lane, id, size, bytes);
             return EStatus::Ok;
         }
 
