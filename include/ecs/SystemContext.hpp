@@ -85,6 +85,18 @@ namespace ecs
             each_traits<std::remove_reference_t<Fn>>::run(world_, std::forward<Fn>(fn));
         }
 
+        template <typename Fn>
+        void parallel_each(Fn&& fn)
+        {
+            if (world_ == nullptr)
+            {
+                return;
+            }
+
+            each_traits<std::remove_reference_t<Fn>>::template run<true>(world_,
+                                                                         std::forward<Fn>(fn));
+        }
+
     private:
         template <typename T>
         struct EachParam
@@ -101,10 +113,17 @@ namespace ecs
         template <typename... Terms>
         struct EachDispatch
         {
-            template <typename WorldT, typename Fn>
+            template <bool Parallel = false, typename WorldT, typename Fn>
             static void run(WorldT* world, Fn&& fn)
             {
-                world->template query<Terms...>().each(std::forward<Fn>(fn));
+                if constexpr (Parallel)
+                {
+                    world->template query<Terms...>().parallel_each(std::forward<Fn>(fn));
+                }
+                else
+                {
+                    world->template query<Terms...>().each(std::forward<Fn>(fn));
+                }
             }
         };
 
@@ -116,21 +135,20 @@ namespace ecs
         template <typename First, typename... Rest>
         struct EachLead<First, Rest...>
         {
-            template <typename WorldT, typename Fn>
+            template <bool Parallel = false, typename WorldT, typename Fn>
             static void run(WorldT* world, Fn&& fn)
             {
                 if constexpr (std::is_same_v<std::remove_cvref_t<First>, Entity>)
                 {
-                    EachDispatch<typename EachParam<Rest>::query_type...>::run(
+                    EachDispatch<typename EachParam<Rest>::query_type...>::template run<Parallel>(
                         world,
                         std::forward<Fn>(fn));
                 }
                 else
                 {
                     EachDispatch<typename EachParam<First>::query_type,
-                                 typename EachParam<Rest>::query_type...>::run(world,
-                                                                               std::forward<Fn>(
-                                                                                   fn));
+                                 typename EachParam<Rest>::query_type...>::
+                        template run<Parallel>(world, std::forward<Fn>(fn));
                 }
             }
         };
@@ -141,16 +159,23 @@ namespace ecs
         template <typename R, typename C, typename... Args>
         struct EachSig<R (C::*)(Args...) const>
         {
-            template <typename WorldT, typename Fn>
+            template <bool Parallel = false, typename WorldT, typename Fn>
             static void run(WorldT* world, Fn&& fn)
             {
                 if constexpr (sizeof...(Args) == 0)
                 {
-                    world->template query<>().each(std::forward<Fn>(fn));
+                    if constexpr (Parallel)
+                    {
+                        world->template query<>().parallel_each(std::forward<Fn>(fn));
+                    }
+                    else
+                    {
+                        world->template query<>().each(std::forward<Fn>(fn));
+                    }
                 }
                 else
                 {
-                    EachLead<Args...>::run(world, std::forward<Fn>(fn));
+                    EachLead<Args...>::template run<Parallel>(world, std::forward<Fn>(fn));
                 }
             }
         };
@@ -158,16 +183,23 @@ namespace ecs
         template <typename R, typename C, typename... Args>
         struct EachSig<R (C::*)(Args...)>
         {
-            template <typename WorldT, typename Fn>
+            template <bool Parallel = false, typename WorldT, typename Fn>
             static void run(WorldT* world, Fn&& fn)
             {
                 if constexpr (sizeof...(Args) == 0)
                 {
-                    world->template query<>().each(std::forward<Fn>(fn));
+                    if constexpr (Parallel)
+                    {
+                        world->template query<>().parallel_each(std::forward<Fn>(fn));
+                    }
+                    else
+                    {
+                        world->template query<>().each(std::forward<Fn>(fn));
+                    }
                 }
                 else
                 {
-                    EachLead<Args...>::run(world, std::forward<Fn>(fn));
+                    EachLead<Args...>::template run<Parallel>(world, std::forward<Fn>(fn));
                 }
             }
         };
@@ -175,16 +207,23 @@ namespace ecs
         template <typename R, typename C, typename... Args>
         struct EachSig<R (C::*)(Args...) const noexcept>
         {
-            template <typename WorldT, typename Fn>
+            template <bool Parallel = false, typename WorldT, typename Fn>
             static void run(WorldT* world, Fn&& fn)
             {
                 if constexpr (sizeof...(Args) == 0)
                 {
-                    world->template query<>().each(std::forward<Fn>(fn));
+                    if constexpr (Parallel)
+                    {
+                        world->template query<>().parallel_each(std::forward<Fn>(fn));
+                    }
+                    else
+                    {
+                        world->template query<>().each(std::forward<Fn>(fn));
+                    }
                 }
                 else
                 {
-                    EachLead<Args...>::run(world, std::forward<Fn>(fn));
+                    EachLead<Args...>::template run<Parallel>(world, std::forward<Fn>(fn));
                 }
             }
         };
@@ -192,16 +231,23 @@ namespace ecs
         template <typename R, typename C, typename... Args>
         struct EachSig<R (C::*)(Args...) noexcept>
         {
-            template <typename WorldT, typename Fn>
+            template <bool Parallel = false, typename WorldT, typename Fn>
             static void run(WorldT* world, Fn&& fn)
             {
                 if constexpr (sizeof...(Args) == 0)
                 {
-                    world->template query<>().each(std::forward<Fn>(fn));
+                    if constexpr (Parallel)
+                    {
+                        world->template query<>().parallel_each(std::forward<Fn>(fn));
+                    }
+                    else
+                    {
+                        world->template query<>().each(std::forward<Fn>(fn));
+                    }
                 }
                 else
                 {
-                    EachLead<Args...>::run(world, std::forward<Fn>(fn));
+                    EachLead<Args...>::template run<Parallel>(world, std::forward<Fn>(fn));
                 }
             }
         };
