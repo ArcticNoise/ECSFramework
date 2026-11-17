@@ -28,6 +28,7 @@ namespace ecs::detail
         static constexpr std::uint32_t kMaxPrefabIndex = 1u << 20;
 
         [[nodiscard]] EStatus create_graph(PrefabId& out);
+        [[nodiscard]] EStatus copy_graph(PrefabId source, PrefabId& out);
         [[nodiscard]] EStatus add_node(PrefabId member, PrefabId& out);
         [[nodiscard]] EStatus destroy_graph(PrefabId member);
         void release_all();
@@ -90,6 +91,7 @@ namespace ecs::detail
 
         [[nodiscard]] Node* node_mut(PrefabId id);
         [[nodiscard]] const Node* node_get(PrefabId id) const;
+        [[nodiscard]] bool can_copy(std::uint32_t node_count) const;
 
         std::vector<Graph> graphs_;
         std::vector<Node> nodes_;

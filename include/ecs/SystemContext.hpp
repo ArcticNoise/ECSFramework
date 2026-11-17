@@ -4,6 +4,7 @@
 #include <ecs/Entity.hpp>
 #include <ecs/FrameIndex.hpp>
 #include <ecs/PrefabId.hpp>
+#include <ecs/PrefabOverride.hpp>
 
 #include <cstdint>
 #include <span>
@@ -61,6 +62,18 @@ namespace ecs
 
         [[nodiscard]] Entity instantiate(PrefabId id);
         EStatus instantiate_n(PrefabId id, std::uint32_t count, Entity* out);
+
+        template <typename T, typename... Rest>
+        [[nodiscard]] Entity instantiate(PrefabId id,
+                                         const PrefabOverride<T>& first,
+                                         const PrefabOverride<Rest>&... rest);
+
+        template <typename T, typename... Rest>
+        EStatus instantiate_n(PrefabId id,
+                              std::uint32_t count,
+                              Entity* out,
+                              const PrefabOverride<T>& first,
+                              const PrefabOverride<Rest>&... rest);
         [[nodiscard]] Entity clone(Entity source);
         EStatus set_enabled(Entity entity, bool enabled);
         [[nodiscard]] bool is_enabled(Entity entity) const;

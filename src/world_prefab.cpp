@@ -3,7 +3,74 @@
 
 #include <ecs/CommandSink.hpp>
 
+#include <algorithm>
 #include <vector>
+
+namespace
+{
+    using PrefabPatch = ecs::World::PrefabPatch;
+    using ecs::detail::PrefabStore;
+
+    // Overrides for node `ordinal` replace or add components; the last one for a type wins.
+    void apply_patches(std::vector<PrefabStore::ComponentBlob>& components,
+                       std::uint32_t ordinal,
+                       const PrefabPatch* patches,
+                       std::uint32_t count)
+    {
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const PrefabPatch& patch = patches[i];
+
+            if (patch.ordinal != ordinal)
+            {
+                continue;
+            }
+
+            auto slot = std::find_if(components.begin(),
+                                     components.end(),
+                                     [&](const PrefabStore::ComponentBlob& blob)
+                                     {
+                                         return blob.type == patch.type;
+                                     });
+
+            if (slot == components.end())
+            {
+                slot = components.insert(components.end(), PrefabStore::ComponentBlob{});
+                slot->type = patch.type;
+            }
+
+            const auto* bytes = static_cast<const std::byte*>(patch.bytes);
+            slot->bytes.assign(bytes, bytes + patch.size);
+        }
+
+        std::sort(
+            components.begin(),
+            components.end(),
+            [](const PrefabStore::ComponentBlob& left, const PrefabStore::ComponentBlob& right)
+            {
+                return left.type < right.type;
+            });
+    }
+
+    const char* status_name(ecs::EStatus status)
+    {
+        switch (status)
+        {
+        case ecs::EStatus::NotFound:
+            return "NotFound";
+        case ecs::EStatus::InvalidComponent:
+            return "InvalidComponent";
+        case ecs::EStatus::IsSingleton:
+            return "IsSingleton";
+        case ecs::EStatus::WorldNotBuilt:
+            return "WorldNotBuilt";
+        case ecs::EStatus::InvalidEntity:
+            return "InvalidEntity";
+        default:
+            return "CapacityExceeded";
+        }
+    }
+} // namespace
 
 namespace ecs
 {
@@ -30,6 +97,64 @@ namespace ecs
         }
 
         return created;
+    }
+
+    Result<PrefabId> World::derive_prefab(PrefabId base)
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return Result<PrefabId>::err(EStatus::AccessConflict, "cross-world");
+        }
+
+        if (impl_->prefabs_ == nullptr)
+        {
+            return Result<PrefabId>::err(EStatus::NotFound, "NotFound");
+        }
+
+        PrefabId created{};
+        const EStatus status = impl_->prefabs_->copy_graph(base, created);
+
+        if (status != EStatus::Ok)
+        {
+            const char* message = "NotFound";
+
+            if (status == EStatus::CapacityExceeded)
+            {
+                message = "CapacityExceeded";
+            }
+            else if (status == EStatus::Internal)
+            {
+                message = "Internal";
+            }
+
+            return Result<PrefabId>::err(status, message);
+        }
+
+        return Result<PrefabId>::ok(created);
+    }
+
+    Result<PrefabId> World::prefab_node(PrefabId member, std::uint32_t ordinal) const
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return Result<PrefabId>::err(EStatus::AccessConflict, "cross-world");
+        }
+
+        if (impl_->prefabs_ == nullptr)
+        {
+            return Result<PrefabId>::err(EStatus::NotFound, "NotFound");
+        }
+
+        const PrefabId node = impl_->prefabs_->node_at(member, ordinal);
+
+        if (!impl_->prefabs_->alive(node))
+        {
+            return Result<PrefabId>::err(EStatus::NotFound, "NotFound");
+        }
+
+        return Result<PrefabId>::ok(node);
     }
 
     Result<PrefabId> World::prefab_add_node(PrefabId member)
@@ -156,7 +281,10 @@ namespace ecs
                                              impl_->relations_->exclusive_at(relation));
     }
 
-    Entity World::instantiate_now(PrefabId id, EStatus& status)
+    Entity World::instantiate_now(PrefabId id,
+                                  EStatus& status,
+                                  const PrefabPatch* patches,
+                                  std::uint32_t patch_count)
     {
         status = EStatus::Ok;
 
@@ -197,6 +325,11 @@ namespace ecs
             const PrefabId node = impl_->prefabs_->node_at(id, i);
             std::vector<detail::PrefabStore::ComponentBlob> components;
             impl_->prefabs_->components_of(node, components);
+
+            if (patch_count != 0)
+            {
+                apply_patches(components, i, patches, patch_count);
+            }
 
             for (const detail::PrefabStore::ComponentBlob& blob : components)
             {
@@ -344,12 +477,93 @@ namespace ecs
         return EStatus::Ok;
     }
 
+    EStatus World::instantiate_patched(PrefabId id,
+                                       std::uint32_t copies,
+                                       Entity* out,
+                                       PrefabPatch* patches,
+                                       std::uint32_t patch_count)
+    {
+        if (foreign_running())
+        {
+            note_foreign_system();
+            return EStatus::AccessConflict;
+        }
+
+        EStatus status = EStatus::Ok;
+
+        if (copies == 0)
+        {
+            return status;
+        }
+
+        if (out == nullptr)
+        {
+            status = EStatus::InvalidEntity;
+        }
+        else if (!impl_->built_)
+        {
+            status = EStatus::WorldNotBuilt;
+        }
+        else if (impl_->prefabs_ == nullptr || !impl_->prefabs_->alive(id))
+        {
+            status = EStatus::NotFound;
+        }
+
+        for (std::uint32_t i = 0; i < patch_count && status == EStatus::Ok; ++i)
+        {
+            PrefabPatch& patch = patches[i];
+            patch.ordinal = impl_->prefabs_->ordinal_of(patch.node);
+
+            if (!impl_->prefabs_->alive(patch.node) ||
+                impl_->prefabs_->graph_of(patch.node) != impl_->prefabs_->graph_of(id))
+            {
+                status = EStatus::NotFound;
+            }
+            else if (impl_->resolve_regular(patch.key, patch.type, status) &&
+                     impl_->components_.type_at(patch.type).size != patch.size)
+            {
+                status = EStatus::InvalidComponent;
+            }
+        }
+
+        if (status == EStatus::Ok)
+        {
+            if (Commands* buf = impl_->active_commands(impl_->current_commands_))
+            {
+                const std::uint32_t nodes = impl_->prefabs_->node_count(id);
+                const std::uint32_t extra = nodes > 1 ? (nodes - 1) * copies : 0;
+                status = buf->instantiate(*this, id.index, id.generation, copies, extra, out);
+
+                if (status == EStatus::Ok)
+                {
+                    buf->patch_instantiate(patches, patch_count);
+                }
+            }
+            else
+            {
+                for (std::uint32_t i = 0; i < copies && status == EStatus::Ok; ++i)
+                {
+                    out[i] = instantiate_now(id, status, patches, patch_count);
+                }
+            }
+        }
+
+        if (status != EStatus::Ok)
+        {
+            note_status(status, status_name(status));
+        }
+
+        return status;
+    }
+
     EStatus World::CommandSink::instantiate_prefab(std::uint32_t index,
                                                    std::uint32_t generation,
-                                                   Entity& out)
+                                                   Entity& out,
+                                                   const PrefabPatch* patches,
+                                                   std::uint32_t patch_count)
     {
         EStatus status = EStatus::Ok;
-        out = world_->instantiate_now(PrefabId{index, generation}, status);
+        out = world_->instantiate_now(PrefabId{index, generation}, status, patches, patch_count);
         return status;
     }
 } // namespace ecs

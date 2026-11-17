@@ -61,6 +61,8 @@ namespace ecs
                                 std::uint32_t count,
                                 std::uint32_t extra,
                                 Entity* out);
+            // Adds per-call overrides to the Instantiate command just recorded.
+            void patch_instantiate(const World::PrefabPatch* patches, std::uint32_t count);
             void set_pending_origin(SystemId origin);
 
             template <typename Sink>
@@ -331,11 +333,23 @@ namespace ecs
                         };
                         Header header{};
                         std::vector<Entity> pendings;
+                        std::vector<World::PrefabPatch> patches;
+                        std::vector<std::byte> patch_bytes;
                         const void* bytes = payload(cmd);
 
                         if (!read_raw(bytes, cmd.size, 0, &header, sizeof(Header)) ||
                             header.count == 0 ||
-                            !read_entities(bytes, cmd.size, sizeof(Header), header.count, pendings))
+                            !read_entities(bytes,
+                                           cmd.size,
+                                           sizeof(Header),
+                                           header.count,
+                                           pendings) ||
+                            (cmd.type != 0 &&
+                             !read_patches(bytes,
+                                           cmd.size,
+                                           sizeof(Header) + header.count * sizeof(Entity),
+                                           patches,
+                                           patch_bytes)))
                         {
                             s = EStatus::CorruptData;
                             break;
@@ -345,7 +359,11 @@ namespace ecs
                         {
                             Entity real{};
                             const EStatus step =
-                                sink.instantiate_prefab(header.index, header.generation, real);
+                                sink.instantiate_prefab(header.index,
+                                                        header.generation,
+                                                        real,
+                                                        patches.data(),
+                                                        static_cast<std::uint32_t>(patches.size()));
 
                             if (step != EStatus::Ok || real.is_null())
                             {
@@ -440,6 +458,11 @@ namespace ecs
             [[nodiscard]] bool decode_remove_span(const Command& cmd,
                                                   std::vector<ComponentTypeId>& types) const;
             [[nodiscard]] Entity remap(Entity entity) const;
+            [[nodiscard]] static bool read_patches(const void* payload,
+                                                   std::uint32_t payload_size,
+                                                   std::size_t offset,
+                                                   std::vector<World::PrefabPatch>& out,
+                                                   std::vector<std::byte>& storage);
 
             std::vector<Command> commands_;
             std::vector<std::byte> data_;

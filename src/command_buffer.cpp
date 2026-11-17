@@ -362,6 +362,72 @@ namespace ecs::detail
         return EStatus::Ok;
     }
 
+    void CommandBuffer::patch_instantiate(const World::PrefabPatch* patches, std::uint32_t count)
+    {
+        // Layout after the pending ids: u32 count, then per patch u32 ordinal, u32 type, u32 size,
+        // then the bytes. remap_part_payload (world_parallel.cpp) only walks the ids before it.
+        Command& cmd = commands_.back();
+        const std::uint32_t start = static_cast<std::uint32_t>(data_.size());
+        append_raw(data_, &count, sizeof(count));
+
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const std::uint32_t record[3] = {patches[i].ordinal, patches[i].type, patches[i].size};
+            append_raw(data_, record, sizeof(record));
+            append_raw(data_, patches[i].bytes, patches[i].size);
+        }
+
+        cmd.type = 1;
+        cmd.size += static_cast<std::uint32_t>(data_.size()) - start;
+    }
+
+    bool CommandBuffer::read_patches(const void* payload,
+                                     std::uint32_t payload_size,
+                                     std::size_t offset,
+                                     std::vector<World::PrefabPatch>& out,
+                                     std::vector<std::byte>& storage)
+    {
+        std::uint32_t count = 0;
+
+        if (offset > payload_size ||
+            !read_raw(payload, payload_size, static_cast<std::uint32_t>(offset), &count, 4))
+        {
+            return false;
+        }
+
+        // Copy the bytes out: playback can record into this buffer and move data_.
+        const auto* base = static_cast<const std::byte*>(payload);
+        storage.assign(base + offset + 4, base + payload_size);
+        std::size_t at = 0;
+        out.resize(count);
+
+        for (World::PrefabPatch& patch : out)
+        {
+            std::uint32_t record[3] = {};
+
+            if (storage.size() - at < sizeof(record))
+            {
+                return false;
+            }
+
+            std::memcpy(record, storage.data() + at, sizeof(record));
+            at += sizeof(record);
+
+            if (record[1] > 0xffffu || storage.size() - at < record[2])
+            {
+                return false;
+            }
+
+            patch.ordinal = record[0];
+            patch.type = static_cast<ComponentTypeId>(record[1]);
+            patch.size = record[2];
+            patch.bytes = storage.data() + at;
+            at += record[2];
+        }
+
+        return at == storage.size();
+    }
+
     void CommandBuffer::add_relation(Entity source,
                                      Entity target,
                                      ComponentTypeId relation,

@@ -37,6 +37,7 @@
 #include <ecs/Optional.hpp>
 #include <ecs/Or.hpp>
 #include <ecs/PrefabId.hpp>
+#include <ecs/PrefabOverride.hpp>
 #include <ecs/Query.hpp>
 #include <ecs/QueryTerm.hpp>
 #include <ecs/Reads.hpp>
