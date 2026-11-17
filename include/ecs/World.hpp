@@ -194,6 +194,28 @@ namespace ecs
             return set_serializer_impl(component_type_key<T>(), serializer);
         }
 
+        template <typename T, typename... Members>
+        EStatus set_entity_offsets(Members T::*... fields)
+        {
+            static_assert(sizeof...(Members) > 0);
+            static_assert((std::is_same_v<Members, Entity> && ...));
+            static_assert(std::is_standard_layout_v<T>);
+            const std::uint32_t offsets[] = {entity_member_offset(fields)...};
+            return set_entity_offsets_impl(component_type_key<T>(),
+                                           component_stored_size<T>(),
+                                           offsets,
+                                           static_cast<std::uint32_t>(sizeof...(Members)));
+        }
+
+        template <typename T>
+        EStatus set_entity_offsets(const std::uint32_t* offsets, std::uint32_t count)
+        {
+            return set_entity_offsets_impl(component_type_key<T>(),
+                                           component_stored_size<T>(),
+                                           offsets,
+                                           count);
+        }
+
         [[nodiscard]] Result<std::vector<std::byte>> save(
             const SaveSelection& selection = {}) const;
         EStatus load(std::span<const std::byte> bytes, ELoadMode mode = ELoadMode::RestoreIds);
@@ -1042,6 +1064,17 @@ namespace ecs
         {
             return std::is_empty_v<T> ? 0u : static_cast<std::uint32_t>(sizeof(T));
         }
+
+        template <typename T>
+        static std::uint32_t entity_member_offset(Entity T::* member)
+        {
+            static_assert(std::is_standard_layout_v<T>);
+            alignas(T) unsigned char storage[sizeof(T)]{};
+            const T* object = reinterpret_cast<const T*>(storage);
+            const Entity* field = &(object->*member);
+            return static_cast<std::uint32_t>(reinterpret_cast<const unsigned char*>(field) -
+                                              storage);
+        }
         [[nodiscard]] Entity relation_target_impl(const void* type_key, Entity source) const;
         void each_relation_impl(const void* type_key,
                                 void* user,
@@ -1093,6 +1126,15 @@ namespace ecs
                                                     bool added) const;
         EStatus set_serializer_impl(const void* key, const ComponentSerializer& serializer);
         [[nodiscard]] const ComponentSerializer* serializer_for(ComponentTypeId id) const;
+        EStatus set_entity_offsets_impl(const void* key,
+                                        std::uint32_t stored_size,
+                                        const std::uint32_t* offsets,
+                                        std::uint32_t count);
+        [[nodiscard]] std::span<const std::uint32_t> entity_offsets_for(const void* key) const;
+        void remap_entity_fields(std::vector<std::byte>& bytes,
+                                 const void* key,
+                                 std::span<const Entity> saved,
+                                 std::span<const Entity> remap_of) const;
         EStatus place_restored_entity(Entity entity);
         EStatus note_restored_hole(EntityIndex index, EntityGeneration generation);
         EStatus prefab_set_impl(PrefabId id,

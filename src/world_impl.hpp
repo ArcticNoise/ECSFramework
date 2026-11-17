@@ -1049,13 +1049,21 @@ namespace ecs
         std::unique_ptr<detail::MessageStore> messages_;
         std::unique_ptr<detail::PrefabStore> prefabs_;
 
+        static constexpr std::uint32_t kMaxEntityOffsets = 16;
+
+        // Offsets stay inline so the entry is trivially destructible: a new owning member
+        // would grow ~Impl in world.cpp and shift every hot function linked after it.
         struct SerializerEntry
         {
             const void* key = nullptr;
             ComponentSerializer serializer{};
+            std::uint32_t entity_offset_count = 0;
+            std::uint32_t entity_offsets[kMaxEntityOffsets] = {};
         };
 
         std::vector<SerializerEntry> serializers_;
+
+        SerializerEntry& serializer_entry(const void* key);
 
         [[nodiscard]] std::uint32_t resolved_threads() const
         {

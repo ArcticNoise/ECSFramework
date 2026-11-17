@@ -276,19 +276,7 @@ namespace ecs
             return EStatus::InvalidComponent;
         }
 
-        for (Impl::SerializerEntry& entry : impl_->serializers_)
-        {
-            if (entry.key == key)
-            {
-                entry.serializer = serializer;
-                return EStatus::Ok;
-            }
-        }
-
-        Impl::SerializerEntry entry;
-        entry.key = key;
-        entry.serializer = serializer;
-        impl_->serializers_.push_back(entry);
+        impl_->serializer_entry(key).serializer = serializer;
         return EStatus::Ok;
     }
 
@@ -1506,24 +1494,6 @@ namespace ecs
             impl_->prefabs_ = std::make_unique<detail::PrefabStore>();
         }
 
-        for (const detail::PrefabStore::SavedGraph& graph : prefabs)
-        {
-            const EStatus imported = impl_->prefabs_->import_graph(graph);
-
-            if (imported != EStatus::Ok)
-            {
-                rollback();
-                note_status(imported, "load");
-                return imported;
-            }
-
-            if (!graph.nodes.empty())
-            {
-                imported_prefabs.push_back(
-                    PrefabId{graph.nodes.front().index, graph.nodes.front().generation});
-            }
-        }
-
         std::vector<Entity> remap_of(ids.size());
 
         if (mode == ELoadMode::RestoreIds)
@@ -1594,13 +1564,64 @@ namespace ecs
             }
         }
 
+        const bool remap = mode == ELoadMode::Append && !impl_->serializers_.empty();
+        std::vector<Entity> saved;
+
+        if (remap)
+        {
+            saved.resize(ids.size());
+
+            for (const EntRec& record : records)
+            {
+                saved[record.entity.index] = record.entity;
+            }
+        }
+
+        for (detail::PrefabStore::SavedGraph& graph : prefabs)
+        {
+            for (detail::PrefabStore::SavedNode& node : graph.nodes)
+            {
+                for (detail::PrefabStore::ComponentBlob& blob : node.components)
+                {
+                    if (remap)
+                    {
+                        remap_entity_fields(blob.bytes,
+                                            impl_->components_.key_at(blob.type),
+                                            saved,
+                                            remap_of);
+                    }
+                }
+            }
+
+            const EStatus imported = impl_->prefabs_->import_graph(graph);
+
+            if (imported != EStatus::Ok)
+            {
+                rollback();
+                note_status(imported, "load");
+                return imported;
+            }
+
+            imported_prefabs.push_back(
+                PrefabId{graph.nodes.front().index, graph.nodes.front().generation});
+        }
+
         for (std::size_t record_index = 0; record_index < records.size(); ++record_index)
         {
             const Entity real = remap_of[records[record_index].entity.index];
 
-            for (const Field& field : records[record_index].fields)
+            for (Field& field : records[record_index].fields)
             {
                 const auto info = impl_->components_.type_at(directory[field.dir].id);
+
+                if (remap)
+                {
+                    remap_entity_fields(field.bytes,
+                                        impl_->components_.key_at(directory[field.dir].id),
+                                        saved,
+                                        remap_of);
+                }
+
                 const EStatus added = apply_add(real,
                                                 directory[field.dir].id,
                                                 field.bytes.empty() ? nullptr : field.bytes.data(),
@@ -1615,9 +1636,18 @@ namespace ecs
             }
         }
 
-        for (const SingRec& record : singletons)
+        for (SingRec& record : singletons)
         {
             const auto info = impl_->components_.type_at(directory[record.dir].id);
+
+            if (remap)
+            {
+                remap_entity_fields(record.bytes,
+                                    impl_->components_.key_at(directory[record.dir].id),
+                                    saved,
+                                    remap_of);
+            }
+
             PreviousSingleton previous;
             previous.id = directory[record.dir].id;
 
@@ -1645,7 +1675,7 @@ namespace ecs
             previous_singletons.push_back(std::move(previous));
         }
 
-        for (const RelRec& record : relations)
+        for (RelRec& record : relations)
         {
             const Entity source =
                 record.source.index < remap_of.size() ? remap_of[record.source.index] : kNullEntity;
@@ -1667,6 +1697,14 @@ namespace ecs
                 rollback();
                 note_status(EStatus::CorruptData, "CorruptData");
                 return EStatus::CorruptData;
+            }
+
+            if (remap && stored == expected)
+            {
+                remap_entity_fields(record.payload,
+                                    impl_->relations_->key_at(record.relation),
+                                    saved,
+                                    remap_of);
             }
 
             const void* bytes =
