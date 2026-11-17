@@ -15,6 +15,7 @@
 #include <ecs/World.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -31,6 +32,20 @@
 
 namespace ecs
 {
+    namespace detail
+    {
+        // The invoke of the internal observer that carries every watch of one (kind, type)
+        // (world_watch.cpp). observer_impl orders type-wide observers before it.
+        void watch_dispatch(void* fn, Entity entity, const void* payload);
+    } // namespace detail
+
+    // Optional features, each owned by its own TU and null until first use.
+    struct Extras
+    {
+        void* names = nullptr;   // NameTable (world_name.cpp)
+        void* watches = nullptr; // WatchTable (world_watch.cpp)
+    };
+
     struct ModifiedMark
     {
         Entity entity{};
@@ -1068,8 +1083,17 @@ namespace ecs
         // Owned ArrayStore (world_array.cpp), freed by ~World. Raw and at the end, so neither
         // ~Impl nor the offset of any earlier member changes.
         void* arrays_ = nullptr;
-        // Owned NameTable (world_name.cpp), freed by ~World and reset. Raw for the same reason.
-        void* names_ = nullptr;
+        // Owned Extras, freed by ~World and reset: every lazily created optional feature (names,
+        // per-entity watches) behind one pointer, so a new feature does not grow Impl. Atomic
+        // because a parallel `observe` can create it while another part reads names.
+        std::atomic<Extras*> extras_{nullptr};
+
+        [[nodiscard]] Extras* extras() const
+        {
+            return extras_.load(std::memory_order_acquire);
+        }
+
+        Extras& ensure_extras();
 
         SerializerEntry& serializer_entry(const void* key);
 

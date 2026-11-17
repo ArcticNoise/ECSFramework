@@ -1426,6 +1426,11 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 **Files:** `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/CommandSink.hpp`, `src/world_name.cpp`, `src/world_impl.hpp` (one pointer at the end of `Impl`), `src/command_buffer.hpp`, `src/command_buffer.cpp`, `src/world_entity.cpp`, `src/world.cpp`, `src/world_serialize.cpp`, `tests/test_names.cpp`, `bench/main.cpp`, `docs/design.md`, `README.md`, `.grok/skills/ecs-framework/SKILL.md`
 
 **Contract:** `docs/design.md` Entity names. Unique per world. `string_view` in and out, at most 64 bytes, owned by the `World`. `find_by_name` does not scan entities. `destroy` frees the name before a recycled slot can be read. Inside `update`, `each`, and `parallel_each` the write is a command; lookups see committed names. Merged part order makes the result independent of `thread_count`. Live names are in `state_hash`. Save version 5 is the trailer and is written only when a saved entity has a name. Versions 1 through 4 still load. An `Append` name that collides with a live name is `AlreadyExists` and leaves the world unchanged. A failed `load` leaves names unchanged. Prefab instantiate and `clone` do not copy a name. A world that never stores a name does not allocate the table.
+### Task 37: Per-entity observers
+
+**Files:** `include/ecs/EntityObserverId.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/CommandSink.hpp`, `include/ecs/ecs.hpp`, `src/world_watch.cpp`, `src/world_name.cpp`, `src/testing.hpp`, `src/world_impl.hpp`, `src/world_observer.cpp`, `src/world_entity.cpp`, `src/world.cpp`, `src/world_serialize.cpp`, `src/command_buffer.hpp`, `src/command_buffer.cpp`, `CMakeLists.txt`, `tests/test_entity_observer.cpp`, `bench/main.cpp`, `docs/design.md`, `README.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `docs/design.md` Per-entity observers. `observe<OnAdded<T>|OnModified<T>|OnRemoved<T>>(entity, fn)` returns `Result<EntityObserverId>`. `unobserve` drops that id. Relation and array events are not accepted. For one event, type-wide observers run first, then watches of that entity in activation order. Watches ride on one internal type-wide observer per (kind, component); `queue_event`, `fire`, and `Impl`'s size are unchanged. Destroy drops that entity's watches after its `OnRemoved` callbacks. A stale generation does not fire. Registration and removal inside `update`, `each`, `parallel_each`, and callbacks are commands; `observe` returns the real id at once. A recorded `OnModified` watch starts with the next drain. `load` leaves watches alone. `reset` drops them and keeps type-wide observers. `clone`, prefab instantiate, and entity move do not copy watches. `World` move keeps them. A world that never calls `observe` allocates no store. The 1'000'000 drain ceiling is unchanged. New bench cases are behind `ECS_BENCH_FEATURES`.
 
 - [x] Failing tests, then implementation, then green.
 
@@ -1461,6 +1466,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Dynamic arrays | 34 |
 | Prefab overrides | 35 |
 | Entity names | 36 |
+| Per-entity observers | 37 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |

@@ -16,7 +16,7 @@ option(ECS_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(ECS_BUILD_SHARED "Build shared library" OFF)
 option(ECS_BUILD_CODEGEN "Build codegen tool" ${PROJECT_IS_TOP_LEVEL})
 option(ECS_BUILD_BENCH "Build the ecs_bench executable" ${PROJECT_IS_TOP_LEVEL})
-option(ECS_BENCH_FEATURES "Time relation, prefab, and save cases in ecs_bench" OFF)
+option(ECS_BENCH_FEATURES "Time relation, prefab, save, and observer cases in ecs_bench" OFF)
 
 if(ECS_BUILD_SHARED)
     set(ECS_LIB_TYPE SHARED)
@@ -53,6 +53,7 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/world_relation_query.cpp
     src/world_enable.cpp
     src/world_array.cpp
+    src/world_watch.cpp
     src/world_name.cpp
 )
 add_library(ECSFramework::ECSFramework ALIAS ECSFramework)

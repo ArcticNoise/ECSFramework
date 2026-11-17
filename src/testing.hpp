@@ -55,6 +55,12 @@ namespace ecs
         {
             return world.testing_names_allocated();
         }
+
+        // True while any OnModified observer, type-wide or watch hook, is registered.
+        static bool records_modified(const World& world)
+        {
+            return world.query_tracks_modified();
+        }
     };
 
     namespace testing
@@ -94,6 +100,11 @@ namespace ecs
         inline bool names_allocated(const World& world)
         {
             return World::TestAccess::names_allocated(world);
+        }
+
+        inline bool records_modified(const World& world)
+        {
+            return World::TestAccess::records_modified(world);
         }
     } // namespace testing
 } // namespace ecs

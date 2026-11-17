@@ -13,6 +13,7 @@
 #include <ecs/EStatus.hpp>
 #include <ecs/Entity.hpp>
 #include <ecs/EntityIndex.hpp>
+#include <ecs/EntityObserverId.hpp>
 #include <ecs/FrameIndex.hpp>
 #include <ecs/MessageTraits.hpp>
 #include <ecs/ObserverId.hpp>
@@ -534,6 +535,40 @@ namespace ecs
 
             return Result<ObserverId>::ok(id);
         }
+
+        // OnAdded<T> / OnModified<T> / OnRemoved<T> for one entity. Relation and array
+        // events are not accepted.
+        template <typename Event, typename Fn>
+        Result<EntityObserverId> observe(Entity entity, Fn&& fn)
+        {
+            using Traits = observer_event_traits<Event>;
+            using C = typename Traits::component;
+            using D = std::decay_t<Fn>;
+            static_assert(!Traits::is_relation && !Traits::is_array);
+            static_assert(std::is_trivially_copyable_v<C>);
+            static_assert(std::is_trivially_destructible_v<C>);
+            const std::size_t align = alignof(D) == 0 ? 1 : alignof(D);
+            const std::size_t bytes = sizeof(D) == 0 ? 1 : sizeof(D);
+            void* storage = ::operator new(bytes, std::align_val_t{align});
+            ::new (storage) D(std::forward<Fn>(fn));
+            EntityObserverId id = kNullEntityObserver;
+            const EStatus status = observe_impl(entity,
+                                                Traits::kind,
+                                                component_type_key<C>(),
+                                                storage,
+                                                &observer_invoke<D, C>,
+                                                &observer_destroy<D>,
+                                                &id);
+
+            if (status != EStatus::Ok)
+            {
+                return Result<EntityObserverId>::err(status);
+            }
+
+            return Result<EntityObserverId>::ok(id);
+        }
+
+        EStatus unobserve(EntityObserverId id);
 
         EStatus remove_observer(ObserverId id);
 
@@ -1299,7 +1334,22 @@ namespace ecs
                               void (*destroy)(void*),
                               bool array,
                               ObserverId* out);
+        EStatus observe_impl(Entity entity,
+                             EObserverKind kind,
+                             const void* type_key,
+                             void* fn,
+                             void (*invoke)(void*, Entity, const void*),
+                             void (*destroy)(void*),
+                             EntityObserverId* out);
         EStatus remove_observer_now(ObserverId id);
+        EStatus watch_activate(Entity entity, EntityObserverId id);
+        EStatus watch_release(EntityObserverId id);
+        void watch_free(std::uint32_t index);
+        EStatus watches_prepare();
+        void watches_drop(Entity entity);
+        void watches_arm();
+        void watches_free() noexcept;
+        void extras_free() noexcept;
         EStatus set_system_enabled_impl(const void* key, bool enabled);
         [[nodiscard]] bool system_enabled_impl(const void* key) const;
         void apply_system_deferred(std::size_t system_index);
@@ -3489,6 +3539,27 @@ namespace ecs
     inline FrameIndex SystemContext::frame() const
     {
         return world_ != nullptr ? world_->frame() : 0;
+    }
+
+    template <typename Event, typename Fn>
+    Result<EntityObserverId> SystemContext::observe(Entity entity, Fn&& fn)
+    {
+        if (world_ == nullptr)
+        {
+            return Result<EntityObserverId>::err(EStatus::Internal);
+        }
+
+        return world_->template observe<Event>(entity, std::forward<Fn>(fn));
+    }
+
+    inline EStatus SystemContext::unobserve(EntityObserverId id)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->unobserve(id);
     }
 
     inline Entity SystemContext::create()

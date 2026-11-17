@@ -40,9 +40,9 @@ namespace
         }
     };
 
-    [[nodiscard]] NameTable* table(void* names)
+    [[nodiscard]] NameTable* table(const ecs::Extras* extras)
     {
-        return static_cast<NameTable*>(names);
+        return extras != nullptr ? static_cast<NameTable*>(extras->names) : nullptr;
     }
 } // namespace
 
@@ -104,23 +104,27 @@ namespace ecs
 
     std::string_view World::name(Entity entity) const
     {
-        if (impl_->names_ == nullptr)
+        const NameTable* names = table(impl_->extras());
+
+        if (names == nullptr)
         {
             return {};
         }
 
-        const NameTable::Entry* entry = table(impl_->names_)->of(resolve_pending(entity));
+        const NameTable::Entry* entry = names->of(resolve_pending(entity));
         return entry != nullptr ? std::string_view(entry->first) : std::string_view{};
     }
 
     Entity World::find_by_name(std::string_view name) const
     {
-        if (impl_->names_ == nullptr)
+        const NameTable* names = table(impl_->extras());
+
+        if (names == nullptr)
         {
             return kNullEntity;
         }
 
-        const NameTable::Map& by_name = table(impl_->names_)->by_name;
+        const NameTable::Map& by_name = names->by_name;
         const auto found = by_name.find(name);
         return found != by_name.end() ? found->second : kNullEntity;
     }
@@ -134,12 +138,14 @@ namespace ecs
             return EStatus::InvalidEntity;
         }
 
-        if (impl_->names_ == nullptr)
+        Extras& extras = impl_->ensure_extras();
+
+        if (extras.names == nullptr)
         {
-            impl_->names_ = new NameTable();
+            extras.names = new NameTable();
         }
 
-        NameTable& names = *table(impl_->names_);
+        NameTable& names = *table(&extras);
         const auto [entry, inserted] = names.by_name.try_emplace(std::string(name), entity);
 
         if (!inserted)
@@ -176,29 +182,41 @@ namespace ecs
 
     void World::names_release(Entity entity)
     {
-        if (impl_->names_ == nullptr)
+        NameTable* names = table(impl_->extras());
+
+        if (names == nullptr)
         {
             return;
         }
 
-        NameTable& names = *table(impl_->names_);
-
-        if (const NameTable::Entry* entry = names.of(entity))
+        if (const NameTable::Entry* entry = names->of(entity))
         {
-            names.drop(entry);
+            names->drop(entry);
         }
     }
 
     void World::names_free() noexcept
     {
-        delete table(impl_->names_);
-        impl_->names_ = nullptr;
+        Extras* extras = impl_->extras();
+
+        if (extras != nullptr)
+        {
+            delete table(extras);
+            extras->names = nullptr;
+        }
     }
 
     void World::names_feed_hash(std::uint64_t& hash,
                                 void (*feed)(std::uint64_t&, const void*, std::size_t)) const
     {
-        for (const NameTable::Entry* entry : table(impl_->names_)->by_index)
+        const NameTable* names = table(impl_->extras());
+
+        if (names == nullptr)
+        {
+            return;
+        }
+
+        for (const NameTable::Entry* entry : names->by_index)
         {
             if (entry == nullptr)
             {
@@ -227,6 +245,6 @@ namespace ecs
 
     bool World::testing_names_allocated() const
     {
-        return impl_->names_ != nullptr;
+        return table(impl_->extras()) != nullptr;
     }
 } // namespace ecs

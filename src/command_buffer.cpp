@@ -462,6 +462,25 @@ namespace ecs::detail
         commands_.push_back(cmd);
     }
 
+    void CommandBuffer::record_watch(Entity entity, EntityObserverId id)
+    {
+        Command cmd;
+        cmd.kind = EKind::Observe;
+        cmd.entity = entity;
+        cmd.size = static_cast<std::uint32_t>(sizeof(id));
+        cmd.data_offset = append_bytes(&id, cmd.size);
+        commands_.push_back(cmd);
+    }
+
+    void CommandBuffer::record_unwatch(EntityObserverId id)
+    {
+        Command cmd;
+        cmd.kind = EKind::Unobserve;
+        cmd.size = static_cast<std::uint32_t>(sizeof(id));
+        cmd.data_offset = append_bytes(&id, cmd.size);
+        commands_.push_back(cmd);
+    }
+
     void CommandBuffer::set_name(Entity entity, const void* bytes, std::uint32_t size)
     {
         Command cmd;

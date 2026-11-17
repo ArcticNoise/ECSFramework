@@ -55,6 +55,8 @@ namespace ecs
             void remove_relation(Entity source, Entity target, ComponentTypeId relation);
             void set_enabled(Entity entity, bool enabled);
             void array_resize(Entity entity, std::uint16_t array_id, std::uint32_t count);
+            void record_watch(Entity entity, EntityObserverId id);
+            void record_unwatch(EntityObserverId id);
             void set_name(Entity entity, const void* bytes, std::uint32_t size);
             EStatus instantiate(World& world,
                                 std::uint32_t index,
@@ -379,6 +381,34 @@ namespace ecs
 
                         break;
                     }
+                    case EKind::Observe:
+                    {
+                        EntityObserverId id{};
+
+                        if (cmd.size != sizeof(id) ||
+                            !read_raw(payload(cmd), cmd.size, 0, &id, sizeof(id)))
+                        {
+                            s = EStatus::CorruptData;
+                            break;
+                        }
+
+                        s = sink.watch_activate(remap(cmd.entity), id);
+                        break;
+                    }
+                    case EKind::Unobserve:
+                    {
+                        EntityObserverId id{};
+
+                        if (cmd.size != sizeof(id) ||
+                            !read_raw(payload(cmd), cmd.size, 0, &id, sizeof(id)))
+                        {
+                            s = EStatus::CorruptData;
+                            break;
+                        }
+
+                        s = sink.watch_release(id);
+                        break;
+                    }
                     case EKind::SetName:
                         s = sink.set_name(remap(cmd.entity),
                                           cmd.size == 0 ? nullptr : payload(cmd),
@@ -431,6 +461,8 @@ namespace ecs
                 CreateN,
                 SetEnabled,
                 ArrayResize,
+                Observe,
+                Unobserve,
                 SetName,
             };
 

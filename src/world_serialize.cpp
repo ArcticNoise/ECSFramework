@@ -495,7 +495,7 @@ namespace ecs
         const bool write_arrays = !saved_entity_arrays.empty();
         std::vector<SavedNameRec> saved_names;
 
-        if (impl_->names_ != nullptr)
+        if (const Extras* extras = impl_->extras(); extras != nullptr && extras->names != nullptr)
         {
             for (Entity entity : entities)
             {

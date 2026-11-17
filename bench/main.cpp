@@ -867,6 +867,94 @@ namespace
             g_name_hits += found.index;
         }
     }
+
+    constexpr int kObserverEntities = 4096;
+    ecs::World* g_type_observer = nullptr;
+    std::vector<ecs::Entity>* g_type_observer_entities = nullptr;
+    ecs::World* g_entity_observer = nullptr;
+    std::vector<ecs::Entity>* g_entity_observer_entities = nullptr;
+    double g_observer_sum = 0;
+
+    void prepare_type_observer()
+    {
+        if (g_type_observer != nullptr)
+        {
+            return;
+        }
+
+        static ecs::World world = make_world();
+        static_cast<void>(world.register_component<BenchPosition>());
+        static_cast<void>(world.build());
+        static std::vector<ecs::Entity> entities;
+        entities.reserve(static_cast<std::size_t>(kObserverEntities));
+
+        for (int i = 0; i < kObserverEntities; ++i)
+        {
+            const ecs::Entity entity = world.create();
+            static_cast<void>(world.add<BenchPosition>(entity, {static_cast<float>(i), 0.f, 0.f}));
+            entities.push_back(entity);
+        }
+
+        static_cast<void>(world.observer<ecs::OnModified<BenchPosition>>(
+            [](ecs::Entity, const BenchPosition& position)
+            {
+                g_observer_sum += static_cast<double>(position.x);
+            }));
+        g_type_observer = &world;
+        g_type_observer_entities = &entities;
+    }
+
+    void run_type_observer()
+    {
+        prepare_type_observer();
+        g_observer_sum = 0;
+
+        for (ecs::Entity entity : *g_type_observer_entities)
+        {
+            static_cast<void>(g_type_observer->set<BenchPosition>(entity, {1.f, 0.f, 0.f}));
+        }
+    }
+
+    void prepare_entity_observer()
+    {
+        if (g_entity_observer != nullptr)
+        {
+            return;
+        }
+
+        static ecs::World world = make_world();
+        static_cast<void>(world.register_component<BenchPosition>());
+        static_cast<void>(world.build());
+        static std::vector<ecs::Entity> entities;
+        entities.reserve(static_cast<std::size_t>(kObserverEntities));
+
+        for (int i = 0; i < kObserverEntities; ++i)
+        {
+            const ecs::Entity entity = world.create();
+            static_cast<void>(world.add<BenchPosition>(entity, {static_cast<float>(i), 0.f, 0.f}));
+            entities.push_back(entity);
+        }
+
+        static_cast<void>(world.observe<ecs::OnModified<BenchPosition>>(
+            entities.front(),
+            [](ecs::Entity, const BenchPosition& position)
+            {
+                g_observer_sum += static_cast<double>(position.x);
+            }));
+        g_entity_observer = &world;
+        g_entity_observer_entities = &entities;
+    }
+
+    void run_entity_observer()
+    {
+        prepare_entity_observer();
+        g_observer_sum = 0;
+
+        for (ecs::Entity entity : *g_entity_observer_entities)
+        {
+            static_cast<void>(g_entity_observer->set<BenchPosition>(entity, {1.f, 0.f, 0.f}));
+        }
+    }
 #endif
 
     ecs::World* g_disabled = nullptr;
@@ -936,6 +1024,8 @@ int main()
         {"prefab_instantiate", &prepare_features, &run_prefab},
         {"save_roundtrip", &prepare_features, &run_save},
         {"name_lookup_100k", &prepare_names, &run_names},
+        {"observer_modified_4k", &prepare_type_observer, &run_type_observer},
+        {"entity_observer_modified_4k", &prepare_entity_observer, &run_entity_observer},
 #endif
     };
     const Case tag_cases[] = {

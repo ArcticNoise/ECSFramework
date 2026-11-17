@@ -169,9 +169,9 @@ namespace ecs
                 arrays_release_world();
             }
 
-            if (impl_ != nullptr && impl_->names_ != nullptr)
+            if (impl_ != nullptr && impl_->extras() != nullptr)
             {
-                names_free();
+                extras_free();
             }
 
             impl_ = std::move(other.impl_);
@@ -187,10 +187,49 @@ namespace ecs
             arrays_release_world();
         }
 
-        if (impl_ != nullptr && impl_->names_ != nullptr)
+        if (impl_ != nullptr && impl_->extras() != nullptr)
+        {
+            extras_free();
+        }
+    }
+
+    Extras& World::Impl::ensure_extras()
+    {
+        if (Extras* existing = extras())
+        {
+            return *existing;
+        }
+
+        // Parallel parts can reach here together through observe.
+        static std::mutex mutex;
+        const std::lock_guard<std::mutex> lock(mutex);
+        Extras* made = extras_.load(std::memory_order_relaxed);
+
+        if (made == nullptr)
+        {
+            made = new Extras();
+            extras_.store(made, std::memory_order_release);
+        }
+
+        return *made;
+    }
+
+    void World::extras_free() noexcept
+    {
+        Extras* extras = impl_->extras();
+
+        if (extras->watches != nullptr)
+        {
+            watches_free();
+        }
+
+        if (extras->names != nullptr)
         {
             names_free();
         }
+
+        delete extras;
+        impl_->extras_.store(nullptr, std::memory_order_release);
     }
 
     void World::note_mark_interest(const void* key, bool changed, bool added)

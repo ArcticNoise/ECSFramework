@@ -91,7 +91,23 @@ namespace ecs
         slot.invoke = invoke;
         slot.destroy = destroy;
         slot.alive = true;
-        impl_->observer_order_.push_back(index);
+        std::vector<std::uint32_t>& order = impl_->observer_order_;
+        auto at = order.end();
+
+        // Watches run after every type-wide observer of the same event, so a type-wide
+        // observer goes in before the first watch hook.
+        if (invoke != &detail::watch_dispatch)
+        {
+            at = std::find_if(order.begin(),
+                              order.end(),
+                              [this](std::uint32_t other)
+                              {
+                                  return impl_->observer_slots_[other].invoke ==
+                                         &detail::watch_dispatch;
+                              });
+        }
+
+        order.insert(at, index);
 
         if (array)
         {
@@ -437,6 +453,12 @@ namespace ecs
 
                 for (Entity e : impl_->destroy_batch_)
                 {
+                    if (const Extras* extras = impl_->extras();
+                        extras != nullptr && extras->watches != nullptr)
+                    {
+                        watches_drop(e);
+                    }
+
                     if (impl_->pool_.alive(e))
                     {
                         static_cast<void>(impl_->pool_.destroy(e));
@@ -555,6 +577,12 @@ namespace ecs
         }
 
         impl_->draining_ = false;
+
+        // Modified watches recorded in the step this drain closes start with the next one.
+        if (const Extras* extras = impl_->extras(); extras != nullptr && extras->watches != nullptr)
+        {
+            watches_arm();
+        }
 
         if (st != EStatus::Ok)
         {
