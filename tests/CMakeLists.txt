@@ -59,6 +59,7 @@ add_executable(ecs_tests
     test_chunk_entities.cpp
     test_arrays.cpp
     test_prefab_override.cpp
+    test_names.cpp
 )
 
 target_link_libraries(ecs_tests

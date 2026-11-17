@@ -749,6 +749,8 @@ namespace
         }
     }
 
+    std::uint64_t g_name_hits = 0;
+
 #if defined(ECS_BENCH_FEATURES)
     ecs::World* g_relation = nullptr;
     std::vector<ecs::Entity>* g_relation_entities = nullptr;
@@ -828,6 +830,42 @@ namespace
         static_cast<void>(loaded.register_relation<BenchLink>());
         static_cast<void>(loaded.build());
         static_cast<void>(loaded.load(saved.value()));
+    }
+
+    ecs::World* g_names = nullptr;
+    std::vector<std::string>* g_name_keys = nullptr;
+
+    void prepare_names()
+    {
+        if (g_names != nullptr)
+        {
+            return;
+        }
+
+        static ecs::World world = make_world();
+        static std::vector<std::string> keys;
+        keys.reserve(static_cast<std::size_t>(kStructuralEntities));
+
+        for (int i = 0; i < kStructuralEntities; ++i)
+        {
+            const ecs::Entity entity = world.create();
+            keys.push_back("n" + std::to_string(i));
+            static_cast<void>(world.set_name(entity, keys.back()));
+        }
+
+        g_names = &world;
+        g_name_keys = &keys;
+    }
+
+    void run_names()
+    {
+        g_name_hits = 0;
+
+        for (const std::string& key : *g_name_keys)
+        {
+            const ecs::Entity found = g_names->find_by_name(key);
+            g_name_hits += found.index;
+        }
     }
 
     constexpr int kObserverEntities = 4096;
@@ -985,6 +1023,7 @@ int main()
         {"relation_add_remove", &prepare_features, &run_relation},
         {"prefab_instantiate", &prepare_features, &run_prefab},
         {"save_roundtrip", &prepare_features, &run_save},
+        {"name_lookup_100k", &prepare_names, &run_names},
         {"observer_modified_4k", &prepare_type_observer, &run_type_observer},
         {"entity_observer_modified_4k", &prepare_entity_observer, &run_entity_observer},
 #endif
@@ -1196,6 +1235,6 @@ int main()
               << " span_clear " << span_clear << " tag_clear " << tag_clear << " tag_errors "
               << g_tag_errors << " sparse_sum " << g_changed_sparse_sum << " plain_read_sum "
               << g_plain_read_sum << " rel_sum " << g_rel_term_sum << " disabled_sum "
-              << g_disabled_sum << '\n';
+              << g_disabled_sum << " name_hits " << g_name_hits << '\n';
     return (tag_clear == 1 && rel_match == 1) ? 0 : 1;
 }

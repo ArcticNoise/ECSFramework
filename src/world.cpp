@@ -174,6 +174,11 @@ namespace ecs
                 release_watches();
             }
 
+            if (impl_ != nullptr && impl_->names_ != nullptr)
+            {
+                names_free();
+            }
+
             impl_ = std::move(other.impl_);
         }
 
@@ -190,6 +195,11 @@ namespace ecs
         if (impl_ != nullptr && impl_->watches_ != nullptr)
         {
             release_watches();
+        }
+
+        if (impl_ != nullptr && impl_->names_ != nullptr)
+        {
+            names_free();
         }
     }
 

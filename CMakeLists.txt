@@ -54,6 +54,7 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/world_enable.cpp
     src/world_array.cpp
     src/world_watch.cpp
+    src/world_name.cpp
 )
 add_library(ECSFramework::ECSFramework ALIAS ECSFramework)
 

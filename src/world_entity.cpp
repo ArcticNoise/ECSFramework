@@ -489,6 +489,11 @@ namespace ecs
             return EStatus::InvalidEntity;
         }
 
+        if (impl_->names_ != nullptr)
+        {
+            names_release(entity);
+        }
+
         if (!impl_->has_kind(EObserverKind::Removed))
         {
             if (impl_->watches_ != nullptr)
@@ -660,6 +665,11 @@ namespace ecs
         if (impl_->arrays_ != nullptr)
         {
             arrays_feed_hash(hash, &fnv1a_feed);
+        }
+
+        if (impl_->names_ != nullptr)
+        {
+            names_feed_hash(hash, &fnv1a_feed);
         }
 
         return hash;
@@ -1278,6 +1288,11 @@ namespace ecs
         if (impl_->watches_ != nullptr)
         {
             release_watches();
+        }
+
+        if (impl_->names_ != nullptr)
+        {
+            names_free();
         }
 
         impl_->frame_ = 0;

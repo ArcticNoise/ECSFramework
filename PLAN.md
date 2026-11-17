@@ -1421,7 +1421,12 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
-### Task 36: Per-entity observers
+### Task 36: Entity names
+
+**Files:** `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/CommandSink.hpp`, `src/world_name.cpp`, `src/world_impl.hpp` (one pointer at the end of `Impl`), `src/command_buffer.hpp`, `src/command_buffer.cpp`, `src/world_entity.cpp`, `src/world.cpp`, `src/world_serialize.cpp`, `tests/test_names.cpp`, `bench/main.cpp`, `docs/design.md`, `README.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `docs/design.md` Entity names. Unique per world. `string_view` in and out, at most 64 bytes, owned by the `World`. `find_by_name` does not scan entities. `destroy` frees the name before a recycled slot can be read. Inside `update`, `each`, and `parallel_each` the write is a command; lookups see committed names. Merged part order makes the result independent of `thread_count`. Live names are in `state_hash`. Save version 5 is the trailer and is written only when a saved entity has a name. Versions 1 through 4 still load. An `Append` name that collides with a live name is `AlreadyExists` and leaves the world unchanged. A failed `load` leaves names unchanged. Prefab instantiate and `clone` do not copy a name. A world that never stores a name does not allocate the table.
+### Task 37: Per-entity observers
 
 **Files:** `include/ecs/EntityObserverId.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/CommandSink.hpp`, `include/ecs/ecs.hpp`, `src/world_watch.cpp`, `src/world_impl.hpp`, `src/world_observer.cpp`, `src/world_entity.cpp`, `src/world.cpp`, `src/world_serialize.cpp`, `src/command_buffer.hpp`, `src/command_buffer.cpp`, `CMakeLists.txt`, `tests/test_entity_observer.cpp`, `bench/main.cpp`, `docs/design.md`, `README.md`, `.grok/skills/ecs-framework/SKILL.md`
 
@@ -1460,7 +1465,8 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Chunk entities | 33 |
 | Dynamic arrays | 34 |
 | Prefab overrides | 35 |
-| Per-entity observers | 36 |
+| Entity names | 36 |
+| Per-entity observers | 37 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |

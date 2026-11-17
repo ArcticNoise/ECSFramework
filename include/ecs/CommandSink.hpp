@@ -48,6 +48,7 @@ namespace ecs
         EStatus set_enabled(Entity entity, bool enabled);
         EStatus realize_watch(Entity entity, EntityObserverId id);
         EStatus unobserve_watch(EntityObserverId id);
+        EStatus set_name(Entity entity, const void* bytes, std::uint32_t size);
         void note_pending(Entity pending, Entity real);
 
     private:

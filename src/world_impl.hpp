@@ -1095,11 +1095,13 @@ namespace ecs
         };
 
         std::vector<SerializerEntry> serializers_;
-        // Owned ArrayStore (world_array.cpp), freed by ~World. Raw and last, so neither ~Impl
-        // nor the offset of any other member changes.
+        // Owned ArrayStore (world_array.cpp), freed by ~World. Raw and at the end, so neither
+        // ~Impl nor the offset of any earlier member changes.
         void* arrays_ = nullptr;
         // Per-entity watches (world_watch.cpp). Null until the first observe. Raw, same reason.
         void* watches_ = nullptr;
+        // Owned NameTable (world_name.cpp), freed by ~World and reset. Raw for the same reason.
+        void* names_ = nullptr;
 
         SerializerEntry& serializer_entry(const void* key);
 

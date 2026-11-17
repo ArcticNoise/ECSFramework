@@ -1208,3 +1208,47 @@ TEST(Arrays, EachChunkEntitiesIndexArrays)
         });
     EXPECT_EQ(rows, 5);
 }
+
+TEST(Arrays, LoadPastTheObserverCeilingKeepsObserversRunning)
+{
+    ecs::World source{cfg()};
+    prepare(source);
+    const ecs::Entity row = source.create();
+    ASSERT_EQ(source.array_resize<ArrItem>(row, 1), ecs::EStatus::Ok);
+    const auto blob = source.save();
+    ASSERT_TRUE(blob.has_value());
+
+    ecs::World world{cfg()};
+    prepare(world);
+    bool echo = true;
+    int marked = 0;
+    // Every OnArrayModified touches the array again, so the load's drain hits the ceiling.
+    const auto touch = [&](ecs::Entity entity)
+    {
+        if (echo)
+        {
+            static_cast<void>(world.array_mut<ArrItem>(entity));
+        }
+    };
+    ASSERT_TRUE(world.observer<ecs::OnArrayAdded<ArrItem>>(touch).has_value());
+    ASSERT_TRUE(world.observer<ecs::OnArrayModified<ArrItem>>(touch).has_value());
+    ASSERT_TRUE(world
+                    .observer<ecs::OnAdded<ArrMarker>>(
+                        [&](ecs::Entity, const ArrMarker&)
+                        {
+                            ++marked;
+                        })
+                    .status() == ecs::EStatus::Ok);
+
+    EXPECT_EQ(world.load(blob.value()), ecs::EStatus::Internal);
+    EXPECT_EQ(world.last_status(), ecs::EStatus::Internal);
+    EXPECT_TRUE(world.alive(row));
+    EXPECT_EQ(world.array_count<ArrItem>(row), 1u);
+
+    // The load returned with the world usable: observers drain as before.
+    echo = false;
+    ASSERT_EQ(world.add<ArrMarker>(row, {1}), ecs::EStatus::Ok);
+    EXPECT_EQ(marked, 1);
+    ASSERT_EQ(world.array_resize<ArrItem>(row, 2), ecs::EStatus::Ok);
+    EXPECT_EQ(world.array_count<ArrItem>(row), 2u);
+}

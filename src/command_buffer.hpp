@@ -57,6 +57,7 @@ namespace ecs
             void array_resize(Entity entity, std::uint16_t array_id, std::uint32_t count);
             void record_watch(Entity entity, EntityObserverId id);
             void record_unwatch(EntityObserverId id);
+            void set_name(Entity entity, const void* bytes, std::uint32_t size);
             EStatus instantiate(World& world,
                                 std::uint32_t index,
                                 std::uint32_t generation,
@@ -408,6 +409,11 @@ namespace ecs
                         s = sink.unobserve_watch(id);
                         break;
                     }
+                    case EKind::SetName:
+                        s = sink.set_name(remap(cmd.entity),
+                                          cmd.size == 0 ? nullptr : payload(cmd),
+                                          cmd.size);
+                        break;
                     }
 
                     statuses_[i] = s;
@@ -457,6 +463,7 @@ namespace ecs
                 ArrayResize,
                 Observe,
                 Unobserve,
+                SetName,
             };
 
             struct Command
