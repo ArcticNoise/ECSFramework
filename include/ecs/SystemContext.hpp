@@ -2,9 +2,11 @@
 
 #include <ecs/EStatus.hpp>
 #include <ecs/Entity.hpp>
+#include <ecs/EntityObserverId.hpp>
 #include <ecs/FrameIndex.hpp>
 #include <ecs/PrefabId.hpp>
 #include <ecs/PrefabOverride.hpp>
+#include <ecs/Result.hpp>
 
 #include <cstdint>
 #include <span>
@@ -93,6 +95,11 @@ namespace ecs
 
         template <typename T>
         [[nodiscard]] std::span<T> array_mut(Entity entity);
+
+        template <typename Event, typename Fn>
+        Result<EntityObserverId> observe(Entity entity, Fn&& fn);
+
+        EStatus unobserve(EntityObserverId id);
 
         template <typename T>
         EStatus emit(const T& value = {});

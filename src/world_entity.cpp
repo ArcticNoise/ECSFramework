@@ -491,6 +491,11 @@ namespace ecs
 
         if (!impl_->has_kind(EObserverKind::Removed))
         {
+            if (impl_->watches_ != nullptr)
+            {
+                drop_watches(entity);
+            }
+
             impl_->detach(entity);
             const EStatus s = impl_->pool_.destroy(entity);
             forget_pending_for(entity);
@@ -1268,6 +1273,11 @@ namespace ecs
         if (impl_->arrays_ != nullptr)
         {
             arrays_reset();
+        }
+
+        if (impl_->watches_ != nullptr)
+        {
+            release_watches();
         }
 
         impl_->frame_ = 0;

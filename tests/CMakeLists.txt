@@ -30,6 +30,7 @@ add_executable(ecs_tests
     test_cross_world.cpp
     test_observers.cpp
     test_observer_unsubscribe.cpp
+    test_entity_observer.cpp
     test_system_enable.cpp
     test_query_terms.cpp
     test_mark_model.cpp

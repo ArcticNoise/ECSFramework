@@ -430,13 +430,18 @@ namespace ecs
                         bytes = data.data() + ev.offset;
                     }
 
-                    impl_->fire(ev.kind, ev.entity, ev.type, bytes);
+                    impl_->fire(ev.kind, ev.entity, ev.type, bytes, ev.ticket);
                 }
 
                 impl_->current_commands_ = nullptr;
 
                 for (Entity e : impl_->destroy_batch_)
                 {
+                    if (impl_->watches_ != nullptr)
+                    {
+                        drop_watches(e);
+                    }
+
                     if (impl_->pool_.alive(e))
                     {
                         static_cast<void>(impl_->pool_.destroy(e));
@@ -506,7 +511,11 @@ namespace ecs
                             impl_->singletons_[m.type].present)
                         {
                             ptr = impl_->singletons_[m.type].data.get();
-                            impl_->fire(EObserverKind::Modified, kNullEntity, m.type, ptr);
+                            impl_->fire(EObserverKind::Modified,
+                                        kNullEntity,
+                                        m.type,
+                                        ptr,
+                                        std::numeric_limits<std::uint32_t>::max());
                         }
 
                         continue;
@@ -528,7 +537,11 @@ namespace ecs
                     }
 
                     ptr = impl_->store_.component_ptr(loc.archetype, loc.row, m.type);
-                    impl_->fire(EObserverKind::Modified, e, m.type, ptr);
+                    impl_->fire(EObserverKind::Modified,
+                                e,
+                                m.type,
+                                ptr,
+                                std::numeric_limits<std::uint32_t>::max());
                 }
 
                 impl_->current_commands_ = nullptr;

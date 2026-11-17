@@ -722,6 +722,8 @@ namespace ecs
             ComponentTypeId type = 0;
             std::uint32_t size = 0;
             std::uint32_t offset = 0;
+            // Watches inserted after this value do not see the event.
+            std::uint32_t ticket = 0;
         };
 
         ~Impl()
@@ -802,6 +804,17 @@ namespace ecs
             return info.value().id == type;
         }
 
+        void queue_watched(EObserverKind kind,
+                           Entity entity,
+                           ComponentTypeId type,
+                           const void* bytes);
+        [[nodiscard]] std::uint32_t watch_ticket() const;
+        void invoke_watches(EObserverKind kind,
+                            Entity entity,
+                            ComponentTypeId type,
+                            const void* bytes,
+                            std::uint32_t ticket);
+
         void queue_event(EObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes)
         {
             if (!has_kind(kind))
@@ -827,8 +840,15 @@ namespace ecs
                 }
             }
 
+            // One null check. The store exists only after the first per-entity watch.
             if (!any)
             {
+                if (watches_ == nullptr)
+                {
+                    return;
+                }
+
+                queue_watched(kind, entity, type, bytes);
                 return;
             }
 
@@ -841,6 +861,7 @@ namespace ecs
             ev.type = type;
             ev.size = info.size;
             ev.offset = static_cast<std::uint32_t>(offset);
+            ev.ticket = watches_ == nullptr ? 0u : watch_ticket();
             events_.push_back(ev);
         }
 
@@ -861,7 +882,11 @@ namespace ecs
             }
         }
 
-        void fire(EObserverKind kind, Entity entity, ComponentTypeId type, const void* bytes)
+        void fire(EObserverKind kind,
+                  Entity entity,
+                  ComponentTypeId type,
+                  const void* bytes,
+                  std::uint32_t ticket)
         {
             alignas(64) unsigned char dummy[64]{};
             const void* payload = bytes != nullptr ? bytes : &dummy;
@@ -902,6 +927,11 @@ namespace ecs
                 o.invoke(o.fn, entity, payload);
                 invoking_observer_ = false;
                 flush_deferred_observers();
+            }
+
+            if (watches_ != nullptr)
+            {
+                invoke_watches(kind, entity, type, payload, ticket);
             }
         }
 
@@ -1068,6 +1098,8 @@ namespace ecs
         // Owned ArrayStore (world_array.cpp), freed by ~World. Raw and last, so neither ~Impl
         // nor the offset of any other member changes.
         void* arrays_ = nullptr;
+        // Per-entity watches (world_watch.cpp). Null until the first observe. Raw, same reason.
+        void* watches_ = nullptr;
 
         SerializerEntry& serializer_entry(const void* key);
 

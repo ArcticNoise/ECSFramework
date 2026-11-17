@@ -1655,7 +1655,10 @@ namespace ecs
             }
 
             discard_observers();
+            suspend_watches(false);
         };
+
+        suspend_watches(true);
 
         if (!prefabs.empty() && impl_->prefabs_ == nullptr)
         {
@@ -1984,9 +1987,15 @@ namespace ecs
 
             if (committed != EStatus::Ok)
             {
+                suspend_watches(false);
                 note_status(committed, "load");
                 return committed;
             }
+        }
+
+        if (impl_->watches_ != nullptr)
+        {
+            release_watches();
         }
 
         if (impl_->defer_observer_drain_ > 0)

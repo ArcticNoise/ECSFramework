@@ -1421,6 +1421,16 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
+### Task 36: Per-entity observers
+
+**Files:** `include/ecs/EntityObserverId.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/CommandSink.hpp`, `include/ecs/ecs.hpp`, `src/world_watch.cpp`, `src/world_impl.hpp`, `src/world_observer.cpp`, `src/world_entity.cpp`, `src/world.cpp`, `src/world_serialize.cpp`, `src/command_buffer.hpp`, `src/command_buffer.cpp`, `CMakeLists.txt`, `tests/test_entity_observer.cpp`, `bench/main.cpp`, `docs/design.md`, `README.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `docs/design.md` Per-entity observers. `observe<OnAdded<T>|OnModified<T>|OnRemoved<T>>(entity, fn)` returns `Result<EntityObserverId>`. `unobserve` drops that id. Relation and array events are not accepted. For one event, type-wide observers run first, then watches of that entity, both in registration order. Destroy drops that entity's watches after its `OnRemoved` callbacks. A stale generation does not fire. Registration and removal inside `update`, `each`, and `parallel_each` are commands. A successful `load` drops watches and keeps type-wide observers. `reset` does the same. `clone`, prefab instantiate, and entity move do not copy watches. `World` move keeps them. A world that never calls `observe` allocates no store. The 1'000'000 drain ceiling is unchanged. New bench cases are behind `ECS_BENCH_FEATURES`.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
 ## Self-review
 
 | Spec section | Task |
@@ -1450,6 +1460,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Chunk entities | 33 |
 | Dynamic arrays | 34 |
 | Prefab overrides | 35 |
+| Per-entity observers | 36 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |

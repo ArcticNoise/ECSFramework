@@ -18,6 +18,7 @@
 #include <ecs/Entity.hpp>
 #include <ecs/EntityGeneration.hpp>
 #include <ecs/EntityIndex.hpp>
+#include <ecs/EntityObserverId.hpp>
 #include <ecs/Exclude.hpp>
 #include <ecs/Excludes.hpp>
 #include <ecs/FrameIndex.hpp>

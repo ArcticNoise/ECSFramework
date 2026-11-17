@@ -55,6 +55,8 @@ namespace ecs
             void remove_relation(Entity source, Entity target, ComponentTypeId relation);
             void set_enabled(Entity entity, bool enabled);
             void array_resize(Entity entity, std::uint16_t array_id, std::uint32_t count);
+            void record_watch(Entity entity, EntityObserverId id);
+            void record_unwatch(EntityObserverId id);
             EStatus instantiate(World& world,
                                 std::uint32_t index,
                                 std::uint32_t generation,
@@ -378,6 +380,34 @@ namespace ecs
 
                         break;
                     }
+                    case EKind::Observe:
+                    {
+                        EntityObserverId id{};
+
+                        if (cmd.size != sizeof(id) ||
+                            !read_raw(payload(cmd), cmd.size, 0, &id, sizeof(id)))
+                        {
+                            s = EStatus::CorruptData;
+                            break;
+                        }
+
+                        s = sink.realize_watch(remap(cmd.entity), id);
+                        break;
+                    }
+                    case EKind::Unobserve:
+                    {
+                        EntityObserverId id{};
+
+                        if (cmd.size != sizeof(id) ||
+                            !read_raw(payload(cmd), cmd.size, 0, &id, sizeof(id)))
+                        {
+                            s = EStatus::CorruptData;
+                            break;
+                        }
+
+                        s = sink.unobserve_watch(id);
+                        break;
+                    }
                     }
 
                     statuses_[i] = s;
@@ -425,6 +455,8 @@ namespace ecs
                 CreateN,
                 SetEnabled,
                 ArrayResize,
+                Observe,
+                Unobserve,
             };
 
             struct Command
