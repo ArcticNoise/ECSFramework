@@ -148,6 +148,7 @@ namespace
     ecs::World* g_changed = nullptr;
     ecs::World* g_changed_sparse = nullptr;
     double g_changed_sparse_sum = 0;
+    double g_plain_read_sum = 0;
     ecs::World* g_optional = nullptr;
     ecs::World* g_tags = nullptr;
     std::vector<ecs::Entity>* g_tag_entities = nullptr;
@@ -543,8 +544,9 @@ namespace
     void run_plain_read()
     {
         g_plain->query<const BenchPosition>().each(
-            [](ecs::Entity, const BenchPosition&)
+            [](ecs::Entity, const BenchPosition& position)
             {
+                g_plain_read_sum += static_cast<double>(position.x);
             });
     }
 
@@ -834,6 +836,6 @@ int main()
     std::cout << "checksum " << checksum << " stripped " << stripped << " living "
               << g_structural->living_count() << " span_clear " << span_clear << " tag_clear "
               << tag_clear << " tag_errors " << g_tag_errors << " sparse_sum "
-              << g_changed_sparse_sum << '\n';
+              << g_changed_sparse_sum << " plain_read_sum " << g_plain_read_sum << '\n';
     return tag_clear == 1 ? 0 : 1;
 }
