@@ -1391,6 +1391,16 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
+### Task 33: Chunk entities
+
+**Files:** `include/ecs/World.hpp`, `tests/test_chunk_entities.cpp`, `README.md`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `each_chunk` / `parallel_each_chunk` call `fn(count, const Entity* entities, spans...)` when the callable does not accept `fn(count, spans...)`; `entities[i]` is the entity of row `i` of the run. The entity array and column pointers keep their address until the next structural change on that `World`, including playback when the outermost iteration returns.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
 ## Self-review
 
 | Spec section | Task |
@@ -1417,6 +1427,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Parallel each | 30 |
 | Relation query terms | 31 |
 | Enable bits | 32 |
+| Chunk entities | 33 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |
