@@ -96,6 +96,11 @@ namespace ecs::detail
 
     void ArchetypeStore::clear_rows()
     {
+        if (any_disabled_ != 0)
+        {
+            clear_disabled_state();
+        }
+
         for (Archetype& archetype : archetypes_)
         {
             archetype.chunks.clear();

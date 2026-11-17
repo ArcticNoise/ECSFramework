@@ -51,6 +51,7 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/world_entity_offsets.cpp
     src/world_parallel.cpp
     src/world_relation_query.cpp
+    src/world_enable.cpp
     src/world_array.cpp
 )
 add_library(ECSFramework::ECSFramework ALIAS ECSFramework)

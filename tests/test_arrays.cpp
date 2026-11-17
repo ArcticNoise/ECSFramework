@@ -523,7 +523,7 @@ TEST(Arrays, SaveLoadRoundTripVersionsAndRollback)
     const std::uint64_t hash = world.state_hash();
     auto saved = world.save();
     ASSERT_TRUE(saved.has_value());
-    EXPECT_EQ(blob_version(saved.value()), 3u);
+    EXPECT_EQ(blob_version(saved.value()), 4u);
 
     ecs::World loaded{cfg()};
     prepare(loaded);

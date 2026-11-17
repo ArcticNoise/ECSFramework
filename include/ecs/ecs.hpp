@@ -21,6 +21,7 @@
 #include <ecs/Exclude.hpp>
 #include <ecs/Excludes.hpp>
 #include <ecs/FrameIndex.hpp>
+#include <ecs/IncludeDisabled.hpp>
 #include <ecs/MessageTraits.hpp>
 #include <ecs/ObserverId.hpp>
 #include <ecs/OnAdded.hpp>
@@ -32,6 +33,7 @@
 #include <ecs/OnRelationModified.hpp>
 #include <ecs/OnRelationRemoved.hpp>
 #include <ecs/OnRemoved.hpp>
+#include <ecs/OnlyDisabled.hpp>
 #include <ecs/Optional.hpp>
 #include <ecs/Or.hpp>
 #include <ecs/PrefabId.hpp>

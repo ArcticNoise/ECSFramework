@@ -12,6 +12,7 @@ namespace
     constexpr std::uint32_t kVersion1 = 1;
     constexpr std::uint32_t kVersion2 = 2;
     constexpr std::uint32_t kVersion3 = 3;
+    constexpr std::uint32_t kVersion4 = 4;
 
     struct SavedArrayBlob
     {
@@ -128,6 +129,7 @@ namespace
     {
         ecs::Entity entity{};
         std::vector<Field> fields;
+        bool enabled = true;
     };
 
     struct SlotRec
@@ -329,7 +331,7 @@ namespace ecs
 
         if (selection.components != nullptr)
         {
-            std::fill(include.begin(), include.end(), 0);
+            std::fill(include.begin(), include.end(), static_cast<std::uint8_t>(0));
 
             for (std::uint32_t i = 0; i < selection.component_count; ++i)
             {
@@ -487,14 +489,40 @@ namespace ecs
 
         const bool write_arrays = !saved_entity_arrays.empty() || !saved_prefab_arrays.empty();
 
+        bool write_disabled = false;
+
+        if (impl_->store_.any_disabled())
+        {
+            for (Entity entity : entities)
+            {
+                const Impl::Location loc = impl_->locations_[entity.index];
+
+                if (!impl_->store_.row_is_enabled(loc.archetype, loc.row))
+                {
+                    write_disabled = true;
+                    break;
+                }
+            }
+        }
+
+        std::uint32_t version = kVersion1;
+
         if (write_arrays)
         {
-            write_payloads = true;
+            version = kVersion4;
+        }
+        else if (write_disabled)
+        {
+            version = kVersion3;
+        }
+        else if (write_payloads)
+        {
+            version = kVersion2;
         }
 
         Writer out;
         out.u32(kMagic);
-        out.u32(write_arrays ? kVersion3 : (write_payloads ? kVersion2 : kVersion1));
+        out.u32(version);
         out.u32(full_pool ? kFlagPool : 0);
         out.u32(static_cast<std::uint32_t>(type_count));
         out.u32(slot_count);
@@ -585,6 +613,13 @@ namespace ecs
                     return Result<std::vector<std::byte>>::err(status, "save");
                 }
             }
+
+            if (version >= kVersion3)
+            {
+                const std::uint8_t flag =
+                    impl_->store_.row_is_enabled(loc.archetype, loc.row) ? 1u : 0u;
+                out.u8(flag);
+            }
         }
 
         if (selection.singletons)
@@ -622,7 +657,7 @@ namespace ecs
             out.u32(record.target.index);
             out.u32(record.target.generation);
 
-            if (write_payloads)
+            if (version != kVersion1)
             {
                 out.u32(static_cast<std::uint32_t>(record.payload.size()));
                 out.raw(record.payload.data(), static_cast<std::uint32_t>(record.payload.size()));
@@ -736,8 +771,7 @@ namespace ecs
         const std::uint32_t magic = in.u32();
         const std::uint32_t version = in.u32();
 
-        if (!in.ok || magic != kMagic ||
-            (version != kVersion1 && version != kVersion2 && version != kVersion3))
+        if (!in.ok || magic != kMagic || version < kVersion1 || version > kVersion4)
         {
             note_status(EStatus::CorruptData, "CorruptData");
             return EStatus::CorruptData;
@@ -951,6 +985,19 @@ namespace ecs
                 record.fields.push_back(std::move(item));
             }
 
+            if (version >= kVersion3)
+            {
+                const std::uint8_t flag = in.u8();
+
+                if (!in.ok || flag > 1u)
+                {
+                    note_status(EStatus::CorruptData, "CorruptData");
+                    return EStatus::CorruptData;
+                }
+
+                record.enabled = flag != 0;
+            }
+
             records.push_back(std::move(record));
         }
 
@@ -1034,7 +1081,7 @@ namespace ecs
             record.target.index = in.u32();
             record.target.generation = in.u32();
 
-            if (version == kVersion2 || version == kVersion3)
+            if (version != kVersion1)
             {
                 const std::uint32_t size = in.u32();
 
@@ -1191,7 +1238,7 @@ namespace ecs
         std::vector<SavedArrayBlob> loaded_entity_arrays;
         std::vector<SavedArrayBlob> loaded_prefab_arrays;
 
-        if (version == kVersion3)
+        if (version == kVersion4)
         {
             const std::uint32_t entity_array_count = in.u32();
 
@@ -1837,6 +1884,18 @@ namespace ecs
                     return added;
                 }
             }
+
+            if (!records[record_index].enabled)
+            {
+                const EStatus enabled = set_enabled_now(real, false);
+
+                if (enabled != EStatus::Ok)
+                {
+                    rollback();
+                    note_status(enabled, "load");
+                    return enabled;
+                }
+            }
         }
 
         for (SingRec& record : singletons)
@@ -1910,12 +1969,12 @@ namespace ecs
                                     remap_of);
             }
 
-            const void* bytes =
+            const void* payload =
                 stored == expected && expected != 0 ? record.payload.data() : nullptr;
             const EStatus linked_status = apply_add_relation(record.relation,
                                                              source,
                                                              target,
-                                                             bytes,
+                                                             payload,
                                                              expected != 0 ? expected : 0);
 
             if (linked_status != EStatus::Ok)

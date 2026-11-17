@@ -54,6 +54,8 @@ add_executable(ecs_tests
     test_load_fuzz.cpp
     test_parallel_each.cpp
     test_relation_query.cpp
+    test_enable.cpp
+    test_chunk_entities.cpp
     test_arrays.cpp
 )
 

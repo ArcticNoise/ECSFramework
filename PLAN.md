@@ -1381,11 +1381,31 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
-### Task 32: Framework-owned dynamic arrays
+### Task 32: Enable bits
+
+**Files:** `include/ecs/IncludeDisabled.hpp`, `include/ecs/OnlyDisabled.hpp`, `include/ecs/QueryTerm.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/CommandSink.hpp`, `src/world_enable.cpp`, `src/archetype.hpp`, `src/archetype.cpp`, `src/bulk_append.cpp`, `src/world_component.cpp`, `src/command_buffer.hpp`, `src/world_entity.cpp`, `src/world_serialize.cpp`, `tests/test_enable.cpp`, `bench/main.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `docs/design.md` Entities and Queries. `set_enabled` / `is_enabled` keep the row in place. Queries, including relation terms, skip a disabled row unless they pass `IncludeDisabled` or `OnlyDisabled`; `get`, `has`, and relation walks still see it. Inside `update` and during iteration the call is a command. The bit survives archetype moves, the OneFrame strip, `clone`, and `load`. Save writes version 3 only when a saved entity is disabled. `state_hash` of a world with no disabled row is unchanged.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
+### Task 33: Chunk entities
+
+**Files:** `include/ecs/World.hpp`, `tests/test_chunk_entities.cpp`, `README.md`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `each_chunk` / `parallel_each_chunk` call `fn(count, const Entity* entities, spans...)` when the callable does not accept `fn(count, spans...)`; `entities[i]` is the entity of row `i` of the run. The entity array and column pointers keep their address until the next structural change on that `World`, including playback when the outermost iteration returns.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
+### Task 34: Framework-owned dynamic arrays
 
 **Files:** `include/ecs/ArrayTraits.hpp`, `include/ecs/OnArrayAdded.hpp`, `include/ecs/OnArrayModified.hpp`, `include/ecs/OnArrayRemoved.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/macros.hpp`, `src/world_array.cpp`, `src/array_hooks.hpp`, `tests/test_arrays.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
 
-**Contract:** `docs/design.md` Dynamic arrays. A per-entity run of a trivially copyable element type lives outside the chunk and is owned by the `World`. `register_array` before `build`. `array_resize` is structural and deferred inside `update` and `query().each`. `array_mut` writes an existing span in place. `parallel_each` may read and refuses every write with `AccessConflict`. `each_array_added` / `each_array_changed` and `OnArrayAdded` / `OnArrayModified` / `OnArrayRemoved` are the change signals. Save version 3 is the trailer and is written only when array bytes exist. `Append` remaps `Entity` fields declared with `set_entity_offsets` on the element type. A world that never registers an array allocates nothing and does not change `state_hash()`.
+**Contract:** `docs/design.md` Dynamic arrays. A per-entity run of a trivially copyable element type lives outside the chunk and is owned by the `World`. `register_array` before `build`. `array_resize` is structural and deferred inside `update` and `query().each`. `array_mut` writes an existing span in place. `parallel_each` may read and refuses every write with `AccessConflict`. `each_array_added` / `each_array_changed` and `OnArrayAdded` / `OnArrayModified` / `OnArrayRemoved` are the change signals. Save version 4 is the trailer and is written only when array bytes exist. `Append` remaps `Entity` fields declared with `set_entity_offsets` on the element type. A world that never registers an array allocates nothing and does not change `state_hash()`.
 
 - [x] Failing tests, then implementation, then green.
 
@@ -1416,7 +1436,9 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Column spans | 29 |
 | Parallel each | 30 |
 | Relation query terms | 31 |
-| Dynamic arrays | 32 |
+| Enable bits | 32 |
+| Chunk entities | 33 |
+| Dynamic arrays | 34 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |
