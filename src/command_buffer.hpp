@@ -53,6 +53,7 @@ namespace ecs
                               const void* payload = nullptr,
                               std::uint32_t payload_size = 0);
             void remove_relation(Entity source, Entity target, ComponentTypeId relation);
+            void array_resize(Entity entity, std::uint16_t array_id, std::uint32_t count);
             EStatus instantiate(World& world,
                                 std::uint32_t index,
                                 std::uint32_t generation,
@@ -302,6 +303,20 @@ namespace ecs
 
                         break;
                     }
+                    case EKind::ArrayResize:
+                    {
+                        std::uint32_t count = 0;
+
+                        if (cmd.size != sizeof(count) ||
+                            !read_raw(payload(cmd), cmd.size, 0, &count, sizeof(count)))
+                        {
+                            s = EStatus::CorruptData;
+                            break;
+                        }
+
+                        s = sink.array_resize(remap(cmd.entity), cmd.type, count);
+                        break;
+                    }
                     case EKind::Instantiate:
                     {
                         struct Header
@@ -386,6 +401,7 @@ namespace ecs
                 Instantiate,
                 Clone,
                 CreateN,
+                ArrayResize,
             };
 
             struct Command

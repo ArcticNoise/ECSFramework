@@ -234,6 +234,42 @@ During `update`, `emit` appends to that system's pending lane. After the wave jo
 
 Messages exist until the end of the current successful `update()`: after all Late systems, their observers, and the OneFrame strip, before `frame++`. They then clear. A failed `update()` that skips the strip (for example `AccessConflict`) leaves the committed queue in place. `emit` during OneFrame cleanup is `Internal` and does not enqueue. `reset` drops queued messages and keeps message type registrations. Messages are not part of save/load. `state_hash()` feeds committed payloads after relation pairs, by message id, then emit order. After a successful `update()` or `reset()` the queue is empty, so that extra feed is absent.
 
+### Dynamic arrays
+
+A component stays trivially copyable and does not own memory. A dynamic array is a per-entity run of a trivially copyable element type whose bytes live outside the chunk, owned by the `World`. Do not register the same C++ type as both a component and an array.
+
+```cpp
+struct Item { int v; };
+ECS_ARRAY(Item);
+world.register_array<Item>();
+world.array_resize<Item>(entity, 4);
+std::span<Item> items = world.array_mut<Item>(entity);
+std::span<const Item> read = world.array<Item>(entity);
+world.array_count<Item>(entity);
+world.each_array_added<Item>([](Entity entity) {});
+world.each_array_changed<Item>([](Entity entity) {});
+world.prefab_set_array<Item>(node, std::span<const Item>{});
+world.observer<OnArrayAdded<Item>>([](Entity entity) {});
+world.observer<OnArrayModified<Item>>([](Entity entity) {});
+world.observer<OnArrayRemoved<Item>>([](Entity entity) {});
+```
+
+`ECS_ARRAY` specializes `ArrayTraits` and `static_assert`s trivial copy, trivial destruction, and a non-empty element. It does not register the type. `register_array` is `WorldNotBuilt` after the first successful `build()`, `InvalidComponent` for the name `"UNREGISTERED"` or an empty name, `DuplicateRegistration` for a repeated type or name, and `CapacityExceeded` past 65535 types. Dense ids are assigned at `build()` by lexicographic name. `array_resize`, `array`, `array_mut`, `array_count`, and `prefab_set_array` of an unregistered type are `InvalidComponent` (the count and the spans are empty). A null entity is `InvalidEntity`. A dead or stale entity is `InvalidEntity` on write and an empty span or a zero count on read.
+
+New elements are zero-initialized. `array_resize` to the current count is a no-op. Shrinking drops the live count and keeps capacity; the next grow inside that capacity zeroes the new tail. A byte count that does not fit in `uint32_t`, or an allocation failure, is `CapacityExceeded` and leaves the previous bytes in place. `array_resize(entity, 0)` frees the buffer.
+
+The bytes are not an archetype column. Adding or removing a component does not move or clear them. `destroy` fires `OnArrayRemoved` while the entity is still alive, then frees every array on that entity. A recycled index starts empty. `reset` drops the bytes and keeps the registrations and ids, so `state_hash()` matches a freshly built world with the same registrations. Move of a `World` keeps the arrays. A world that never calls `register_array` does not allocate the side table, and `each` / `add` / `remove` / query / chunk iteration do not consult it.
+
+`array_resize` is structural. Inside `update` or `query().each` it is recorded and returns `Ok` without changing the visible count; playback applies it, including onto an entity created earlier in the same buffer. `array`, `array_count`, and `array_mut` during that callback see the pre-command bytes. `array_mut` of an existing non-empty span applies immediately. An empty span does not mark and does not fire an observer. `parallel_each` may read an array. Any write from `parallel_each`, including `array_resize` and `array_mut`, and including the one-part path, returns `AccessConflict`, records nothing, and sets `last_error()` to `"<SystemName> parallel_each"`. The side table is not split by chunk.
+
+Access uses the same `Reads<T>` / `Writes<T>` lists as a component of that element type. Two writers conflict, so they do not share a wave. An undeclared read or write is `AccessConflict` with `"<SystemName> read <Name>"` or `"<SystemName> write <Name>"`. A write into another world is `"<SystemName> cross-world"`. A read of another world's arrays is allowed. `clone` of an entity that has a non-empty array requires `Writes` for that type, copies the bytes, fires `OnArrayAdded`, and does not remap `Entity` fields inside elements.
+
+Change filters are `each_array_added` and `each_array_changed`, not `query<Changed<T>>` or `query<Added<T>>`. The call requires `Reads` or `Writes` and visits entity index order, snapshotted before callbacks. `0→n` sets `Added` and fires `OnArrayAdded`. A later edit of a non-empty array sets `Changed`, fires `OnArrayModified`, and leaves `Added` set. `n→0` fires `OnArrayRemoved` and clears both bits. `array_mut` on a non-empty span sets `Changed` and fires `OnArrayModified` once per call. Bits clear at the end of a successful `update()`, after relation marks. A failed `update()` keeps them. The callbacks are `void(Entity)`. They do not receive the element type, and `OnAdded<T>` does not run for the array. During a system they queue with that system and run after its playback. Outside a system they run before the call returns. The same 1'000'000 ceiling returns `Internal`; the bytes still change and `destroy` still frees.
+
+`prefab_set_array` stores template bytes on a built world. An empty span clears that node. `instantiate` copies them onto each new entity in type-id order and fires `OnArrayAdded`. Later writes to the entity do not change the template. `destroy_prefab` drops every node's template arrays. Prefab templates are not part of `state_hash()`.
+
+`state_hash()` feeds non-empty live arrays after committed messages: array id ascending, then entity index ascending, then generation, count, and the live bytes. Empty registrations and prefab templates are not fed. A world with no array bytes hashes the same as one that never registered an array, once messages are also empty.
+
 ### Registration
 
 ```cpp
@@ -359,6 +395,14 @@ public:
     template <typename Event, typename Fn>
     Result<ObserverId> observer(Fn&&);     // Event = OnAdded<T> / OnModified<T> / OnRemoved<T>
     EStatus remove_observer(ObserverId);
+    EStatus register_array<T>();
+    EStatus array_resize<T>(Entity, std::uint32_t count);
+    std::uint32_t array_count<T>(Entity) const;
+    std::span<const T> array<T>(Entity) const;
+    std::span<T> array_mut<T>(Entity);
+    template <typename T, typename Fn> void each_array_added(Fn&&);
+    template <typename T, typename Fn> void each_array_changed(Fn&&);
+    EStatus prefab_set_array<T>(PrefabId, std::span<const T>);
     EStatus register_message<T>();
     EStatus emit<T>(const T& = {});
     std::uint32_t message_count<T>() const;
@@ -375,7 +419,7 @@ public:
 
 Move construction and move assignment transfer the implementation. The destination keeps the entities, component values, singletons, systems, observers, relations, prefabs, frame index, configuration, and `state_hash()`. The moved-from world owns nothing. Destroying it is valid. Move-assigning into it is valid. Move-assigning from it leaves the target with no implementation and destroys the target's previous one. Any other use of a moved-from world is outside the contract.
 
-`state_hash()` exists for tests and regression checks. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`. Relation pairs are fed after singletons only when at least one pair exists: relation id ascending, then source `Entity`, then target `Entity`, then the payload bytes when that type stores a payload. A world that has never registered a relation, or has registered relations but stores no pairs, feeds no extra bytes. Committed messages are fed after relation pairs, by message id ascending, then the payload bytes in emit order. After a successful `update()` or `reset()` that extra feed is absent. Prefab definitions are not part of the hash. Change-filter marks are not part of the hash.
+`state_hash()` exists for tests and regression checks. Hash order: live entities by index, then each entity's components by `ComponentTypeId`, then singletons by `ComponentTypeId`. Relation pairs are fed after singletons only when at least one pair exists: relation id ascending, then source `Entity`, then target `Entity`, then the payload bytes when that type stores a payload. A world that has never registered a relation, or has registered relations but stores no pairs, feeds no extra bytes. Committed messages are fed after relation pairs, by message id ascending, then the payload bytes in emit order. After a successful `update()` or `reset()` that extra feed is absent. Non-empty dynamic arrays are fed after messages: array id, entity index, generation, count, then the live bytes. Prefab array templates are not fed. A world with no array bytes feeds nothing extra. Prefab definitions are not part of the hash. Change-filter marks are not part of the hash.
 
 `add<T, U, Rest...>(entity, t, u, rest...)` and `remove<Ts...>(entity)` take one or more component types. `SystemContext` forwards the same templates. The call moves the entity once, including when the pack has a single type. Types a single `add` would reject as `AlreadyExists` (already on the entity, or repeated in the pack) and types a single `remove` would reject as `NotFound` (absent, or repeated) are skipped. The other types still change. `IsSingleton` and `InvalidComponent` skip that type and do not write it onto the entity. A dead or stale entity returns `InvalidEntity` and changes nothing. Every type is checked against `Writes` before a move or a command. The first missing type returns `AccessConflict` and the call changes nothing. The returned status is the first non-`Ok` in pack order, except that a drain failure (`Internal`) from an observer replaces it.
 
@@ -522,6 +566,11 @@ public:
     EStatus add<T, U, Rest...>(Entity, const T&, const U&, const Rest&...);
     EStatus remove<Ts...>(Entity);
     EStatus emit<T>(const T& = {});
+    EStatus array_resize<T>(Entity, std::uint32_t count);
+    std::uint32_t array_count<T>(Entity) const;
+    std::span<const T> array<T>(Entity) const;
+    std::span<T> array_mut<T>(Entity);
+    EStatus prefab_set_array<T>(PrefabId, std::span<const T>);
     std::uint32_t message_count<T>() const;
     template <typename T, typename Fn>
     void each_message(Fn&&) const;
@@ -671,7 +720,7 @@ Entity roots[8];
 world.instantiate_n(root, 8, roots);
 ```
 
-`instantiate` clones every node in the graph. Creation order is node order (the root is first, then `prefab_add_node` order). Components are applied in `ComponentTypeId` order, then relations in relation-id order. The returned entity is the clone of the `PrefabId` that was passed, which is the root when that id is the root. `DestroySource` links such as `ChildOf` are real relations on the clones, so destroying the parent destroys the children.
+`instantiate` clones every node in the graph. Creation order is node order (the root is first, then `prefab_add_node` order). Components are applied in `ComponentTypeId` order, then that node's dynamic arrays in array-id order, then relations in relation-id order. `prefab_set_array<T>` records the template bytes. An empty span clears them. `destroy_prefab` drops those bytes with the graph. The returned entity is the clone of the `PrefabId` that was passed, which is the root when that id is the root. `DestroySource` links such as `ChildOf` are real relations on the clones, so destroying the parent destroys the children.
 
 Inside `update` and `query().each`, `instantiate` / `instantiate_n` are command-buffer commands. The caller receives pending entity ids for the requested node of each copy and may `add` to those ids in the same buffer. Child entities are created at playback and are not pending ids. Playback order is the command order, so ids match a single-threaded `instantiate` sequence. Two systems may instantiate in one wave; buffers merge in `SystemId` order.
 
@@ -713,9 +762,9 @@ EStatus set_entity_offsets(const std::uint32_t* offsets, std::uint32_t count);
 
 `set_serializer<T>` binds a pair of callbacks to that component. A null `write` / `read` means the raw stored size: 0 bytes for an empty component, `sizeof(T)` otherwise. A blob written when that empty component was still stored as one byte (the size of an empty class) is accepted, and that byte is ignored. Any other length is `CorruptData`. A custom `write` for an empty component, whether the value is on an entity or is a singleton, receives the same address as `get<T>()` or `singleton<T>()`. A custom `write` that needs a larger buffer returns `CapacityExceeded` and sets `*written` to the size required; `save` retries once. `read` must set `*consumed` to the field size. The callbacks are not part of `state_hash`.
 
-Blob layout, little-endian integers packed with `memcpy` (no unaligned typed loads). Version 1 is the original layout. Version 2 adds a payload after each relation pair. `save` writes version 1 when every saved pair has an empty payload, and version 2 otherwise. `load` accepts both.
+Blob layout, little-endian integers packed with `memcpy` (no unaligned typed loads). Version 1 is the original layout. Version 2 adds a payload after each relation pair. Version 3 adds a dynamic-array trailer after the prefab graphs and is written only when a saved entity or prefab template has array bytes. A version 3 blob also uses the version 2 relation framing, even when every payload is empty. `save` writes version 1 when there are no array bytes and every saved pair has an empty payload, version 2 when a pair has a payload and there are no array bytes, and version 3 otherwise. `load` accepts all three. A version 1 or 2 blob leaves arrays absent.
 
-- `u32` magic `0x31534345` (`'ECS1'`), `u32` version `1` or `2`, `u32` flags (bit 0 = full pool image).
+- `u32` magic `0x31534345` (`'ECS1'`), `u32` version `1`, `2`, or `3`, `u32` flags (bit 0 = full pool image).
 - Counts: component directory, pool slots, free-list entries, live entities, singletons, relations, prefab graphs.
 - Directory, sorted by component name: `u16` name length, name bytes, `u32` size, `u32` align, `u8` flags.
 - Pool image when bit 0 is set: `u32` next index, then each slot `u32` index, `u32` generation, `u8` alive, then the free list from bottom to top.
@@ -723,10 +772,11 @@ Blob layout, little-endian integers packed with `memcpy` (no unaligned typed loa
 - Singletons in component-id order, same byte framing.
 - Relations in relation-id order, then source, then target: name, source index, source generation, target index, target generation. Version 2 then writes `u32` payload size and that many bytes. A version-1 pair has no payload field; `load` zero-initializes a registered payload. A version-2 size of 0 into a payload type also zero-initializes. A version-2 size that does not match a registered non-zero payload size is `CorruptData`. Extra bytes on an empty registered type are ignored.
 - Prefab graphs follow the relations. Each graph is an index, a generation, and its nodes in instantiation order. A node stores its index, generation, component bytes (directory index, size, bytes), and relations (relation name, target node index). `prefab_count` is 0 when the world has no prefab. A short prefab section returns `CorruptData`. Prefab definitions are not part of `state_hash`.
+- Version 3 then writes `u32` entity-array count, and for each, in array-id order then entity index: `u16` name length, name, `u32` index, `u32` generation, `u32` element count, `u32` byte count, bytes. Then `u32` prefab-array count, and for each, in node index then array id: `u32` node index, `u16` name length, name, `u32` element count, `u32` byte count, bytes. A subset save includes entity arrays only for entities in the subset. Prefab template arrays are included whenever the prefab graphs are. A duplicate `(entity, name)` or `(node, name)`, a byte count that is not `count * stride`, or a dead node is `CorruptData`. An unknown array name is `InvalidComponent`.
 
-`ELoadMode::RestoreIds` places saved entities at their index and generation. The destination slots must be free; overlap is `AlreadyExists` and the world is unchanged. A full save into an empty world with the same `max_entities` and the same registered names restores the pool, including the free-list order, so `state_hash()` matches and later `create()` recycles in the same order. `ELoadMode::Append` allocates fresh entities in saved index order and remaps relation targets. `set_entity_offsets<T>` names the `Entity` fields of a component or relation payload. The member-pointer overload requires `T` to be standard-layout and each member to be `Entity`. The pointer-and-count overload accepts byte offsets (`offsetof` or a nested field). Each offset must be aligned to `alignof(Entity)`, lie entirely inside the stored size, and not overlap another declared field. A type holds at most 16 declared fields; a longer list is `CapacityExceeded`. A bad list is `InvalidComponent` and leaves any earlier declaration for that type unchanged. A second valid call replaces the list. The declaration is not written into the blob, so `save` bytes match a world that never declared offsets, and version 1 and version 2 blobs keep loading. `RestoreIds` leaves those fields unchanged. `Append` remaps each declared field after `read` (or after the raw copy) through the same old-index map used for relation endpoints: a null handle stays null, and a handle whose index is missing from the blob or whose generation does not match the saved entity at that index becomes null. An undeclared type is not scanned. Prefab template values in the blob are remapped the same way before the graph is imported. `clone` and prefab instantiate copy `Entity` fields as raw bytes and do not remap them.
+`ELoadMode::RestoreIds` places saved entities at their index and generation. The destination slots must be free; overlap is `AlreadyExists` and the world is unchanged. A full save into an empty world with the same `max_entities` and the same registered names restores the pool, including the free-list order, so `state_hash()` matches and later `create()` recycles in the same order. `ELoadMode::Append` allocates fresh entities in saved index order and remaps relation targets. `set_entity_offsets<T>` names the `Entity` fields of a component, a relation payload, or a dynamic-array element. The member-pointer overload requires `T` to be standard-layout and each member to be `Entity`. The pointer-and-count overload accepts byte offsets (`offsetof` or a nested field). Each offset must be aligned to `alignof(Entity)`, lie entirely inside the stored size, and not overlap another declared field. A type holds at most 16 declared fields; a longer list is `CapacityExceeded`. A bad list is `InvalidComponent` and leaves any earlier declaration for that type unchanged. A second valid call replaces the list. The declaration is not written into the blob, so `save` bytes match a world that never declared offsets, and version 1 and version 2 blobs keep loading. `RestoreIds` leaves those fields unchanged. `Append` remaps each declared field after `read` (or after the raw copy) through the same old-index map used for relation endpoints: a null handle stays null, and a handle whose index is missing from the blob or whose generation does not match the saved entity at that index becomes null. An undeclared type is not scanned. Prefab template values in the blob are remapped the same way before the graph is imported. Dynamic-array elements are remapped one element at a time on `Append`, including prefab template arrays. `clone` and prefab instantiate copy `Entity` fields as raw bytes and do not remap them.
 
-Unknown component or relation names return `InvalidComponent`. A short buffer, bad magic, a version other than 1 or 2, inconsistent count, or a default field whose byte count is not the stored size returns `CorruptData`. The stored size is 0 for an empty component and `sizeof(T)` otherwise. The one-byte empty-class encoding described above is the only extra length that still loads. Every count is bounded by the bytes still unread before any allocation from that count. Duplicate entities, two directory entries that resolve to the same component id, a repeated directory index in one record, a repeated singleton directory index, slot generations that do not match the entity records, relation endpoints, and duplicate pairs are checked with tables indexed by entity index (relation-pair duplicates are a sort of those keys) before the pool is written. Those checks return `CorruptData`. `load` clears `current_commands_` for the duration of the call and restores it afterward, so a `load` inside a system or an observer runs immediately instead of being recorded on the command buffer. Component and relation observer callbacks are not invoked while `load` is applying the blob. They stay queued. On failure the queues are truncated back to the sizes they had when that `load` began, so a nested `load` does not drop callbacks the outer drain still has to deliver, and a failed `load` adds no observer effects of its own. On success the queued component callbacks run, then the queued relation callbacks, and the outermost `load` returns after that drain. If a later apply still fails, `load` undoes relations, singletons, placed entities, and prefabs in reverse order, then restores the pool image (next index, free list, generations, occupied slots). The next `create()` returns the same index and generation, and `state_hash()`, `living_count()`, relations, singletons, and prefab ids match the pre-load world. Entity and relation lookups inside `load` are index-keyed. Applying the blob then uses the same `add` and `add_relation` path as a live world, so a large load has that cost, which is superlinear at 1'000'000 entities. It is not a separate quadratic scan of the saved entity list.
+Unknown component, relation, or array names return `InvalidComponent`. A short buffer, bad magic, a version other than 1, 2, or 3, inconsistent count, or a default field whose byte count is not the stored size returns `CorruptData`. A failed `load` restores array bytes with the pool image. On success, array observers that the apply queued run before the function returns. The stored size is 0 for an empty component and `sizeof(T)` otherwise. The one-byte empty-class encoding described above is the only extra length that still loads. Every count is bounded by the bytes still unread before any allocation from that count. Duplicate entities, two directory entries that resolve to the same component id, a repeated directory index in one record, a repeated singleton directory index, slot generations that do not match the entity records, relation endpoints, and duplicate pairs are checked with tables indexed by entity index (relation-pair duplicates are a sort of those keys) before the pool is written. Those checks return `CorruptData`. `load` clears `current_commands_` for the duration of the call and restores it afterward, so a `load` inside a system or an observer runs immediately instead of being recorded on the command buffer. Component and relation observer callbacks are not invoked while `load` is applying the blob. They stay queued. On failure the queues are truncated back to the sizes they had when that `load` began, so a nested `load` does not drop callbacks the outer drain still has to deliver, and a failed `load` adds no observer effects of its own. On success the queued component callbacks run, then the queued relation callbacks, and the outermost `load` returns after that drain. If a later apply still fails, `load` undoes relations, singletons, placed entities, and prefabs in reverse order, then restores the pool image (next index, free list, generations, occupied slots). The next `create()` returns the same index and generation, and `state_hash()`, `living_count()`, relations, singletons, and prefab ids match the pre-load world. Entity and relation lookups inside `load` are index-keyed. Applying the blob then uses the same `add` and `add_relation` path as a live world, so a large load has that cost, which is superlinear at 1'000'000 entities. It is not a separate quadratic scan of the saved entity list.
 
 `save` with a non-null `entities` pointer is a subset: no pool image, entities written in index order, relations kept only when both ends are in the subset. A null `entities` pointer is the full save even when `entity_count` is 0.
 
@@ -759,8 +809,8 @@ struct MovementSystem {
 Layer 3 — codegen (`tools/codegen`):
 
 - CLI: `ecs_codegen --input a.hpp --input b.hpp --output register_all.cpp`.
-- Simple text scan (no C++ parser): `ECS_COMPONENT(` / `ECS_COMPONENT_EX(` / `ECS_COMPONENT_ONEFRAME(` / `ECS_COMPONENT_SINGLETON(` / `ECS_COMPONENT_ONEFRAME_SINGLETON(` / `ECS_RELATION(` / `ECS_RELATION_EX(` / `ECS_RELATION_CHILD(` / `ECS_SYSTEM_NAME(` / `ECS_SYSTEM(` / `struct Name` with `ecs_name`.
-- Output: a single `.cpp` with `ecs_register_all(ecs::World&)` that `#include`s scanned headers and registers every component, then every relation, then every system, each group in **lexicographic type-name order**. LF line endings. A header with no relation macros emits no `register_relation` lines.
+- Simple text scan (no C++ parser): `ECS_COMPONENT(` / `ECS_COMPONENT_EX(` / `ECS_COMPONENT_ONEFRAME(` / `ECS_COMPONENT_SINGLETON(` / `ECS_COMPONENT_ONEFRAME_SINGLETON(` / `ECS_RELATION(` / `ECS_RELATION_EX(` / `ECS_RELATION_CHILD(` / `ECS_MESSAGE(` / `ECS_ARRAY(` / `ECS_SYSTEM_NAME(` / `ECS_SYSTEM(` / `struct Name` with `ecs_name`.
+- Output: a single `.cpp` with `ecs_register_all(ecs::World&)` that `#include`s scanned headers and registers every component, then every relation, then every message, then every array, then every system, each group in **lexicographic type-name order**. LF line endings. A header with no relation macros emits no `register_relation` lines. A header with no `ECS_ARRAY` emits no `register_array` lines.
 - Invoked from CMake: `ecs_generate_registration(TARGET t HEADERS ...)`.
 - The tool is deterministic: same inputs → byte-identical output.
 - Duplicate `--input` basenames (same `#include` spelling) are an error: non-zero exit; the message names both paths.
@@ -792,14 +842,14 @@ Static constructors in headers are forbidden as the only registration path.
      - Fire OnAdded/OnRemoved from that playback.
      - Fire OnModified from the modified marks of this wave's writes.
 3. Strip OneFrame (commands + observers).
-4. Clear `Added` and `Changed` marks, then relation Added/Changed marks when a relation store exists.
+4. Clear `Added` and `Changed` marks, then relation Added/Changed marks when a relation store exists, then dynamic-array Added/Changed marks when any array type is registered.
 5. `frame++`.
 
 Skip steps 3–5 when the frame stops early (`AccessConflict`, or an observer drain that returns `Internal`). A failed OneFrame strip returns before the clear and before `frame++`.
 
 ## Public headers
 
-Each public type has its own header. The file name matches the type name. Enumerations start with `E`. `ecs/ecs.hpp` is the umbrella. `ecs/macros.hpp` holds the `ECS_COMPONENT*`, `ECS_SYSTEM*`, and `ECS_MESSAGE` macros and is not a type. `system_pack_count_v` lives in `SystemForEachType.hpp` (it is a variable template, not a second type).
+Each public type has its own header. The file name matches the type name. Enumerations start with `E`. `ecs/ecs.hpp` is the umbrella. `ecs/macros.hpp` holds the `ECS_COMPONENT*`, `ECS_SYSTEM*`, `ECS_MESSAGE`, and `ECS_ARRAY` macros and is not a type. `system_pack_count_v` lives in `SystemForEachType.hpp` (it is a variable template, not a second type).
 
 ```
 ecs/ecs.hpp                  umbrella (also ecs::kLibraryName)
@@ -832,6 +882,10 @@ ecs/Optional.hpp             Optional
 ecs/Or.hpp                   Or
 ecs/Changed.hpp              Changed
 ecs/Added.hpp                Added
+ecs/ArrayTraits.hpp          ArrayTraits
+ecs/OnArrayAdded.hpp         OnArrayAdded
+ecs/OnArrayModified.hpp      OnArrayModified
+ecs/OnArrayRemoved.hpp       OnArrayRemoved
 ecs/QueryTerm.hpp            QueryTerm
 ecs/Query.hpp                Query
 ecs/ColumnSpan.hpp           ColumnSpan
@@ -905,6 +959,7 @@ After the library is test-green, add a skill `ecs-framework` that teaches an age
 9. **OneFrame stripped after Late** — values added during this `update()` stay visible through Late.
 10. **Codegen emits one sorted registration TU** — easy registration without static-init UB.
 11. **Relations live beside archetypes** — pair storage is allocated only after `register_relation`, so component iteration does not pay for an unused link graph. `DestroySource` is the parent/child cleanup; every other relation drops the pair.
+12. **Dynamic arrays live beside chunks** — the element bytes are owned by the `World` and allocated only after `register_array`. A world that never registers an array does not allocate that table, and chunk iteration does not consult it. `parallel_each` may read an array and may not write one.
 
 ## Alternatives considered
 

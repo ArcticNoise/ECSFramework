@@ -1381,6 +1381,16 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
+### Task 32: Framework-owned dynamic arrays
+
+**Files:** `include/ecs/ArrayTraits.hpp`, `include/ecs/OnArrayAdded.hpp`, `include/ecs/OnArrayModified.hpp`, `include/ecs/OnArrayRemoved.hpp`, `include/ecs/World.hpp`, `include/ecs/SystemContext.hpp`, `include/ecs/macros.hpp`, `src/world_array.cpp`, `src/array_hooks.hpp`, `tests/test_arrays.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `docs/design.md` Dynamic arrays. A per-entity run of a trivially copyable element type lives outside the chunk and is owned by the `World`. `register_array` before `build`. `array_resize` is structural and deferred inside `update` and `query().each`. `array_mut` writes an existing span in place. `parallel_each` may read and refuses every write with `AccessConflict`. `each_array_added` / `each_array_changed` and `OnArrayAdded` / `OnArrayModified` / `OnArrayRemoved` are the change signals. Save version 3 is the trailer and is written only when array bytes exist. `Append` remaps `Entity` fields declared with `set_entity_offsets` on the element type. A world that never registers an array allocates nothing and does not change `state_hash()`.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
 ## Self-review
 
 | Spec section | Task |
@@ -1406,6 +1416,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Column spans | 29 |
 | Parallel each | 30 |
 | Relation query terms | 31 |
+| Dynamic arrays | 32 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |

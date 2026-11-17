@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ecs/ArrayTraits.hpp>
 #include <ecs/ColumnSpan.hpp>
 #include <ecs/ComponentSerializer.hpp>
 #include <ecs/ComponentTraits.hpp>
@@ -16,6 +17,9 @@
 #include <ecs/MessageTraits.hpp>
 #include <ecs/ObserverId.hpp>
 #include <ecs/OnAdded.hpp>
+#include <ecs/OnArrayAdded.hpp>
+#include <ecs/OnArrayModified.hpp>
+#include <ecs/OnArrayRemoved.hpp>
 #include <ecs/OnModified.hpp>
 #include <ecs/OnRelationAdded.hpp>
 #include <ecs/OnRelationModified.hpp>
@@ -436,7 +440,14 @@ namespace ecs
             ObserverId id = kNullObserver;
             void (*invoke)(void*, Entity, const void*) = nullptr;
 
-            if constexpr (Traits::is_relation)
+            const void* event_key = component_type_key<C>();
+
+            if constexpr (Traits::is_array)
+            {
+                invoke = &array_observer_invoke<D>;
+                event_key = array_event_key<C>();
+            }
+            else if constexpr (Traits::is_relation)
             {
                 invoke = &relation_observer_invoke<D>;
             }
@@ -445,12 +456,8 @@ namespace ecs
                 invoke = &observer_invoke<D, C>;
             }
 
-            const EStatus status = observer_impl(Traits::kind,
-                                                 component_type_key<C>(),
-                                                 storage,
-                                                 invoke,
-                                                 &observer_destroy<D>,
-                                                 &id);
+            const EStatus status =
+                observer_impl(Traits::kind, event_key, storage, invoke, &observer_destroy<D>, &id);
 
             if (status != EStatus::Ok)
             {
@@ -662,6 +669,94 @@ namespace ecs
         }
 
         template <typename T>
+        EStatus register_array()
+        {
+            static_assert(std::is_trivially_copyable_v<T>);
+            static_assert(std::is_trivially_destructible_v<T>);
+            static_assert(!std::is_empty_v<T>);
+            return register_array_impl(component_type_key<T>(),
+                                       array_event_key<T>(),
+                                       ArrayTraits<T>::name(),
+                                       static_cast<std::uint32_t>(sizeof(T)),
+                                       static_cast<std::uint32_t>(alignof(T)));
+        }
+
+        template <typename T>
+        EStatus array_resize(Entity entity, std::uint32_t count)
+        {
+            return array_resize_impl(component_type_key<T>(), entity, count);
+        }
+
+        template <typename T>
+        [[nodiscard]] std::uint32_t array_count(Entity entity) const
+        {
+            return array_count_impl(component_type_key<T>(), entity);
+        }
+
+        template <typename T>
+        [[nodiscard]] std::span<const T> array(Entity entity) const
+        {
+            const void* bytes = nullptr;
+            std::uint32_t count = 0;
+            array_read_impl(component_type_key<T>(), entity, bytes, count);
+
+            if (bytes == nullptr || count == 0)
+            {
+                return {};
+            }
+
+            return {static_cast<const T*>(bytes), count};
+        }
+
+        template <typename T>
+        [[nodiscard]] std::span<T> array_mut(Entity entity)
+        {
+            void* bytes = nullptr;
+            std::uint32_t count = 0;
+
+            if (array_write_impl(component_type_key<T>(), entity, bytes, count) != EStatus::Ok ||
+                bytes == nullptr || count == 0)
+            {
+                return {};
+            }
+
+            return {static_cast<T*>(bytes), count};
+        }
+
+        template <typename T, typename Fn>
+        void each_array_added(Fn&& fn)
+        {
+            static_cast<void>(kInterestAdded<T>);
+            each_array_added_impl(component_type_key<T>(),
+                                  &fn,
+                                  [](void* user, Entity entity)
+                                  {
+                                      (*static_cast<std::remove_reference_t<Fn>*>(user))(entity);
+                                  });
+        }
+
+        template <typename T, typename Fn>
+        void each_array_changed(Fn&& fn)
+        {
+            static_cast<void>(kInterestChanged<T>);
+            each_array_changed_impl(component_type_key<T>(),
+                                    &fn,
+                                    [](void* user, Entity entity)
+                                    {
+                                        (*static_cast<std::remove_reference_t<Fn>*>(user))(entity);
+                                    });
+        }
+
+        template <typename T>
+        EStatus prefab_set_array(PrefabId node, std::span<const T> elements)
+        {
+            return prefab_set_array_impl(component_type_key<T>(),
+                                         node,
+                                         elements.data(),
+                                         static_cast<std::uint32_t>(elements.size()));
+        }
+
+        template <typename T>
         EStatus set_system_enabled(bool enabled)
         {
             return set_system_enabled_impl(system_type_key<T>(), enabled);
@@ -692,6 +787,7 @@ namespace ecs
             using component = T;
             static constexpr EObserverKind kind = EObserverKind::Added;
             static constexpr bool is_relation = false;
+            static constexpr bool is_array = false;
         };
 
         template <typename T>
@@ -700,6 +796,7 @@ namespace ecs
             using component = T;
             static constexpr EObserverKind kind = EObserverKind::Modified;
             static constexpr bool is_relation = false;
+            static constexpr bool is_array = false;
         };
 
         template <typename T>
@@ -708,6 +805,7 @@ namespace ecs
             using component = T;
             static constexpr EObserverKind kind = EObserverKind::Removed;
             static constexpr bool is_relation = false;
+            static constexpr bool is_array = false;
         };
 
         template <typename T>
@@ -716,6 +814,7 @@ namespace ecs
             using component = T;
             static constexpr EObserverKind kind = EObserverKind::Added;
             static constexpr bool is_relation = true;
+            static constexpr bool is_array = false;
         };
 
         template <typename T>
@@ -724,6 +823,7 @@ namespace ecs
             using component = T;
             static constexpr EObserverKind kind = EObserverKind::Modified;
             static constexpr bool is_relation = true;
+            static constexpr bool is_array = false;
         };
 
         template <typename T>
@@ -732,6 +832,34 @@ namespace ecs
             using component = T;
             static constexpr EObserverKind kind = EObserverKind::Removed;
             static constexpr bool is_relation = true;
+            static constexpr bool is_array = false;
+        };
+
+        template <typename T>
+        struct observer_event_traits<OnArrayAdded<T>>
+        {
+            using component = T;
+            static constexpr EObserverKind kind = EObserverKind::Added;
+            static constexpr bool is_relation = false;
+            static constexpr bool is_array = true;
+        };
+
+        template <typename T>
+        struct observer_event_traits<OnArrayModified<T>>
+        {
+            using component = T;
+            static constexpr EObserverKind kind = EObserverKind::Modified;
+            static constexpr bool is_relation = false;
+            static constexpr bool is_array = true;
+        };
+
+        template <typename T>
+        struct observer_event_traits<OnArrayRemoved<T>>
+        {
+            using component = T;
+            static constexpr EObserverKind kind = EObserverKind::Removed;
+            static constexpr bool is_relation = false;
+            static constexpr bool is_array = true;
         };
 
         struct SystemRegDesc
@@ -884,6 +1012,13 @@ namespace ecs
         }
 
         template <typename T>
+        static const void* array_event_key()
+        {
+            static const char key{};
+            return &key;
+        }
+
+        template <typename T>
         static const void* system_type_key()
         {
             static const char key{};
@@ -974,6 +1109,12 @@ namespace ecs
         {
             const Entity target = *static_cast<const Entity*>(bytes);
             (*static_cast<D*>(fn))(source, target);
+        }
+
+        template <typename D>
+        static void array_observer_invoke(void* fn, Entity entity, const void*)
+        {
+            (*static_cast<D*>(fn))(entity);
         }
 
         template <typename D>
@@ -1145,7 +1286,7 @@ namespace ecs
         }
 
         template <typename T>
-        static std::uint32_t entity_member_offset(Entity T::* member)
+        static std::uint32_t entity_member_offset(Entity T::*member)
         {
             static_assert(std::is_standard_layout_v<T>);
             alignas(T) unsigned char storage[sizeof(T)]{};
@@ -1203,6 +1344,92 @@ namespace ecs
         [[nodiscard]] bool relation_mark_interested(const void* key,
                                                     bool changed,
                                                     bool added) const;
+
+        struct SavedArray
+        {
+            const char* name = nullptr;
+            const void* key = nullptr;
+            Entity entity{};
+            std::uint32_t node = 0;
+            std::uint32_t count = 0;
+            std::uint32_t stride = 0;
+            bool prefab = false;
+            std::vector<std::byte> bytes;
+        };
+
+        EStatus register_array_impl(const void* key,
+                                    const void* event_key,
+                                    const char* name,
+                                    std::uint32_t stride,
+                                    std::uint32_t align);
+        void assign_array_ids();
+        [[nodiscard]] bool array_id_of(const void* key, std::uint16_t& id) const;
+        [[nodiscard]] const char* array_name_for(const void* key) const;
+        void arrays_release_world() noexcept;
+        void array_emit(void* store, std::uint8_t kind, const void* event_key, Entity entity);
+        void array_invoke(std::uint8_t kind, const void* event_key, Entity entity);
+        void array_drain(void* store, void* list);
+        EStatus array_touch(void* store,
+                            void* type,
+                            Entity entity,
+                            std::uint32_t count,
+                            const void* bytes,
+                            bool zero_tail);
+        EStatus array_resize_impl(const void* key, Entity entity, std::uint32_t count);
+        EStatus apply_array_resize(Entity entity, std::uint16_t array_id, std::uint32_t count);
+        [[nodiscard]] std::uint32_t array_count_impl(const void* key, Entity entity) const;
+        void array_read_impl(const void* key,
+                             Entity entity,
+                             const void*& bytes,
+                             std::uint32_t& count) const;
+        EStatus array_write_impl(const void* key,
+                                 Entity entity,
+                                 void*& bytes,
+                                 std::uint32_t& count);
+        void each_array_added_impl(const void* key, void* user, void (*fn)(void*, Entity));
+        void each_array_changed_impl(const void* key, void* user, void (*fn)(void*, Entity));
+        void each_array_mark_impl(const void* key,
+                                  void* user,
+                                  void (*fn)(void*, Entity),
+                                  bool added);
+        EStatus prefab_set_array_impl(const void* key,
+                                      PrefabId node,
+                                      const void* bytes,
+                                      std::uint32_t count);
+        void arrays_copy_prefab(PrefabId node, Entity dest);
+        void arrays_drop_prefab(PrefabId id);
+        EStatus arrays_release_entity(Entity entity);
+        void arrays_reset();
+        EStatus arrays_check_clone(Entity source);
+        EStatus arrays_copy_entity(Entity from, Entity to);
+        void arrays_feed_hash(std::uint64_t& hash,
+                              void (*feed)(std::uint64_t&, const void*, std::size_t)) const;
+        void arrays_prepare_frame();
+        void arrays_stash_system(std::size_t index);
+        void arrays_drain_system(std::size_t index);
+        void arrays_clear_marks();
+        void export_saved_arrays(const Entity* filter,
+                                 std::uint32_t filter_count,
+                                 std::vector<SavedArray>& entities,
+                                 std::vector<SavedArray>& prefabs) const;
+        EStatus import_entity_array(const char* name,
+                                    Entity entity,
+                                    std::uint32_t count,
+                                    const void* bytes,
+                                    std::uint32_t size);
+        EStatus import_prefab_array(std::uint32_t node,
+                                    const char* name,
+                                    std::uint32_t count,
+                                    const void* bytes,
+                                    std::uint32_t size);
+        void arrays_load_begin();
+        void arrays_load_rollback();
+        EStatus arrays_load_commit();
+        void arrays_clear_entities();
+        void copy_array_names(std::vector<const char*>& out) const;
+        [[nodiscard]] bool array_layout(const char* name,
+                                        const void*& key,
+                                        std::uint32_t& stride) const;
         EStatus set_serializer_impl(const void* key, const ComponentSerializer& serializer);
         [[nodiscard]] const ComponentSerializer* serializer_for(ComponentTypeId id) const;
         EStatus set_entity_offsets_impl(const void* key,
@@ -3170,6 +3397,61 @@ namespace ecs
         }
 
         return world_->emit<T>(value);
+    }
+
+    template <typename T>
+    EStatus SystemContext::array_resize(Entity entity, std::uint32_t count)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->array_resize<T>(entity, count);
+    }
+
+    template <typename T>
+    std::uint32_t SystemContext::array_count(Entity entity) const
+    {
+        if (world_ == nullptr)
+        {
+            return 0;
+        }
+
+        return world_->array_count<T>(entity);
+    }
+
+    template <typename T>
+    std::span<const T> SystemContext::array(Entity entity) const
+    {
+        if (world_ == nullptr)
+        {
+            return {};
+        }
+
+        return world_->array<T>(entity);
+    }
+
+    template <typename T>
+    std::span<T> SystemContext::array_mut(Entity entity)
+    {
+        if (world_ == nullptr)
+        {
+            return {};
+        }
+
+        return world_->array_mut<T>(entity);
+    }
+
+    template <typename T>
+    EStatus SystemContext::prefab_set_array(PrefabId node, std::span<const T> elements)
+    {
+        if (world_ == nullptr)
+        {
+            return EStatus::Internal;
+        }
+
+        return world_->prefab_set_array<T>(node, elements);
     }
 
     template <typename T>

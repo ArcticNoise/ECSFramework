@@ -19,6 +19,8 @@ namespace ecs::detail
         static_cast<AccessId>(std::numeric_limits<ComponentTypeId>::max()) + 1;
     inline constexpr AccessId kMessageAccessBase =
         kRelationAccessBase + static_cast<AccessId>(std::numeric_limits<std::uint16_t>::max()) + 1;
+    inline constexpr AccessId kArrayAccessBase =
+        kMessageAccessBase + static_cast<AccessId>(std::numeric_limits<std::uint16_t>::max()) + 1;
 
     inline AccessId component_access_id(ComponentTypeId id)
     {
@@ -35,9 +37,14 @@ namespace ecs::detail
         return kMessageAccessBase + static_cast<AccessId>(id);
     }
 
+    inline AccessId array_access_id(std::uint16_t id)
+    {
+        return kArrayAccessBase + static_cast<AccessId>(id);
+    }
+
     [[nodiscard]] inline bool is_message_access(AccessId id)
     {
-        return id >= kMessageAccessBase;
+        return id >= kMessageAccessBase && id < kArrayAccessBase;
     }
 
     struct ScheduleEntry
@@ -64,7 +71,8 @@ namespace ecs::detail
                      bool strict_unspecified_conflicts = false,
                      const std::vector<const char*>& component_names = {},
                      const std::vector<const char*>& relation_names = {},
-                     const std::vector<const char*>& message_names = {});
+                     const std::vector<const char*>& message_names = {},
+                     const std::vector<const char*>& array_names = {});
         [[nodiscard]] const std::vector<ScheduleEntry>& order() const
         {
             return order_;

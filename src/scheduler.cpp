@@ -9,6 +9,7 @@ namespace
     using ecs::SystemId;
     using ecs::detail::AccessId;
     using ecs::detail::is_message_access;
+    using ecs::detail::kArrayAccessBase;
     using ecs::detail::kMessageAccessBase;
     using ecs::detail::kRelationAccessBase;
 
@@ -183,8 +184,21 @@ namespace
     const char* access_name(AccessId id,
                             const std::vector<const char*>& component_names,
                             const std::vector<const char*>& relation_names,
-                            const std::vector<const char*>& message_names)
+                            const std::vector<const char*>& message_names,
+                            const std::vector<const char*>& array_names)
     {
+        if (id >= kArrayAccessBase)
+        {
+            const AccessId array = id - kArrayAccessBase;
+
+            if (array < array_names.size() && array_names[array] != nullptr)
+            {
+                return array_names[array];
+            }
+
+            return "";
+        }
+
         if (id >= kMessageAccessBase)
         {
             const AccessId message = id - kMessageAccessBase;
@@ -298,7 +312,8 @@ namespace ecs::detail
                             bool strict_unspecified_conflicts,
                             const std::vector<const char*>& component_names,
                             const std::vector<const char*>& relation_names,
-                            const std::vector<const char*>& message_names)
+                            const std::vector<const char*>& message_names,
+                            const std::vector<const char*>& array_names)
     {
         last_error_.clear();
         order_.clear();
@@ -426,8 +441,11 @@ namespace ecs::detail
                     {
                         const char* a = names[lo] != nullptr ? names[lo] : "";
                         const char* b = names[hi] != nullptr ? names[hi] : "";
-                        const char* c =
-                            access_name(access, component_names, relation_names, message_names);
+                        const char* c = access_name(access,
+                                                    component_names,
+                                                    relation_names,
+                                                    message_names,
+                                                    array_names);
                         last_error_ = std::string(a) + " and " + b + " conflict on " + c;
                         return EStatus::AccessConflict;
                     }

@@ -1,3 +1,4 @@
+#include "array_hooks.hpp"
 #include "world_impl.hpp"
 
 namespace
@@ -176,6 +177,13 @@ namespace ecs
                              impl_->messages_->find_id(type_key, extra))
                     {
                         component_name = impl_->messages_->name_at(extra);
+                    }
+                    else if (detail::arrays_engaged())
+                    {
+                        if (const char* array_name = array_name_for(type_key))
+                        {
+                            component_name = array_name;
+                        }
                     }
                 }
 

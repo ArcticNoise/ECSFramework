@@ -5,6 +5,8 @@
 #include <ecs/FrameIndex.hpp>
 #include <ecs/PrefabId.hpp>
 
+#include <cstdint>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -64,6 +66,21 @@ namespace ecs
 
         template <typename T, typename... Rest>
         EStatus create_n(std::uint32_t count, Entity* out, const T& first, const Rest&... rest);
+
+        template <typename T>
+        EStatus array_resize(Entity entity, std::uint32_t count);
+
+        template <typename T>
+        [[nodiscard]] std::uint32_t array_count(Entity entity) const;
+
+        template <typename T>
+        [[nodiscard]] std::span<const T> array(Entity entity) const;
+
+        template <typename T>
+        [[nodiscard]] std::span<T> array_mut(Entity entity);
+
+        template <typename T>
+        EStatus prefab_set_array(PrefabId node, std::span<const T> elements);
 
         template <typename T>
         EStatus emit(const T& value = {});
