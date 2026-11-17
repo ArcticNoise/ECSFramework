@@ -1408,7 +1408,7 @@ namespace ecs
         }
 
         template <typename T>
-        static std::uint32_t entity_member_offset(Entity T::*member)
+        static std::uint32_t entity_member_offset(Entity T::* member)
         {
             static_assert(std::is_standard_layout_v<T>);
             alignas(T) unsigned char storage[sizeof(T)]{};
@@ -1532,12 +1532,10 @@ namespace ecs
         void arrays_clear_entities();
         EStatus set_name_now(Entity entity, std::string_view name);
         EStatus clear_name_now(Entity entity);
-        EStatus apply_recorded_name(Entity entity, const void* bytes, std::uint32_t size);
-        void export_names(
-            const Entity* filter,
-            std::uint32_t filter_count,
-            void* user,
-            void (*emit)(void* user, Entity entity, const char* bytes, std::uint32_t size)) const;
+        void names_release(Entity entity);
+        void names_free() noexcept;
+        void names_feed_hash(std::uint64_t& hash,
+                             void (*feed)(std::uint64_t&, const void*, std::size_t)) const;
         void copy_array_names(std::vector<const char*>& out) const;
         [[nodiscard]] bool array_layout(const char* name,
                                         const void*& key,

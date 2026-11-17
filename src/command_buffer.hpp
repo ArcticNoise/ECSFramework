@@ -1,6 +1,5 @@
 #pragma once
 
-#include <ecs/CommandSink.hpp>
 #include <ecs/ComponentTypeId.hpp>
 #include <ecs/EStatus.hpp>
 #include <ecs/Entity.hpp>
@@ -634,24 +633,9 @@ namespace ecs
                 src.next_pending_ = 1;
             }
         };
-
-        using NameApplyFn = EStatus (World::*)(Entity, const void*, std::uint32_t);
-        inline NameApplyFn name_apply = nullptr;
     } // namespace detail
 
     class World::Commands : public detail::CommandBuffer
     {
     };
-
-    inline EStatus World::CommandSink::set_name(Entity entity,
-                                                const void* bytes,
-                                                std::uint32_t size)
-    {
-        if (detail::name_apply == nullptr)
-        {
-            return EStatus::Internal;
-        }
-
-        return (world_->*detail::name_apply)(entity, bytes, size);
-    }
 } // namespace ecs

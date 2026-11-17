@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -493,33 +494,19 @@ namespace ecs
 
         const bool write_arrays = !saved_entity_arrays.empty();
         std::vector<SavedNameRec> saved_names;
-        const bool name_subset = selection.entities != nullptr;
-        Entity name_none{};
-        const Entity* name_filter = nullptr;
-        std::uint32_t name_filter_count = 0;
 
-        if (name_subset)
+        if (impl_->names_ != nullptr)
         {
-            name_filter = entities.empty() ? &name_none : entities.data();
-            name_filter_count = static_cast<std::uint32_t>(entities.size());
+            for (Entity entity : entities)
+            {
+                const std::string_view text = name(entity);
+
+                if (!text.empty())
+                {
+                    saved_names.push_back(SavedNameRec{entity, std::string(text)});
+                }
+            }
         }
-
-        export_names(name_filter,
-                     name_filter_count,
-                     &saved_names,
-                     [](void* user, Entity entity, const char* bytes, std::uint32_t size)
-                     {
-                         auto* out = static_cast<std::vector<SavedNameRec>*>(user);
-                         SavedNameRec record;
-                         record.entity = entity;
-
-                         if (bytes != nullptr && size != 0)
-                         {
-                             record.text.assign(bytes, size);
-                         }
-
-                         out->push_back(std::move(record));
-                     });
 
         bool write_disabled = false;
 
@@ -1636,53 +1623,15 @@ namespace ecs
             }
         }
 
-        std::vector<std::uint32_t> name_by_text(loaded_names.size());
-        std::vector<std::uint32_t> name_by_entity(loaded_names.size());
+        std::set<std::string_view> loaded_texts;
 
-        for (std::uint32_t i = 0; i < loaded_names.size(); ++i)
+        for (std::size_t i = 0; i < loaded_names.size(); ++i)
         {
-            name_by_text[i] = i;
-            name_by_entity[i] = i;
+            const SavedNameRec& record = loaded_names[i];
 
-            if (!known(loaded_names[i].entity))
-            {
-                note_status(EStatus::CorruptData, "CorruptData");
-                return EStatus::CorruptData;
-            }
-        }
-
-        std::sort(name_by_text.begin(),
-                  name_by_text.end(),
-                  [&](std::uint32_t left, std::uint32_t right)
-                  {
-                      if (loaded_names[left].text != loaded_names[right].text)
-                      {
-                          return loaded_names[left].text < loaded_names[right].text;
-                      }
-
-                      return loaded_names[left].entity.index < loaded_names[right].entity.index;
-                  });
-
-        for (std::size_t i = 1; i < name_by_text.size(); ++i)
-        {
-            if (loaded_names[name_by_text[i]].text == loaded_names[name_by_text[i - 1]].text)
-            {
-                note_status(EStatus::CorruptData, "CorruptData");
-                return EStatus::CorruptData;
-            }
-        }
-
-        std::sort(name_by_entity.begin(),
-                  name_by_entity.end(),
-                  [&](std::uint32_t left, std::uint32_t right)
-                  {
-                      return loaded_names[left].entity.index < loaded_names[right].entity.index;
-                  });
-
-        for (std::size_t i = 1; i < name_by_entity.size(); ++i)
-        {
-            if (loaded_names[name_by_entity[i]].entity.index ==
-                loaded_names[name_by_entity[i - 1]].entity.index)
+            if (!known(record.entity) ||
+                (i > 0 && record.entity.index <= loaded_names[i - 1].entity.index) ||
+                !loaded_texts.insert(record.text).second)
             {
                 note_status(EStatus::CorruptData, "CorruptData");
                 return EStatus::CorruptData;
@@ -1723,7 +1672,6 @@ namespace ecs
         };
         std::vector<Linked> linked;
         std::vector<Entity> assigned_names;
-        const bool had_names = impl_->names_ != nullptr;
         const std::size_t event_mark = impl_->events_.size();
         const std::size_t event_bytes = impl_->event_data_.size;
         const std::size_t modified_mark = impl_->modified_.size();
@@ -1767,11 +1715,6 @@ namespace ecs
             }
 
             assigned_names.clear();
-
-            if (!had_names)
-            {
-                impl_->free_names();
-            }
 
             if (impl_->arrays_ != nullptr)
             {
@@ -2154,17 +2097,6 @@ namespace ecs
             }
         }
 
-        if (impl_->arrays_ != nullptr)
-        {
-            const EStatus committed = arrays_load_commit();
-
-            if (committed != EStatus::Ok)
-            {
-                note_status(committed, "load");
-                return committed;
-            }
-        }
-
         for (const SavedNameRec& record : loaded_names)
         {
             Entity dest = record.entity;
@@ -2192,6 +2124,17 @@ namespace ecs
             }
 
             assigned_names.push_back(dest);
+        }
+
+        if (impl_->arrays_ != nullptr)
+        {
+            const EStatus committed = arrays_load_commit();
+
+            if (committed != EStatus::Ok)
+            {
+                note_status(committed, "load");
+                return committed;
+            }
         }
 
         if (impl_->defer_observer_drain_ > 0)

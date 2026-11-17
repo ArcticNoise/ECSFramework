@@ -164,14 +164,14 @@ namespace ecs
     {
         if (this != &other)
         {
-            if (impl_ != nullptr)
+            if (impl_ != nullptr && impl_->arrays_ != nullptr)
             {
-                impl_->free_names();
+                arrays_release_world();
+            }
 
-                if (impl_->arrays_ != nullptr)
-                {
-                    arrays_release_world();
-                }
+            if (impl_ != nullptr && impl_->names_ != nullptr)
+            {
+                names_free();
             }
 
             impl_ = std::move(other.impl_);
@@ -182,16 +182,14 @@ namespace ecs
 
     World::~World()
     {
-        if (impl_ == nullptr)
-        {
-            return;
-        }
-
-        impl_->free_names();
-
-        if (impl_->arrays_ != nullptr)
+        if (impl_ != nullptr && impl_->arrays_ != nullptr)
         {
             arrays_release_world();
+        }
+
+        if (impl_ != nullptr && impl_->names_ != nullptr)
+        {
+            names_free();
         }
     }
 

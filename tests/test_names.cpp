@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -560,4 +561,146 @@ TEST(Names, SaveLoadVersionsAppendAndFailure)
     EXPECT_EQ(plain.state_hash(), failed_hash);
     EXPECT_EQ(plain.name(row), std::string_view("a\0b", 3));
     EXPECT_FALSE(plain.find_by_name("other").is_null());
+}
+
+TEST(Names, DyingEntityCannotTakeAName)
+{
+    ecs::World world = make_world();
+    const ecs::Entity dying = world.create();
+    const ecs::Entity other = world.create();
+    ASSERT_EQ(world.add<NamePos>(dying, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_name(dying, "old"), ecs::EStatus::Ok);
+    ecs::EStatus during = ecs::EStatus::Ok;
+    ASSERT_EQ(world
+                  .observer<ecs::OnRemoved<NamePos>>(
+                      [&](ecs::Entity entity, const NamePos&)
+                      {
+                          during = world.set_name(entity, "late");
+                      })
+                  .status(),
+              ecs::EStatus::Ok);
+    static_cast<void>(world.destroy(dying));
+    EXPECT_TRUE(during == ecs::EStatus::Ok || during == ecs::EStatus::InvalidEntity);
+    EXPECT_FALSE(world.alive(dying));
+    EXPECT_TRUE(world.find_by_name("late").is_null());
+    EXPECT_TRUE(world.find_by_name("old").is_null());
+    EXPECT_EQ(world.set_name(other, "late"), ecs::EStatus::Ok);
+    EXPECT_EQ(world.set_name(other, "old"), ecs::EStatus::Ok);
+    EXPECT_EQ(world.find_by_name("old"), other);
+    EXPECT_TRUE(world.find_by_name("late").is_null());
+}
+
+TEST(Names, OnePassResolvesInCommandOrder)
+{
+    ecs::World world = make_world();
+    const ecs::Entity first = world.create();
+    const ecs::Entity second = world.create();
+    const ecs::Entity holder = world.create();
+    ASSERT_EQ(world.add<NamePos>(first, {1}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.add<NamePos>(second, {2}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_name(holder, "taken"), ecs::EStatus::Ok);
+
+    // Two entities ask for one name in the same pass: the first recorded wins.
+    world.query<const NamePos>().each(
+        [&](ecs::Entity entity, const NamePos&)
+        {
+            EXPECT_EQ(world.set_name(entity, "dup"), ecs::EStatus::Ok);
+        });
+    EXPECT_EQ(world.last_status(), ecs::EStatus::AlreadyExists);
+    EXPECT_EQ(world.find_by_name("dup"), first);
+    EXPECT_TRUE(world.name(second).empty());
+
+    // Renaming to the current name is a no-op, deferred or not.
+    world.query<const NamePos>().each(
+        [&](ecs::Entity entity, const NamePos&)
+        {
+            if (entity == first)
+            {
+                EXPECT_EQ(world.set_name(entity, "dup"), ecs::EStatus::Ok);
+            }
+        });
+    EXPECT_EQ(world.last_status(), ecs::EStatus::Ok);
+    EXPECT_EQ(world.find_by_name("dup"), first);
+
+    // The holder is still alive when the name is asked for, so the claim fails.
+    world.query<const NamePos>().each(
+        [&](ecs::Entity entity, const NamePos&)
+        {
+            if (entity == second)
+            {
+                EXPECT_EQ(world.set_name(entity, "taken"), ecs::EStatus::Ok);
+                EXPECT_EQ(world.destroy(holder), ecs::EStatus::Ok);
+            }
+        });
+    EXPECT_EQ(world.last_status(), ecs::EStatus::AlreadyExists);
+    EXPECT_FALSE(world.alive(holder));
+    EXPECT_TRUE(world.find_by_name("taken").is_null());
+
+    // Destroyed first in the same pass, the name is free when the claim plays back.
+    const ecs::Entity holder2 = world.create();
+    ASSERT_EQ(world.set_name(holder2, "freed"), ecs::EStatus::Ok);
+    world.query<const NamePos>().each(
+        [&](ecs::Entity entity, const NamePos&)
+        {
+            if (entity == second)
+            {
+                EXPECT_EQ(world.destroy(holder2), ecs::EStatus::Ok);
+                EXPECT_EQ(world.set_name(entity, "freed"), ecs::EStatus::Ok);
+            }
+        });
+    EXPECT_EQ(world.last_status(), ecs::EStatus::Ok);
+    EXPECT_EQ(world.find_by_name("freed"), second);
+    EXPECT_TRUE(world.name(holder2).empty());
+}
+
+TEST(Names, CorruptNameSectionLeavesTheWorldUnchanged)
+{
+    ecs::World source = make_world();
+    const ecs::Entity a = source.create();
+    const ecs::Entity b = source.create();
+    ASSERT_EQ(source.set_name(a, "aa"), ecs::EStatus::Ok);
+    ASSERT_EQ(source.set_name(b, "bb"), ecs::EStatus::Ok);
+    const auto blob = source.save();
+    ASSERT_TRUE(blob.has_value());
+    ASSERT_EQ(blob_version(blob.value()), 5u);
+
+    // The name section is the tail: count, then {u16 len, bytes, u32 index, u32 gen} per name.
+    const std::size_t record = 2 + 2 + 4 + 4;
+    const std::size_t first = blob.value().size() - 2 * record;
+    auto patched = [&](auto&& edit)
+    {
+        std::vector<std::byte> bytes = blob.value();
+        edit(bytes);
+        return bytes;
+    };
+    const std::vector<std::byte> same_text = patched(
+        [&](std::vector<std::byte>& bytes)
+        {
+            bytes[first + record + 2] = static_cast<std::byte>('a');
+            bytes[first + record + 3] = static_cast<std::byte>('a');
+        });
+    const std::vector<std::byte> out_of_order = patched(
+        [&](std::vector<std::byte>& bytes)
+        {
+            std::swap_ranges(bytes.begin() + static_cast<std::ptrdiff_t>(first),
+                             bytes.begin() + static_cast<std::ptrdiff_t>(first + record),
+                             bytes.begin() + static_cast<std::ptrdiff_t>(first + record));
+        });
+
+    for (const std::vector<std::byte>* bytes : {&same_text, &out_of_order})
+    {
+        ecs::World target = make_world();
+        const ecs::Entity kept = target.create();
+        ASSERT_EQ(target.set_name(kept, "kept"), ecs::EStatus::Ok);
+        const std::uint64_t hash = target.state_hash();
+        EXPECT_EQ(target.load(*bytes, ecs::ELoadMode::Append), ecs::EStatus::CorruptData);
+        EXPECT_EQ(target.state_hash(), hash);
+        EXPECT_EQ(target.living_count(), 1u);
+        EXPECT_EQ(target.find_by_name("kept"), kept);
+    }
+
+    ecs::World target = make_world();
+    ASSERT_EQ(target.load(blob.value(), ecs::ELoadMode::Append), ecs::EStatus::Ok);
+    EXPECT_EQ(target.name(target.find_by_name("aa")), "aa");
+    EXPECT_EQ(target.name(target.find_by_name("bb")), "bb");
 }

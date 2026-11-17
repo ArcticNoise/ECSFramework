@@ -489,7 +489,10 @@ namespace ecs
             return EStatus::InvalidEntity;
         }
 
-        impl_->release_name(entity);
+        if (impl_->names_ != nullptr)
+        {
+            names_release(entity);
+        }
 
         if (!impl_->has_kind(EObserverKind::Removed))
         {
@@ -659,7 +662,11 @@ namespace ecs
             arrays_feed_hash(hash, &fnv1a_feed);
         }
 
-        impl_->feed_names(hash, &fnv1a_feed);
+        if (impl_->names_ != nullptr)
+        {
+            names_feed_hash(hash, &fnv1a_feed);
+        }
+
         return hash;
     }
 
@@ -1273,7 +1280,11 @@ namespace ecs
             arrays_reset();
         }
 
-        impl_->free_names();
+        if (impl_->names_ != nullptr)
+        {
+            names_free();
+        }
+
         impl_->frame_ = 0;
         impl_->events_.clear();
         impl_->event_data_.clear();
