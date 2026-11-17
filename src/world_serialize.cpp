@@ -269,21 +269,6 @@ namespace ecs
         return nullptr;
     }
 
-    World::Impl::SerializerEntry& World::Impl::serializer_entry(const void* key)
-    {
-        for (SerializerEntry& entry : serializers_)
-        {
-            if (entry.key == key)
-            {
-                return entry;
-            }
-        }
-
-        SerializerEntry& entry = serializers_.emplace_back();
-        entry.key = key;
-        return entry;
-    }
-
     EStatus World::set_serializer_impl(const void* key, const ComponentSerializer& serializer)
     {
         if (key == nullptr)
@@ -293,68 +278,6 @@ namespace ecs
 
         impl_->serializer_entry(key).serializer = serializer;
         return EStatus::Ok;
-    }
-
-    EStatus World::set_entity_offsets_impl(const void* key,
-                                           std::uint32_t stored_size,
-                                           const std::uint32_t* offsets,
-                                           std::uint32_t count)
-    {
-        if (key == nullptr || offsets == nullptr || count == 0)
-        {
-            return EStatus::InvalidComponent;
-        }
-
-        const std::uint32_t entity_size = static_cast<std::uint32_t>(sizeof(Entity));
-        const std::uint32_t entity_align = static_cast<std::uint32_t>(alignof(Entity));
-
-        if (stored_size < entity_size || count > stored_size / entity_size)
-        {
-            return EStatus::InvalidComponent;
-        }
-
-        if (count > Impl::kMaxEntityOffsets)
-        {
-            return EStatus::CapacityExceeded;
-        }
-
-        for (std::uint32_t i = 0; i < count; ++i)
-        {
-            const std::uint32_t offset = offsets[i];
-
-            if (offset % entity_align != 0 || offset > stored_size - entity_size)
-            {
-                return EStatus::InvalidComponent;
-            }
-
-            for (std::uint32_t j = 0; j < i; ++j)
-            {
-                const std::uint32_t prior = offsets[j];
-
-                if (!(offset + entity_size <= prior || prior + entity_size <= offset))
-                {
-                    return EStatus::InvalidComponent;
-                }
-            }
-        }
-
-        Impl::SerializerEntry& entry = impl_->serializer_entry(key);
-        std::copy(offsets, offsets + count, entry.entity_offsets);
-        entry.entity_offset_count = count;
-        return EStatus::Ok;
-    }
-
-    std::span<const std::uint32_t> World::entity_offsets_for(const void* key) const
-    {
-        for (const Impl::SerializerEntry& entry : impl_->serializers_)
-        {
-            if (entry.key == key)
-            {
-                return {entry.entity_offsets, entry.entity_offset_count};
-            }
-        }
-
-        return {};
     }
 
     EStatus World::place_restored_entity(Entity entity)
@@ -1641,31 +1564,18 @@ namespace ecs
             }
         }
 
-        const auto remap_handle = [&](Entity stored) -> Entity
+        const bool remap = mode == ELoadMode::Append && !impl_->serializers_.empty();
+        std::vector<Entity> saved;
+
+        if (remap)
         {
-            if (stored.is_null() || !known(stored))
-            {
-                return kNullEntity;
-            }
+            saved.resize(ids.size());
 
-            return remap_of[stored.index];
-        };
-
-        const auto remap_fields = [&](std::vector<std::byte>& bytes, const void* key)
-        {
-            if (mode != ELoadMode::Append || bytes.empty())
+            for (const EntRec& record : records)
             {
-                return;
+                saved[record.entity.index] = record.entity;
             }
-
-            for (std::uint32_t offset : entity_offsets_for(key))
-            {
-                Entity stored{};
-                std::memcpy(&stored, bytes.data() + offset, sizeof(Entity));
-                const Entity mapped = remap_handle(stored);
-                std::memcpy(bytes.data() + offset, &mapped, sizeof(Entity));
-            }
-        };
+        }
 
         for (detail::PrefabStore::SavedGraph& graph : prefabs)
         {
@@ -1673,7 +1583,13 @@ namespace ecs
             {
                 for (detail::PrefabStore::ComponentBlob& blob : node.components)
                 {
-                    remap_fields(blob.bytes, impl_->components_.key_at(blob.type));
+                    if (remap)
+                    {
+                        remap_entity_fields(blob.bytes,
+                                            impl_->components_.key_at(blob.type),
+                                            saved,
+                                            remap_of);
+                    }
                 }
             }
 
@@ -1697,7 +1613,15 @@ namespace ecs
             for (Field& field : records[record_index].fields)
             {
                 const auto info = impl_->components_.type_at(directory[field.dir].id);
-                remap_fields(field.bytes, impl_->components_.key_at(directory[field.dir].id));
+
+                if (remap)
+                {
+                    remap_entity_fields(field.bytes,
+                                        impl_->components_.key_at(directory[field.dir].id),
+                                        saved,
+                                        remap_of);
+                }
+
                 const EStatus added = apply_add(real,
                                                 directory[field.dir].id,
                                                 field.bytes.empty() ? nullptr : field.bytes.data(),
@@ -1715,7 +1639,15 @@ namespace ecs
         for (SingRec& record : singletons)
         {
             const auto info = impl_->components_.type_at(directory[record.dir].id);
-            remap_fields(record.bytes, impl_->components_.key_at(directory[record.dir].id));
+
+            if (remap)
+            {
+                remap_entity_fields(record.bytes,
+                                    impl_->components_.key_at(directory[record.dir].id),
+                                    saved,
+                                    remap_of);
+            }
+
             PreviousSingleton previous;
             previous.id = directory[record.dir].id;
 
@@ -1767,9 +1699,12 @@ namespace ecs
                 return EStatus::CorruptData;
             }
 
-            if (stored == expected)
+            if (remap && stored == expected)
             {
-                remap_fields(record.payload, impl_->relations_->key_at(record.relation));
+                remap_entity_fields(record.payload,
+                                    impl_->relations_->key_at(record.relation),
+                                    saved,
+                                    remap_of);
             }
 
             const void* bytes =

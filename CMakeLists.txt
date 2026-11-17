@@ -48,6 +48,7 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/world_message.cpp
     src/relation_payload.cpp
     src/world_relation_extra.cpp
+    src/world_entity_offsets.cpp
 )
 add_library(ECSFramework::ECSFramework ALIAS ECSFramework)
 

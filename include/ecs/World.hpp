@@ -1131,6 +1131,10 @@ namespace ecs
                                         const std::uint32_t* offsets,
                                         std::uint32_t count);
         [[nodiscard]] std::span<const std::uint32_t> entity_offsets_for(const void* key) const;
+        void remap_entity_fields(std::vector<std::byte>& bytes,
+                                 const void* key,
+                                 std::span<const Entity> saved,
+                                 std::span<const Entity> remap_of) const;
         EStatus place_restored_entity(Entity entity);
         EStatus note_restored_hole(EntityIndex index, EntityGeneration generation);
         EStatus prefab_set_impl(PrefabId id,
