@@ -39,6 +39,7 @@
 #include <ecs/WorldConfig.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -829,6 +830,29 @@ namespace ecs
         [[nodiscard]] static bool row_disabled(const std::uint64_t* words, std::uint32_t local)
         {
             return words != nullptr && ((words[local >> 6u] >> (local & 63u)) & 1u) != 0;
+        }
+
+        // First row in [from, end) whose disabled bit equals `disabled`, or end.
+        [[nodiscard]] static std::uint32_t next_row_with(const std::uint64_t* words,
+                                                         std::uint32_t from,
+                                                         std::uint32_t end,
+                                                         bool disabled)
+        {
+            while (from < end)
+            {
+                const std::uint64_t word = disabled ? words[from >> 6u] : ~words[from >> 6u];
+                const std::uint64_t ahead = word >> (from & 63u);
+
+                if (ahead != 0)
+                {
+                    return std::min(end,
+                                    from + static_cast<std::uint32_t>(std::countr_zero(ahead)));
+                }
+
+                from = (from | 63u) + 1u;
+            }
+
+            return end;
         }
         EStatus set_enabled_now(Entity entity, bool enabled);
 
@@ -1895,6 +1919,20 @@ namespace ecs
                 on_run(bases, types, entities, 0, nrows, track);
                 return;
             }
+        }
+
+        if constexpr (!RowMarks)
+        {
+            std::uint32_t begin = next_row_with(disabled, 0, nrows, Mode == 2);
+
+            while (begin < nrows)
+            {
+                const std::uint32_t end = next_row_with(disabled, begin, nrows, Mode != 2);
+                on_run(bases, types, entities, begin, end - begin, track);
+                begin = next_row_with(disabled, end, nrows, Mode == 2);
+            }
+
+            return;
         }
 
         std::uint32_t run_begin = 0;
