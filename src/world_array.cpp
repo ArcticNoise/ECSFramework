@@ -1,4 +1,3 @@
-#include "array_hooks.hpp"
 #include "part_emit.hpp"
 #include "world_impl.hpp"
 
@@ -145,70 +144,10 @@ namespace
         std::uint32_t fired = 0;
     };
 
-    struct Entry
-    {
-        const void* impl = nullptr;
-        std::unique_ptr<Store> store;
-    };
-
-    std::vector<Entry>& table()
-    {
-        static std::vector<Entry> entries;
-        return entries;
-    }
-
     std::vector<ArrayEvent>& thread_events()
     {
         static thread_local std::vector<ArrayEvent> events;
         return events;
-    }
-
-    [[nodiscard]] Store* find_store(const void* impl)
-    {
-        if (impl == nullptr)
-        {
-            return nullptr;
-        }
-
-        for (Entry& entry : table())
-        {
-            if (entry.impl == impl)
-            {
-                return entry.store.get();
-            }
-        }
-
-        return nullptr;
-    }
-
-    [[nodiscard]] const Store* find_store_const(const void* impl)
-    {
-        return find_store(impl);
-    }
-
-    Store& insert_store(const void* impl)
-    {
-        auto created = std::make_unique<Store>();
-        table().push_back(Entry{impl, std::move(created)});
-        ecs::detail::arrays_user_inc();
-        return *table().back().store;
-    }
-
-    void erase_store(const void* impl)
-    {
-        std::vector<Entry>& entries = table();
-
-        for (std::size_t i = 0; i < entries.size(); ++i)
-        {
-            if (entries[i].impl != impl)
-            {
-                continue;
-            }
-
-            entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(i));
-            ecs::detail::arrays_user_dec();
-            return;
-        }
     }
 
     [[nodiscard]] bool tracked(std::uint8_t& flag)
@@ -637,11 +576,12 @@ namespace ecs
             return EStatus::InvalidComponent;
         }
 
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
-            store = &insert_store(impl_.get());
+            store = new Store();
+            impl_->arrays_ = store;
         }
 
         if (store->types.size() >= 65535)
@@ -670,7 +610,7 @@ namespace ecs
 
     void World::assign_array_ids()
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || store->ids_assigned)
         {
@@ -725,7 +665,7 @@ namespace ecs
 
     bool World::array_id_of(const void* key, std::uint16_t& id) const
     {
-        const Store* store = find_store_const(impl_.get());
+        const Store* store = static_cast<const Store*>(impl_->arrays_);
 
         if (store == nullptr || !store->ids_assigned)
         {
@@ -745,7 +685,7 @@ namespace ecs
 
     const char* World::array_name_for(const void* key) const
     {
-        const Store* store = find_store_const(impl_.get());
+        const Store* store = static_cast<const Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -764,7 +704,8 @@ namespace ecs
 
     void World::arrays_release_world() noexcept
     {
-        erase_store(impl_.get());
+        delete static_cast<Store*>(impl_->arrays_);
+        impl_->arrays_ = nullptr;
     }
 
     void World::array_emit(void* store_ptr, std::uint8_t kind, const void* event_key, Entity entity)
@@ -988,7 +929,7 @@ namespace ecs
             return EStatus::WorldNotBuilt;
         }
 
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || !store->ids_assigned)
         {
@@ -1025,7 +966,7 @@ namespace ecs
 
     EStatus World::apply_array_resize(Entity entity, std::uint16_t array_id, std::uint32_t count)
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || !store->ids_assigned || array_id >= store->types.size())
         {
@@ -1049,7 +990,7 @@ namespace ecs
             return 0;
         }
 
-        const Store* store = find_store_const(impl_.get());
+        const Store* store = static_cast<const Store*>(impl_->arrays_);
 
         if (store == nullptr || !store->ids_assigned)
         {
@@ -1093,7 +1034,7 @@ namespace ecs
             return;
         }
 
-        const Store* store = find_store_const(impl_.get());
+        const Store* store = static_cast<const Store*>(impl_->arrays_);
 
         if (store == nullptr || !store->ids_assigned)
         {
@@ -1155,7 +1096,7 @@ namespace ecs
             return EStatus::WorldNotBuilt;
         }
 
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || !store->ids_assigned)
         {
@@ -1224,7 +1165,7 @@ namespace ecs
             return;
         }
 
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || !store->ids_assigned)
         {
@@ -1312,7 +1253,7 @@ namespace ecs
             return EStatus::NotFound;
         }
 
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || !store->ids_assigned)
         {
@@ -1356,7 +1297,7 @@ namespace ecs
 
     void World::arrays_copy_prefab(PrefabId node, Entity dest)
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || !impl_->pool_.alive(dest))
         {
@@ -1382,7 +1323,7 @@ namespace ecs
 
     void World::arrays_drop_prefab(PrefabId id)
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || impl_->prefabs_ == nullptr || !impl_->prefabs_->alive(id))
         {
@@ -1399,7 +1340,7 @@ namespace ecs
 
     EStatus World::arrays_release_entity(Entity entity)
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || entity.is_null())
         {
@@ -1445,7 +1386,7 @@ namespace ecs
 
     void World::arrays_reset()
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -1459,7 +1400,7 @@ namespace ecs
 
     EStatus World::arrays_check_clone(Entity source)
     {
-        const Store* store = find_store_const(impl_.get());
+        const Store* store = static_cast<const Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -1520,7 +1461,7 @@ namespace ecs
 
     EStatus World::arrays_copy_entity(Entity from, Entity to)
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || !impl_->pool_.alive(from) || !impl_->pool_.alive(to))
         {
@@ -1552,7 +1493,7 @@ namespace ecs
     void World::arrays_feed_hash(std::uint64_t& hash,
                                  void (*feed)(std::uint64_t&, const void*, std::size_t)) const
     {
-        const Store* store = find_store_const(impl_.get());
+        const Store* store = static_cast<const Store*>(impl_->arrays_);
 
         if (store == nullptr || feed == nullptr)
         {
@@ -1603,7 +1544,7 @@ namespace ecs
 
     void World::arrays_prepare_frame()
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -1627,7 +1568,7 @@ namespace ecs
             return;
         }
 
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || index >= store->by_system.size())
         {
@@ -1642,7 +1583,7 @@ namespace ecs
 
     void World::arrays_drain_system(std::size_t index)
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -1667,7 +1608,7 @@ namespace ecs
 
     void World::arrays_clear_marks()
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -1699,7 +1640,7 @@ namespace ecs
     {
         entities.clear();
         prefabs.clear();
-        const Store* store = find_store_const(impl_.get());
+        const Store* store = static_cast<const Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -1801,7 +1742,7 @@ namespace ecs
                                        const void* bytes,
                                        std::uint32_t size)
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || name == nullptr)
         {
@@ -1836,7 +1777,7 @@ namespace ecs
                                        const void* bytes,
                                        std::uint32_t size)
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr || name == nullptr || impl_->prefabs_ == nullptr ||
             !impl_->prefabs_->node_index_alive(node))
@@ -1882,7 +1823,7 @@ namespace ecs
 
     void World::arrays_load_begin()
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -1941,7 +1882,7 @@ namespace ecs
 
     void World::arrays_load_rollback()
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -1988,7 +1929,7 @@ namespace ecs
 
     EStatus World::arrays_load_commit()
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -2011,7 +1952,7 @@ namespace ecs
 
     void World::arrays_clear_entities()
     {
-        Store* store = find_store(impl_.get());
+        Store* store = static_cast<Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -2027,7 +1968,7 @@ namespace ecs
     void World::copy_array_names(std::vector<const char*>& out) const
     {
         out.clear();
-        const Store* store = find_store_const(impl_.get());
+        const Store* store = static_cast<const Store*>(impl_->arrays_);
 
         if (store == nullptr)
         {
@@ -2049,7 +1990,7 @@ namespace ecs
     {
         key = nullptr;
         stride = 0;
-        const Store* store = find_store_const(impl_.get());
+        const Store* store = static_cast<const Store*>(impl_->arrays_);
 
         if (store == nullptr || name == nullptr)
         {

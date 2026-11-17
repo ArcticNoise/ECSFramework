@@ -1,4 +1,3 @@
-#include "array_hooks.hpp"
 #include "world_impl.hpp"
 
 namespace
@@ -178,7 +177,7 @@ namespace ecs
                     {
                         component_name = impl_->messages_->name_at(extra);
                     }
-                    else if (detail::arrays_engaged())
+                    else if (impl_->arrays_ != nullptr)
                     {
                         if (const char* array_name = array_name_for(type_key))
                         {

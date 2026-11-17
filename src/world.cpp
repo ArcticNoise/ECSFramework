@@ -1,4 +1,3 @@
-#include "array_hooks.hpp"
 #include "world_impl.hpp"
 
 namespace
@@ -165,7 +164,7 @@ namespace ecs
     {
         if (this != &other)
         {
-            if (impl_ != nullptr && detail::arrays_engaged())
+            if (impl_ != nullptr && impl_->arrays_ != nullptr)
             {
                 arrays_release_world();
             }
@@ -178,7 +177,7 @@ namespace ecs
 
     World::~World()
     {
-        if (impl_ != nullptr && detail::arrays_engaged())
+        if (impl_ != nullptr && impl_->arrays_ != nullptr)
         {
             arrays_release_world();
         }
@@ -343,7 +342,7 @@ namespace ecs
             impl_->messages_->set_system_count(impl_->systems_.size());
         }
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             assign_array_ids();
         }
@@ -383,7 +382,7 @@ namespace ecs
                     }
                 }
 
-                if (detail::arrays_engaged())
+                if (impl_->arrays_ != nullptr)
                 {
                     std::uint16_t array_id = 0;
 
@@ -478,7 +477,7 @@ namespace ecs
 
         std::vector<const char*> array_names;
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             copy_array_names(array_names);
         }
@@ -572,7 +571,7 @@ namespace ecs
             job->update(job->instance, ctx);
         }
 
-        if (detail::arrays_engaged())
+        if (job->world->impl_->arrays_ != nullptr)
         {
             job->world->arrays_stash_system(job->system_index);
         }
@@ -604,7 +603,7 @@ namespace ecs
         impl_->in_update_ = true;
         impl_->last_status_ = EStatus::Ok;
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             arrays_prepare_frame();
         }
@@ -737,7 +736,7 @@ namespace ecs
                 impl_->playback_record_ = nullptr;
                 rec.commands.clear();
 
-                if (detail::arrays_engaged())
+                if (impl_->arrays_ != nullptr)
                 {
                     arrays_drain_system(entry.index);
                 }
@@ -824,7 +823,7 @@ namespace ecs
             impl_->relations_->clear_marks();
         }
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             arrays_clear_marks();
         }

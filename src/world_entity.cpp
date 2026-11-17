@@ -1,4 +1,3 @@
-#include "array_hooks.hpp"
 #include "world_impl.hpp"
 
 #include <ecs/CommandSink.hpp>
@@ -444,7 +443,7 @@ namespace ecs
             {
                 EStatus arrays = EStatus::Ok;
 
-                if (detail::arrays_engaged())
+                if (impl_->arrays_ != nullptr)
                 {
                     arrays = arrays_release_entity(dying);
                 }
@@ -468,7 +467,7 @@ namespace ecs
 
         EStatus arrays = EStatus::Ok;
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             arrays = arrays_release_entity(entity);
         }
@@ -653,7 +652,7 @@ namespace ecs
                 });
         }
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             arrays_feed_hash(hash, &fnv1a_feed);
         }
@@ -1099,7 +1098,7 @@ namespace ecs
             }
         }
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             const EStatus arrays = arrays_check_clone(source);
 
@@ -1186,7 +1185,7 @@ namespace ecs
             }
         }
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             const EStatus copied = arrays_copy_entity(source, created);
 
@@ -1266,7 +1265,7 @@ namespace ecs
             impl_->prefabs_->release_all();
         }
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             arrays_reset();
         }

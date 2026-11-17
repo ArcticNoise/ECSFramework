@@ -1,4 +1,3 @@
-#include "array_hooks.hpp"
 #include "world_impl.hpp"
 
 #include <algorithm>
@@ -479,7 +478,7 @@ namespace ecs
         std::vector<SavedArray> saved_entity_arrays;
         std::vector<SavedArray> saved_prefab_arrays;
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             const Entity* filter = selection.entities == nullptr ? nullptr : entities.data();
             const auto filter_count =
@@ -1616,7 +1615,7 @@ namespace ecs
         const bool made_prefabs = impl_->prefabs_ == nullptr && !prefabs.empty();
         const detail::EntityPool::Image pool_image = impl_->pool_.capture();
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             arrays_load_begin();
         }
@@ -1674,7 +1673,7 @@ namespace ecs
         };
         const auto rollback = [&]()
         {
-            if (detail::arrays_engaged())
+            if (impl_->arrays_ != nullptr)
             {
                 arrays_load_rollback();
             }
@@ -1741,7 +1740,7 @@ namespace ecs
 
         std::vector<Entity> remap_of(ids.size());
 
-        if (mode == ELoadMode::RestoreIds && detail::arrays_engaged())
+        if (mode == ELoadMode::RestoreIds && impl_->arrays_ != nullptr)
         {
             arrays_clear_entities();
         }
@@ -2072,7 +2071,7 @@ namespace ecs
             }
         }
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             const EStatus committed = arrays_load_commit();
 

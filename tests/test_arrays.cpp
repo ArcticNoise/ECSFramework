@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 struct ArrMarker
@@ -977,4 +978,51 @@ TEST(Arrays, RegistrationEdgesAndOverflow)
     EXPECT_EQ(world.register_array<ArrUnregistered>(), ecs::EStatus::WorldNotBuilt);
     ecs::World fresh{cfg()};
     EXPECT_EQ(fresh.register_array<ArrUnregistered>(), ecs::EStatus::InvalidComponent);
+}
+
+TEST(Arrays, WorldsOnTwoThreadsDoNotShareTheTable)
+{
+    auto run = [](int seed, std::uint32_t* out)
+    {
+        for (int round = 0; round < 20; ++round)
+        {
+            ecs::World world{cfg()};
+            ASSERT_EQ(world.register_array<ArrItem>(), ecs::EStatus::Ok);
+            ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+
+            for (int i = 0; i < 32; ++i)
+            {
+                const ecs::Entity entity = world.create();
+                ASSERT_EQ(world.array_resize<ArrItem>(entity, static_cast<std::uint32_t>(i + 1)),
+                          ecs::EStatus::Ok);
+                world.array_mut<ArrItem>(entity)[0].v = seed + i;
+                *out += world.array_count<ArrItem>(entity);
+            }
+        }
+    };
+    std::uint32_t left = 0;
+    std::uint32_t right = 0;
+    std::thread a(run, 1, &left);
+    std::thread b(run, 2, &right);
+    a.join();
+    b.join();
+    EXPECT_EQ(left, 20u * 528u);
+    EXPECT_EQ(right, 20u * 528u);
+}
+
+TEST(Arrays, AWorldWithoutArraysHasNoStore)
+{
+    ecs::World with{cfg()};
+    prepare(with);
+    ecs::World without{cfg()};
+    ASSERT_EQ(without.register_component<ArrMarker>(), ecs::EStatus::Ok);
+    ASSERT_EQ(without.build(), ecs::EStatus::Ok);
+    const ecs::Entity entity = without.create();
+    EXPECT_EQ(without.array_resize<ArrItem>(entity, 1), ecs::EStatus::InvalidComponent);
+    EXPECT_EQ(without.array_count<ArrItem>(entity), 0u);
+    ecs::World fresh{cfg()};
+    ASSERT_EQ(fresh.register_component<ArrMarker>(), ecs::EStatus::Ok);
+    ASSERT_EQ(fresh.build(), ecs::EStatus::Ok);
+    static_cast<void>(fresh.create());
+    EXPECT_EQ(without.state_hash(), fresh.state_hash());
 }

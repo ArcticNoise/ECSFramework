@@ -1,4 +1,3 @@
-#include "array_hooks.hpp"
 #include "prefab_store.hpp"
 #include "world_impl.hpp"
 
@@ -72,7 +71,7 @@ namespace ecs
             return EStatus::NotFound;
         }
 
-        if (detail::arrays_engaged())
+        if (impl_->arrays_ != nullptr)
         {
             arrays_drop_prefab(id);
         }
@@ -218,7 +217,7 @@ namespace ecs
                 }
             }
 
-            if (detail::arrays_engaged())
+            if (impl_->arrays_ != nullptr)
             {
                 arrays_copy_prefab(node, created[i]);
             }
