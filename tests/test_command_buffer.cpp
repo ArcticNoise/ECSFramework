@@ -490,3 +490,69 @@ TEST(CommandBuffer, ParallelEachPendingTargetsAndFieldsMatch)
         EXPECT_EQ(seen, 64);
     }
 }
+
+TEST(CommandBuffer, EveryIdIssuingCommandResolvesInOneRecording)
+{
+    // clone, create_n, and a two-node instantiate share one index with plain creates. An id
+    // from the previous recording is below the range: its target still resolves through the
+    // world, and a field holding it becomes null.
+    ecs::World world;
+    ASSERT_EQ(world.register_component<PendMark>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<PendLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<PendSlot>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_entity_offsets<PendLink>(&PendLink::target), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::PrefabId root = world.create_prefab();
+    ASSERT_TRUE(world.prefab_add_node(root).has_value());
+    ASSERT_EQ(world.prefab_set<PendMark>(root, {50}), ecs::EStatus::Ok);
+    const ecs::Entity source = world.create();
+    ASSERT_EQ(world.add<PendMark>(source, {40}), ecs::EStatus::Ok);
+    const ecs::Entity seed = world.create();
+    ASSERT_EQ(world.add<PendSlot>(seed, {1}), ecs::EStatus::Ok);
+    ecs::Entity old_pending{};
+    world.query<const PendSlot>().each(
+        [&](ecs::Entity, const PendSlot&)
+        {
+            old_pending = world.create();
+            EXPECT_EQ(world.add<PendMark>(old_pending, {7}), ecs::EStatus::Ok);
+        });
+    ASSERT_TRUE(world.alive(old_pending));
+
+    ecs::Entity plain{};
+    ecs::Entity cloned{};
+    ecs::Entity spawned{};
+    ecs::Entity batch[3]{};
+    ecs::Entity holders[5]{};
+    world.query<const PendSlot>().each(
+        [&](ecs::Entity, const PendSlot&)
+        {
+            plain = world.create();
+            EXPECT_EQ(world.add<PendMark>(plain, {10}), ecs::EStatus::Ok);
+            cloned = world.clone(source);
+            EXPECT_EQ(world.create_n(3, batch, PendMark{30}), ecs::EStatus::Ok);
+            spawned = world.instantiate(root);
+            EXPECT_EQ(world.add<PendSlot>(old_pending, {8}), ecs::EStatus::Ok);
+            const ecs::Entity targets[5] = {plain, cloned, batch[2], spawned, old_pending};
+
+            for (int i = 0; i < 5; ++i)
+            {
+                holders[i] = world.create();
+                EXPECT_EQ(world.add<PendLink>(holders[i], {targets[i], i}), ecs::EStatus::Ok);
+            }
+        });
+    const int expected[4] = {10, 40, 30, 50};
+
+    for (int i = 0; i < 4; ++i)
+    {
+        const PendLink* link = world.get<PendLink>(holders[i]);
+        ASSERT_NE(link, nullptr);
+        EXPECT_EQ(link->target.index & 0x80000000u, 0u);
+        ASSERT_NE(world.get<PendMark>(link->target), nullptr);
+        EXPECT_EQ(world.get<PendMark>(link->target)->value, expected[i]);
+    }
+
+    ASSERT_NE(world.get<PendSlot>(old_pending), nullptr);
+    EXPECT_EQ(world.get<PendSlot>(old_pending)->value, 8);
+    ASSERT_NE(world.get<PendLink>(holders[4]), nullptr);
+    EXPECT_TRUE(world.get<PendLink>(holders[4])->target.is_null());
+}

@@ -775,58 +775,14 @@ namespace ecs::detail
 
     EntityIndex CommandBuffer::begin_playback()
     {
-        // No create was recorded, so no pending id can resolve. Skip the command walk.
-        if (pending_creates_ == 0)
-        {
-            realized_.clear();
-            return next_pending_;
-        }
-
-        // Issued ids are a dense range ending at next_pending_. The base is the lowest raw
-        // id a create in this buffer actually recorded, so a later recording does not index
-        // every id since the buffer was constructed.
-        EntityIndex base = next_pending_;
-
-        for (const Command& cmd : commands_)
-        {
-            Entity issued{};
-
-            if (cmd.kind == EKind::Create || cmd.kind == EKind::CreateN ||
-                cmd.kind == EKind::Instantiate)
-            {
-                issued = cmd.entity;
-            }
-            else if (cmd.kind == EKind::Clone)
-            {
-                if (cmd.size < sizeof(Entity) ||
-                    static_cast<std::size_t>(cmd.data_offset) + sizeof(Entity) > data_.size())
-                {
-                    continue;
-                }
-
-                std::memcpy(&issued, data_.data() + cmd.data_offset, sizeof(issued));
-            }
-            else
-            {
-                continue;
-            }
-
-            if (!is_pending(issued))
-            {
-                continue;
-            }
-
-            const EntityIndex raw = issued.index & ~kPendingFlag;
-
-            if (raw < base)
-            {
-                base = raw;
-            }
-        }
-
-        const EntityIndex span = next_pending_ > base ? next_pending_ - base : 0;
+        // Ids are issued densely up to next_pending_, and pending_creates_ counts every id this
+        // recording issued (prefab child nodes only widen the range). So all of them lie in
+        // [next_pending_ - pending_creates_, next_pending_), a range no larger than the
+        // max_entities bound that caps pending_creates_. No create means an empty index.
+        const EntityIndex span =
+            pending_creates_ < next_pending_ ? pending_creates_ : next_pending_ - 1;
         realized_.assign(static_cast<std::size_t>(span), std::pair<Entity, Entity>{});
-        return base;
+        return next_pending_ - span;
     }
 
     std::uint32_t CommandBuffer::append_bytes(const void* bytes, std::uint32_t size)
@@ -948,9 +904,10 @@ namespace ecs::detail
 
         const EntityIndex slot = raw - pending_base;
 
+        // A create recorded during this playback is issued past the range sized up front.
         if (static_cast<std::size_t>(slot) >= realized_.size())
         {
-            return;
+            realized_.resize(static_cast<std::size_t>(slot) + 1);
         }
 
         realized_[slot].first = real;
