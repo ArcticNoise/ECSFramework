@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -68,6 +69,41 @@ struct OvMissing
     int value;
 };
 ECS_COMPONENT(OvMissing);
+
+struct OvRaw
+{
+    ecs::Entity target;
+    int value;
+};
+ECS_COMPONENT(OvRaw);
+
+struct OvNest
+{
+    ecs::Entity slots[3];
+    int tag;
+};
+ECS_COMPONENT(OvNest);
+
+struct OvOwner
+{
+    ecs::Entity owner;
+    int value;
+};
+ECS_COMPONENT_SINGLETON(OvOwner);
+
+struct OvVia
+{
+    ecs::Entity via;
+    int value;
+};
+ECS_RELATION(OvVia);
+
+struct OvFlash
+{
+    ecs::Entity target;
+    int value;
+};
+ECS_COMPONENT_ONEFRAME(OvFlash);
 
 namespace
 {
@@ -167,7 +203,7 @@ namespace
     struct OvPendingRef
     {
         ECS_SYSTEM_NAME(OvPendingRef);
-        using Writes = ecs::Writes<OvLink>;
+        using Writes = ecs::Writes<OvLink, OvTag>;
         static ecs::PrefabId prefab;
         static ecs::Entity target;
         static ecs::Entity added;
@@ -176,6 +212,7 @@ namespace
         void update(ecs::SystemContext& ctx)
         {
             target = ctx.create();
+            static_cast<void>(ctx.add<OvTag>(target, {7}));
             added = ctx.create();
             static_cast<void>(ctx.add<OvLink>(added, {target, 1}));
             spawned = ctx.instantiate(prefab, ecs::PrefabOverride<OvLink>{prefab, {target, 2}});
@@ -192,6 +229,75 @@ namespace
     ecs::EStatus OvForeign::derived = ecs::EStatus::Ok;
     ecs::EStatus OvForeign::looked = ecs::EStatus::Ok;
     ecs::Entity OvForeign::spawned{};
+
+    struct OvSetPending
+    {
+        ECS_SYSTEM_NAME(OvSetPending);
+        using Writes = ecs::Writes<OvLink, OvTag>;
+        static ecs::Entity holder;
+        static ecs::Entity target;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            holder = ctx.create();
+            target = ctx.create();
+            static_cast<void>(ctx.add<OvTag>(target, {4}));
+            static_cast<void>(ctx.world().set<OvLink>(holder, {target, 3}));
+        }
+    };
+
+    ecs::Entity OvSetPending::holder{};
+    ecs::Entity OvSetPending::target{};
+
+    struct OvSetImmediate
+    {
+        ECS_SYSTEM_NAME(OvSetImmediate);
+        using Writes = ecs::Writes<OvLink>;
+        static ecs::Entity holder;
+        static ecs::Entity target;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            target = ctx.create();
+            static_cast<void>(ctx.world().set<OvLink>(holder, {target, 9}));
+        }
+    };
+
+    ecs::Entity OvSetImmediate::holder{};
+    ecs::Entity OvSetImmediate::target{};
+
+    struct AFill
+    {
+        ECS_SYSTEM_NAME(AFill);
+
+        void update(ecs::SystemContext& ctx)
+        {
+            static_cast<void>(ctx.create());
+            static_cast<void>(ctx.create());
+        }
+    };
+
+    struct BLink
+    {
+        ECS_SYSTEM_NAME(BLink);
+        using Writes = ecs::Writes<OvLink>;
+        static ecs::Entity holder;
+        static ecs::Entity dropped;
+
+        void update(ecs::SystemContext& ctx)
+        {
+            dropped = ctx.create();
+            static_cast<void>(ctx.add<OvLink>(holder, {dropped, 1}));
+        }
+    };
+
+    ecs::Entity BLink::holder{};
+    ecs::Entity BLink::dropped{};
+
+    bool pending_bit(ecs::Entity entity)
+    {
+        return (entity.index & 0x80000000u) != 0;
+    }
 } // namespace
 
 TEST(PrefabDerive, CopyIsIndependentOfTheBase)
@@ -630,12 +736,13 @@ TEST(PrefabDerive, DisabledRowStaysOutOfTheQuery)
     EXPECT_EQ(world.state_hash(), with_prefab);
 }
 
-TEST(PrefabDerive, PendingIdInsideAValueIsCopiedAsWritten)
+TEST(PrefabDerive, PendingIdInsideAValueIsRemapped)
 {
-    // Playback remaps the entity a command targets, not Entity fields inside its bytes. A
-    // deferred add<T>(value) and a deferred override behave the same way.
+    // Declared Entity offsets are rewritten at playback, for a deferred add and an override.
     ecs::World world{cfg()};
     ASSERT_EQ(world.register_component<OvLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<OvTag>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_entity_offsets<OvLink>(&OvLink::target), ecs::EStatus::Ok);
     ASSERT_EQ(world.register_system<OvPendingRef>(), ecs::EStatus::Ok);
     ASSERT_EQ(world.build(), ecs::EStatus::Ok);
     OvPendingRef::prefab = world.create_prefab();
@@ -651,10 +758,227 @@ TEST(PrefabDerive, PendingIdInsideAValueIsCopiedAsWritten)
         });
     ASSERT_FALSE(added.is_null());
     ASSERT_FALSE(spawned.is_null());
-    // Both values still hold the pending bit pattern, not the realized id.
-    EXPECT_EQ(world.get<OvLink>(added)->target, pending);
-    EXPECT_EQ(world.get<OvLink>(spawned)->target, pending);
-    EXPECT_NE(world.get<OvLink>(spawned)->target.index & 0x80000000u, 0u);
+    const ecs::Entity realized = world.get<OvLink>(added)->target;
+    EXPECT_EQ(realized.index & 0x80000000u, 0u);
+    EXPECT_TRUE(world.alive(realized));
+    EXPECT_EQ(world.get<OvTag>(realized)->value, 7);
+    EXPECT_EQ(world.get<OvLink>(spawned)->target, realized);
+    EXPECT_EQ(world.get<OvLink>(spawned)->target.index & 0x80000000u, 0u);
+    EXPECT_NE(realized, pending);
+}
+
+TEST(PrefabDerive, DeferredSetAndEachRemapDeclaredFields)
+{
+    ecs::World world{cfg()};
+    ASSERT_EQ(world.register_component<OvLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<OvTag>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<OvPos>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<OvExtra>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<OvNest>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_entity_offsets<OvLink>(&OvLink::target), ecs::EStatus::Ok);
+    const std::uint32_t nested[] = {
+        static_cast<std::uint32_t>(offsetof(OvNest, slots[0])),
+        static_cast<std::uint32_t>(offsetof(OvNest, slots[1])),
+        static_cast<std::uint32_t>(offsetof(OvNest, slots[2])),
+    };
+    ASSERT_EQ(world.set_entity_offsets<OvNest>(nested, 3), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<OvSetPending>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::Entity live = world.create();
+    ASSERT_EQ(world.add<OvTag>(live, {3}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
+    const ecs::Entity set_target = world.get<OvLink>(OvSetPending::holder)->target;
+    EXPECT_FALSE(pending_bit(set_target));
+    EXPECT_EQ(world.get<OvTag>(set_target)->value, 4);
+    EXPECT_TRUE(pending_bit(OvSetPending::target));
+
+    const ecs::Entity seed = world.create();
+    ASSERT_EQ(world.add<OvExtra>(seed, {1}), ecs::EStatus::Ok);
+    world.query<const OvExtra>().each(
+        [&](ecs::Entity, const OvExtra&)
+        {
+            const ecs::Entity pending = world.create();
+            ASSERT_EQ(world.add<OvTag>(pending, {8}), ecs::EStatus::Ok);
+            const ecs::Entity span_holder = world.create();
+            const ecs::EStatus added = world.add<OvLink, OvPos>(span_holder, {pending, 1}, {4});
+            ASSERT_EQ(added, ecs::EStatus::Ok);
+            const ecs::Entity live_holder = world.create();
+            ASSERT_EQ(world.add<OvLink>(live_holder, {live, 2}), ecs::EStatus::Ok);
+            const ecs::Entity null_holder = world.create();
+            ASSERT_EQ(world.add<OvLink>(null_holder, {ecs::kNullEntity, 5}), ecs::EStatus::Ok);
+            const ecs::Entity nest_holder = world.create();
+            OvNest nest{};
+            nest.slots[0] = pending;
+            nest.slots[1] = live;
+            nest.slots[2] = ecs::kNullEntity;
+            nest.tag = 6;
+            ASSERT_EQ(world.add<OvNest>(nest_holder, nest), ecs::EStatus::Ok);
+        });
+    int seen = 0;
+    world.query<const OvLink>().each(
+        [&](ecs::Entity, const OvLink& link)
+        {
+            if (link.value == 1)
+            {
+                EXPECT_FALSE(pending_bit(link.target));
+                EXPECT_EQ(world.get<OvTag>(link.target)->value, 8);
+            }
+            else if (link.value == 2)
+            {
+                EXPECT_EQ(link.target, live);
+            }
+            else if (link.value == 5)
+            {
+                EXPECT_TRUE(link.target.is_null());
+            }
+
+            ++seen;
+        });
+    EXPECT_EQ(seen, 4);
+    world.query<const OvNest>().each(
+        [&](ecs::Entity, const OvNest& nest)
+        {
+            EXPECT_FALSE(pending_bit(nest.slots[0]));
+            EXPECT_EQ(world.get<OvTag>(nest.slots[0])->value, 8);
+            EXPECT_EQ(nest.slots[1], live);
+            EXPECT_TRUE(nest.slots[2].is_null());
+            EXPECT_EQ(nest.tag, 6);
+        });
+    EXPECT_EQ(world.query<const OvNest>().count(), 1u);
+    world.query<const OvPos, const OvLink>().each(
+        [&](ecs::Entity, const OvPos& pos, const OvLink& link)
+        {
+            EXPECT_EQ(pos.x, 4);
+            EXPECT_EQ(link.value, 1);
+        });
+}
+
+TEST(PrefabDerive, UndeclaredEntityFieldStaysPending)
+{
+    ecs::World world{cfg()};
+    ASSERT_EQ(world.register_component<OvRaw>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<OvExtra>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::Entity seed = world.create();
+    ASSERT_EQ(world.add<OvExtra>(seed, {1}), ecs::EStatus::Ok);
+    ecs::Entity pending{};
+    world.query<const OvExtra>().each(
+        [&](ecs::Entity, const OvExtra&)
+        {
+            pending = world.create();
+            const ecs::Entity holder = world.create();
+            ASSERT_EQ(world.add<OvRaw>(holder, {pending, 1}), ecs::EStatus::Ok);
+        });
+    ASSERT_TRUE(pending_bit(pending));
+    int seen = 0;
+    world.query<const OvRaw>().each(
+        [&](ecs::Entity, const OvRaw& raw)
+        {
+            EXPECT_EQ(raw.target, pending);
+            EXPECT_TRUE(pending_bit(raw.target));
+            ++seen;
+        });
+    EXPECT_EQ(seen, 1);
+}
+
+TEST(PrefabDerive, ImmediateSetKeepsPendingBits)
+{
+    // set of a component the entity already has writes before playback.
+    ecs::World world{cfg()};
+    ASSERT_EQ(world.register_component<OvLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_entity_offsets<OvLink>(&OvLink::target), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<OvSetImmediate>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    OvSetImmediate::holder = world.create();
+    ASSERT_EQ(world.add<OvLink>(OvSetImmediate::holder, {}), ecs::EStatus::Ok);
+    ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
+    EXPECT_EQ(world.get<OvLink>(OvSetImmediate::holder)->target, OvSetImmediate::target);
+    EXPECT_TRUE(pending_bit(world.get<OvLink>(OvSetImmediate::holder)->target));
+    EXPECT_TRUE(world.alive(OvSetImmediate::target));
+}
+
+TEST(PrefabDerive, DroppedPendingBecomesNull)
+{
+    ecs::WorldConfig config = cfg();
+    config.max_entities = 4;
+    ecs::World world{config};
+    ASSERT_EQ(world.register_component<OvLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_entity_offsets<OvLink>(&OvLink::target), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<AFill>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_system<BLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    BLink::holder = world.create();
+    ASSERT_FALSE(BLink::holder.is_null());
+    ASSERT_EQ(world.update(0.016f), ecs::EStatus::Ok);
+    EXPECT_TRUE(pending_bit(BLink::dropped));
+    EXPECT_FALSE(world.alive(BLink::dropped));
+    ASSERT_NE(world.get<OvLink>(BLink::holder), nullptr);
+    EXPECT_TRUE(world.get<OvLink>(BLink::holder)->target.is_null());
+    EXPECT_EQ(world.living_count(), 3u);
+}
+
+TEST(PrefabDerive, ParallelEachRemapsDeclaredFields)
+{
+    auto run = [](std::uint32_t threads, int& checked) -> std::uint64_t
+    {
+        ecs::WorldConfig config = cfg(threads);
+        config.max_entities = 512;
+        config.chunk_bytes = 256;
+        ecs::World world{config};
+        EXPECT_EQ(world.register_component<OvLink>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_component<OvTag>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_component<OvExtra>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.set_entity_offsets<OvLink>(&OvLink::target), ecs::EStatus::Ok);
+        EXPECT_EQ(world.build(), ecs::EStatus::Ok);
+        const ecs::PrefabId root = world.create_prefab();
+
+        for (int i = 0; i < 40; ++i)
+        {
+            const ecs::Entity seed = world.create();
+            EXPECT_EQ(world.add<OvExtra>(seed, {i + 1}), ecs::EStatus::Ok);
+        }
+
+        world.query<const OvExtra>().parallel_each(
+            [&](ecs::Entity seed, const OvExtra& extra)
+            {
+                const ecs::Entity other = world.create();
+                static_cast<void>(world.add<OvTag>(other, {extra.value}));
+                const ecs::Entity holder = world.create();
+                static_cast<void>(world.add<OvLink>(holder, {other, extra.value}));
+                static_cast<void>(
+                    world.instantiate(root,
+                                      ecs::PrefabOverride<OvLink>{root, {seed, -extra.value}}));
+            });
+        checked = 0;
+        world.query<const OvLink>().each(
+            [&](ecs::Entity, const OvLink& link)
+            {
+                EXPECT_FALSE(pending_bit(link.target));
+                EXPECT_TRUE(world.alive(link.target));
+
+                if (link.value > 0)
+                {
+                    EXPECT_EQ(world.get<OvTag>(link.target)->value, link.value);
+                }
+                else
+                {
+                    EXPECT_EQ(world.get<OvExtra>(link.target)->value, -link.value);
+                }
+
+                ++checked;
+            });
+        return world.state_hash();
+    };
+    int serial_checked = 0;
+    const std::uint64_t serial = run(1, serial_checked);
+    EXPECT_EQ(serial_checked, 80);
+
+    for (const std::uint32_t threads : {2u, 8u})
+    {
+        int checked = 0;
+        EXPECT_EQ(run(threads, checked), serial);
+        EXPECT_EQ(checked, 80);
+    }
 }
 
 TEST(PrefabDerive, CopyPastTheNodeLimitChangesNothing)
@@ -739,5 +1063,147 @@ TEST(PrefabDerive, ParallelEachOverridesMatchSerial)
         int checked = 0;
         EXPECT_EQ(run(threads, checked), serial);
         EXPECT_EQ(checked, 40);
+    }
+}
+
+TEST(PrefabDerive, PendingFieldsInEveryDeferredValue)
+{
+    // create_n values, relation payloads, a singleton, a OneFrame add, and a disabled target.
+    ecs::World world{cfg()};
+    ASSERT_EQ(world.register_component<OvLink>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<OvTag>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<OvExtra>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<OvOwner>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_component<OvFlash>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.register_relation<OvVia>(), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_entity_offsets<OvLink>(&OvLink::target), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_entity_offsets<OvOwner>(&OvOwner::owner), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_entity_offsets<OvFlash>(&OvFlash::target), ecs::EStatus::Ok);
+    ASSERT_EQ(world.set_entity_offsets<OvVia>(&OvVia::via), ecs::EStatus::Ok);
+    ASSERT_EQ(world.build(), ecs::EStatus::Ok);
+    const ecs::Entity seed = world.create();
+    ASSERT_EQ(world.add<OvExtra>(seed, {1}), ecs::EStatus::Ok);
+    ecs::Entity many[3]{};
+    ecs::Entity source{};
+    ecs::Entity flashed{};
+    world.query<const OvExtra>().each(
+        [&](ecs::Entity, const OvExtra&)
+        {
+            const ecs::Entity target = world.create();
+            ASSERT_EQ(world.add<OvTag>(target, {5}), ecs::EStatus::Ok);
+            ASSERT_EQ(world.set_enabled(target, false), ecs::EStatus::Ok);
+            ASSERT_EQ(world.create_n(3, many, OvLink{target, 1}, OvTag{2}), ecs::EStatus::Ok);
+            source = world.create();
+            ASSERT_EQ(world.add_relation<OvVia>(source, seed, {target, 3}), ecs::EStatus::Ok);
+            ASSERT_EQ(world.set_singleton<OvOwner>({target, 4}), ecs::EStatus::Ok);
+            flashed = world.create();
+            ASSERT_EQ(world.add<OvFlash>(flashed, {target, 6}), ecs::EStatus::Ok);
+        });
+    ASSERT_NE(world.get<OvLink>(many[0]), nullptr);
+    const ecs::Entity target = world.get<OvLink>(many[0])->target;
+    EXPECT_FALSE(pending_bit(target));
+    EXPECT_TRUE(world.alive(target));
+    EXPECT_FALSE(world.is_enabled(target));
+    EXPECT_EQ(world.get<OvTag>(target)->value, 5);
+
+    for (const ecs::Entity entity : many)
+    {
+        EXPECT_EQ(world.get<OvLink>(entity)->target, target);
+        EXPECT_EQ(world.get<OvTag>(entity)->value, 2);
+    }
+
+    const OvVia* via = world.get_relation<OvVia>(source, seed);
+    ASSERT_NE(via, nullptr);
+    EXPECT_EQ(via->via, target);
+    EXPECT_EQ(via->value, 3);
+    ASSERT_NE(world.singleton<OvOwner>(), nullptr);
+    EXPECT_EQ(world.singleton<OvOwner>()->owner, target);
+    ASSERT_NE(world.get<OvFlash>(flashed), nullptr);
+    EXPECT_EQ(world.get<OvFlash>(flashed)->target, target);
+}
+
+TEST(PrefabDerive, ParallelPendingFieldsMatchSerialValues)
+{
+    // Every value-carrying command at 1, 2, and 8 threads: compare the values, not only the hash.
+    struct Row
+    {
+        int value;
+        int target_tag;
+    };
+    auto run = [](std::uint32_t threads, std::vector<Row>& rows) -> std::uint64_t
+    {
+        ecs::WorldConfig config = cfg(threads);
+        config.max_entities = 1024;
+        config.chunk_bytes = 256;
+        ecs::World world{config};
+        EXPECT_EQ(world.register_component<OvLink>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_component<OvTag>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_component<OvPos>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_component<OvExtra>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.register_relation<OvVia>(), ecs::EStatus::Ok);
+        EXPECT_EQ(world.set_entity_offsets<OvLink>(&OvLink::target), ecs::EStatus::Ok);
+        EXPECT_EQ(world.set_entity_offsets<OvVia>(&OvVia::via), ecs::EStatus::Ok);
+        EXPECT_EQ(world.build(), ecs::EStatus::Ok);
+        const ecs::PrefabId root = world.create_prefab();
+        EXPECT_EQ(world.prefab_set<OvPos>(root, {0}), ecs::EStatus::Ok);
+
+        for (int i = 0; i < 40; ++i)
+        {
+            const ecs::Entity seed = world.create();
+            EXPECT_EQ(world.add<OvExtra>(seed, {i + 1}), ecs::EStatus::Ok);
+        }
+
+        world.query<const OvExtra>().parallel_each(
+            [&](ecs::Entity seed, const OvExtra& extra)
+            {
+                const int v = extra.value;
+                const ecs::Entity other = world.create();
+                static_cast<void>(world.add<OvTag>(other, {v}));
+                const ecs::Entity span = world.create();
+                static_cast<void>(world.add<OvLink, OvPos>(span, {other, 100 + v}, {v}));
+                ecs::Entity batch[2]{};
+                static_cast<void>(world.create_n(2, batch, OvLink{other, 200 + v}));
+                static_cast<void>(
+                    world.instantiate(root, ecs::PrefabOverride<OvLink>{root, {other, 300 + v}}));
+                static_cast<void>(world.add_relation<OvVia>(seed, other, {other, 400 + v}));
+            });
+        rows.clear();
+        world.query<const OvLink>().each(
+            [&](ecs::Entity, const OvLink& link)
+            {
+                EXPECT_FALSE(pending_bit(link.target));
+                const OvTag* tag = world.get<OvTag>(link.target);
+                rows.push_back({link.value, tag != nullptr ? tag->value : -1});
+            });
+        world.each_relation<OvVia>(
+            [&](ecs::Entity from, ecs::Entity to)
+            {
+                const OvVia* via = world.get_relation<OvVia>(from, to);
+                EXPECT_EQ(via->via, to);
+                const OvTag* tag = world.get<OvTag>(via->via);
+                rows.push_back({via->value, tag != nullptr ? tag->value : -1});
+            });
+        return world.state_hash();
+    };
+    std::vector<Row> serial;
+    const std::uint64_t serial_hash = run(1, serial);
+    ASSERT_EQ(serial.size(), 40u * 5u);
+
+    for (const Row& row : serial)
+    {
+        EXPECT_EQ(row.value % 100, row.target_tag);
+    }
+
+    for (const std::uint32_t threads : {2u, 8u})
+    {
+        std::vector<Row> rows;
+        EXPECT_EQ(run(threads, rows), serial_hash);
+        ASSERT_EQ(rows.size(), serial.size());
+
+        for (std::size_t i = 0; i < rows.size(); ++i)
+        {
+            EXPECT_EQ(rows[i].value, serial[i].value);
+            EXPECT_EQ(rows[i].target_tag, serial[i].target_tag);
+        }
     }
 }

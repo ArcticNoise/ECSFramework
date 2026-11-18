@@ -1298,6 +1298,7 @@ namespace ecs
             }
 
             buf->set_singleton(id, bytes, size);
+            buf->note_pending_fields(0, entity_offsets_for(type_key));
             return EStatus::Ok;
         }
 

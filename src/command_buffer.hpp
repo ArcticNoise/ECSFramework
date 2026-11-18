@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -66,6 +67,11 @@ namespace ecs
                                 Entity* out);
             // Adds per-call overrides to the Instantiate command just recorded.
             void patch_instantiate(const World::PrefabPatch* patches, std::uint32_t count);
+            // Notes each declared Entity field of value `slot` in the command just recorded that
+            // holds a pending id, so playback resolves it. Slot 0 is the value of an add, a
+            // singleton set, or a relation payload; a span, create_n, or override list counts from
+            // 0 in recorded order. No-op when no such field holds a pending id.
+            void note_pending_fields(std::uint32_t slot, std::span<const std::uint32_t> offsets);
             void set_pending_origin(SystemId origin);
 
             template <typename Sink>
@@ -79,6 +85,11 @@ namespace ecs
                 {
                     const Command& cmd = commands_[i];
                     EStatus s = EStatus::Internal;
+
+                    if (cmd.pending_fields != 0)
+                    {
+                        resolve_pending_fields(cmd);
+                    }
 
                     switch (cmd.kind)
                     {
@@ -469,11 +480,17 @@ namespace ecs
             struct Command
             {
                 EKind kind = EKind::Create;
+                // Set when a trailer after the payload lists Entity fields recorded holding a
+                // pending id. It sits in the padding after kind, so Command and Impl keep their
+                // size.
+                std::uint8_t pending_fields = 0;
                 Entity entity{};
                 ComponentTypeId type = 0;
                 std::uint32_t size = 0;
                 std::uint32_t data_offset = 0;
             };
+
+            static_assert(sizeof(Command) == 24);
 
             std::uint32_t append_bytes(const void* bytes, std::uint32_t size);
             [[nodiscard]] const void* payload(const Command& cmd) const;
@@ -497,6 +514,16 @@ namespace ecs
             [[nodiscard]] bool decode_remove_span(const Command& cmd,
                                                   std::vector<ComponentTypeId>& types) const;
             [[nodiscard]] Entity remap(Entity entity) const;
+            [[nodiscard]] bool last_value(std::uint32_t slot,
+                                          std::uint32_t& at,
+                                          std::uint32_t& size) const;
+            void resolve_pending_fields(const Command& cmd);
+            void renumber_pending_fields(const Command& cmd,
+                                         EntityIndex base,
+                                         EntityIndex src_next,
+                                         EntityIndex dest_base);
+            template <typename Map>
+            void map_pending_fields(const Command& cmd, Map map);
             [[nodiscard]] static bool read_patches(const void* payload,
                                                    std::uint32_t payload_size,
                                                    std::size_t offset,
@@ -655,6 +682,11 @@ namespace ecs
                         cmd.entity = remap_part_id(cmd.entity, base, src_next, dest_base);
                         commands_.push_back(cmd);
                         remap_part_payload(commands_.back(), base, src_next, dest_base);
+
+                        if (cmd.pending_fields != 0)
+                        {
+                            renumber_pending_fields(cmd, base, src_next, dest_base);
+                        }
                     }
 
                     pending_creates_ += created;

@@ -5,6 +5,48 @@
 #include <cstring>
 #include <vector>
 
+namespace
+{
+    // Finds value `slot` in a run of {header, bytes} records whose u32 size sits at `size_at`.
+    bool find_record(const std::byte* data,
+                     std::size_t cursor,
+                     std::size_t end,
+                     std::size_t size_at,
+                     std::size_t header,
+                     std::uint32_t slot,
+                     std::uint32_t& at,
+                     std::uint32_t& size)
+    {
+        for (std::uint32_t i = 0; i <= slot; ++i)
+        {
+            if (cursor > end || end - cursor < header)
+            {
+                return false;
+            }
+
+            std::uint32_t bytes = 0;
+            std::memcpy(&bytes, data + cursor + size_at, sizeof(bytes));
+            cursor += header;
+
+            if (end - cursor < bytes)
+            {
+                return false;
+            }
+
+            if (i == slot)
+            {
+                at = static_cast<std::uint32_t>(cursor);
+                size = bytes;
+                return true;
+            }
+
+            cursor += bytes;
+        }
+
+        return false;
+    }
+} // namespace
+
 namespace ecs::detail
 {
     Entity CommandBuffer::create(World& world)
@@ -366,6 +408,7 @@ namespace ecs::detail
     {
         // Layout after the pending ids: u32 count, then per patch u32 ordinal, u32 type, u32 size,
         // then the bytes. remap_part_payload (world_parallel.cpp) only walks the ids before it.
+        // note_pending_fields may add a trailer after this list.
         Command& cmd = commands_.back();
         const std::uint32_t start = static_cast<std::uint32_t>(data_.size());
         append_raw(data_, &count, sizeof(count));
@@ -379,6 +422,200 @@ namespace ecs::detail
 
         cmd.type = 1;
         cmd.size += static_cast<std::uint32_t>(data_.size()) - start;
+    }
+
+    bool CommandBuffer::last_value(std::uint32_t slot, std::uint32_t& at, std::uint32_t& size) const
+    {
+        if (commands_.empty())
+        {
+            return false;
+        }
+
+        const Command& cmd = commands_.back();
+        const std::size_t begin = cmd.data_offset;
+        const std::size_t end = begin + cmd.size;
+        constexpr std::size_t kEntity = sizeof(Entity);
+        constexpr std::size_t kRecord = sizeof(ComponentTypeId) + sizeof(std::uint32_t);
+
+        if (cmd.size == 0 || end > data_.size())
+        {
+            return false;
+        }
+
+        std::uint32_t count = 0;
+
+        switch (cmd.kind)
+        {
+        case EKind::Add:
+        case EKind::SetSingleton:
+            at = cmd.data_offset;
+            size = cmd.size;
+            return slot == 0;
+        case EKind::AddRelation:
+            at = cmd.data_offset + static_cast<std::uint32_t>(kEntity);
+            size = cmd.size - static_cast<std::uint32_t>(kEntity);
+            return slot == 0 && cmd.size > kEntity;
+        case EKind::AddSpan:
+            return find_record(data_.data(),
+                               begin + sizeof(std::uint32_t),
+                               end,
+                               sizeof(ComponentTypeId),
+                               kRecord,
+                               slot,
+                               at,
+                               size);
+        case EKind::CreateN:
+            // u32 count, u32 type_count, count pending ids, then the type records.
+            return read_raw(data_.data() + begin, cmd.size, 0, &count, sizeof(count)) &&
+                   find_record(data_.data(),
+                               begin + 2 * sizeof(std::uint32_t) + count * kEntity,
+                               end,
+                               sizeof(ComponentTypeId),
+                               kRecord,
+                               slot,
+                               at,
+                               size);
+        case EKind::Instantiate:
+            // u32 index, generation, count, count pending ids, then patch_instantiate's u32 count
+            // and {ordinal, type, size} records.
+            return cmd.type == 1 &&
+                   read_raw(data_.data() + begin,
+                            cmd.size,
+                            2 * sizeof(std::uint32_t),
+                            &count,
+                            sizeof(count)) &&
+                   find_record(data_.data(),
+                               begin + 4 * sizeof(std::uint32_t) + count * kEntity,
+                               end,
+                               2 * sizeof(std::uint32_t),
+                               3 * sizeof(std::uint32_t),
+                               slot,
+                               at,
+                               size);
+        default:
+            return false;
+        }
+    }
+
+    void CommandBuffer::note_pending_fields(std::uint32_t slot,
+                                            std::span<const std::uint32_t> offsets)
+    {
+        // Trailer after the payload, outside cmd.size: u32 count, then each field's offset from
+        // data_offset. Recording appends at the end of data_, so the trailer is last here.
+        std::uint32_t at = 0;
+        std::uint32_t size = 0;
+
+        if (offsets.empty() || !last_value(slot, at, size))
+        {
+            return;
+        }
+
+        Command& cmd = commands_.back();
+        const std::uint32_t trailer = cmd.data_offset + cmd.size;
+
+        if (cmd.pending_fields == 0 && data_.size() != trailer)
+        {
+            return;
+        }
+
+        constexpr auto kEntity = static_cast<std::uint32_t>(sizeof(Entity));
+
+        for (const std::uint32_t offset : offsets)
+        {
+            if (size < kEntity || offset > size - kEntity)
+            {
+                continue;
+            }
+
+            Entity stored{};
+            std::memcpy(&stored, data_.data() + at + offset, sizeof(Entity));
+
+            if (!is_pending(stored))
+            {
+                continue;
+            }
+
+            if (cmd.pending_fields == 0)
+            {
+                const std::uint32_t none = 0;
+                append_raw(data_, &none, sizeof(none));
+                cmd.pending_fields = 1;
+            }
+
+            std::uint32_t count = 0;
+            std::memcpy(&count, data_.data() + trailer, sizeof(count));
+            ++count;
+            std::memcpy(data_.data() + trailer, &count, sizeof(count));
+            const std::uint32_t field = at + offset - cmd.data_offset;
+            append_raw(data_, &field, sizeof(field));
+        }
+    }
+
+    template <typename Map>
+    void CommandBuffer::map_pending_fields(const Command& cmd, Map map)
+    {
+        const std::size_t trailer = static_cast<std::size_t>(cmd.data_offset) + cmd.size;
+
+        if (cmd.size < sizeof(Entity) || trailer > data_.size() ||
+            data_.size() - trailer < sizeof(std::uint32_t))
+        {
+            return;
+        }
+
+        std::uint32_t count = 0;
+        std::memcpy(&count, data_.data() + trailer, sizeof(count));
+
+        if (count > (data_.size() - trailer - sizeof(count)) / sizeof(std::uint32_t))
+        {
+            return;
+        }
+
+        for (std::uint32_t k = 0; k < count; ++k)
+        {
+            std::uint32_t field = 0;
+            std::memcpy(&field,
+                        data_.data() + trailer + sizeof(count) + k * sizeof(field),
+                        sizeof(field));
+
+            if (field > cmd.size - sizeof(Entity))
+            {
+                continue;
+            }
+
+            std::byte* bytes = data_.data() + cmd.data_offset + field;
+            Entity stored{};
+            std::memcpy(&stored, bytes, sizeof(Entity));
+
+            if (is_pending(stored))
+            {
+                const Entity mapped = map(stored);
+                std::memcpy(bytes, &mapped, sizeof(Entity));
+            }
+        }
+    }
+
+    void CommandBuffer::resolve_pending_fields(const Command& cmd)
+    {
+        // A pending id this buffer never realized (dropped create, or another system's id)
+        // becomes null rather than a stale bit pattern.
+        map_pending_fields(cmd,
+                           [this](Entity stored)
+                           {
+                               const Entity real = remap(stored);
+                               return is_pending(real) ? kNullEntity : real;
+                           });
+    }
+
+    void CommandBuffer::renumber_pending_fields(const Command& cmd,
+                                                EntityIndex base,
+                                                EntityIndex src_next,
+                                                EntityIndex dest_base)
+    {
+        map_pending_fields(cmd,
+                           [=](Entity stored)
+                           {
+                               return remap_part_id(stored, base, src_next, dest_base);
+                           });
     }
 
     bool CommandBuffer::read_patches(const void* payload,

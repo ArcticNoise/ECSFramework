@@ -537,6 +537,11 @@ namespace ecs
                 if (status == EStatus::Ok)
                 {
                     buf->patch_instantiate(patches, patch_count);
+
+                    for (std::uint32_t i = 0; i < patch_count; ++i)
+                    {
+                        buf->note_pending_fields(i, entity_offsets_for(patches[i].key));
+                    }
                 }
             }
             else

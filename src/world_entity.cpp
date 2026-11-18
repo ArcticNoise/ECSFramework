@@ -120,6 +120,7 @@ namespace ecs
         }
 
         commands->add(entity, id, bytes, size);
+        commands->note_pending_fields(0, entity_offsets_for(type_key));
         return EStatus::Ok;
     }
 
@@ -142,21 +143,26 @@ namespace ecs
 
         constexpr std::uint32_t kStack = 8;
         ComponentTypeId id_stack[kStack];
+        const void* key_stack[kStack];
         const void* byte_stack[kStack];
         std::uint32_t size_stack[kStack];
         std::vector<ComponentTypeId> id_heap;
+        std::vector<const void*> key_heap;
         std::vector<const void*> byte_heap;
         std::vector<std::uint32_t> size_heap;
         ComponentTypeId* ids = id_stack;
+        const void** keys = key_stack;
         const void** out_bytes = byte_stack;
         std::uint32_t* out_sizes = size_stack;
 
         if (count > kStack)
         {
             id_heap.resize(count);
+            key_heap.resize(count);
             byte_heap.resize(count);
             size_heap.resize(count);
             ids = id_heap.data();
+            keys = key_heap.data();
             out_bytes = byte_heap.data();
             out_sizes = size_heap.data();
         }
@@ -190,6 +196,7 @@ namespace ecs
             }
 
             ids[kept] = id;
+            keys[kept] = type_keys[i];
             out_bytes[kept] = bytes != nullptr ? bytes[i] : nullptr;
             out_sizes[kept] = sizes != nullptr ? sizes[i] : 0;
             ++kept;
@@ -198,6 +205,11 @@ namespace ecs
         if (kept > 0)
         {
             commands->add_span(entity, ids, out_bytes, out_sizes, kept);
+
+            for (std::uint32_t i = 0; i < kept; ++i)
+            {
+                commands->note_pending_fields(i, entity_offsets_for(keys[i]));
+            }
         }
 
         return first;
@@ -765,13 +777,20 @@ namespace ecs
 
         if (Commands* buf = impl_->active_commands(impl_->current_commands_))
         {
-            return buf->create_n(*this,
-                                 count,
-                                 type_count == 0 ? nullptr : ids.data(),
-                                 type_count == 0 ? nullptr : kept_bytes.data(),
-                                 type_count == 0 ? nullptr : kept_sizes.data(),
-                                 type_count,
-                                 out);
+            const EStatus s = buf->create_n(*this,
+                                            count,
+                                            type_count == 0 ? nullptr : ids.data(),
+                                            type_count == 0 ? nullptr : kept_bytes.data(),
+                                            type_count == 0 ? nullptr : kept_sizes.data(),
+                                            type_count,
+                                            out);
+
+            for (std::uint32_t i = 0; i < type_count && s == EStatus::Ok; ++i)
+            {
+                buf->note_pending_fields(i, entity_offsets_for(type_keys[i]));
+            }
+
+            return s;
         }
 
         return create_n_now(count,
