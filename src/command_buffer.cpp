@@ -594,14 +594,14 @@ namespace ecs::detail
         }
     }
 
-    void CommandBuffer::resolve_pending_fields(const Command& cmd)
+    void CommandBuffer::resolve_pending_fields(const Command& cmd, EntityIndex pending_base)
     {
         // A pending id this buffer never realized (dropped create, or another system's id)
         // becomes null rather than a stale bit pattern.
         map_pending_fields(cmd,
-                           [this](Entity stored)
+                           [this, pending_base](Entity stored)
                            {
-                               const Entity real = remap(stored);
+                               const Entity real = remap(stored, pending_base);
                                return is_pending(real) ? kNullEntity : real;
                            });
     }
@@ -773,6 +773,18 @@ namespace ecs::detail
         pending_creates_ = 0;
     }
 
+    EntityIndex CommandBuffer::begin_playback()
+    {
+        // Ids are issued densely up to next_pending_, and pending_creates_ counts every id this
+        // recording issued (prefab child nodes only widen the range). So all of them lie in
+        // [next_pending_ - pending_creates_, next_pending_), a range no larger than the
+        // max_entities bound that caps pending_creates_. No create means an empty index.
+        const EntityIndex span =
+            pending_creates_ < next_pending_ ? pending_creates_ : next_pending_ - 1;
+        realized_.assign(static_cast<std::size_t>(span), std::pair<Entity, Entity>{});
+        return next_pending_ - span;
+    }
+
     std::uint32_t CommandBuffer::append_bytes(const void* bytes, std::uint32_t size)
     {
         const auto offset = static_cast<std::uint32_t>(data_.size());
@@ -881,23 +893,64 @@ namespace ecs::detail
         return true;
     }
 
-    Entity CommandBuffer::remap(Entity entity) const
+    void CommandBuffer::bind_pending(Entity pending, Entity real, EntityIndex pending_base)
     {
-        if (!is_pending(entity))
+        const EntityIndex raw = pending.index & ~kPendingFlag;
+
+        if (real.is_null() || raw < pending_base)
+        {
+            return;
+        }
+
+        const EntityIndex slot = raw - pending_base;
+
+        // A create recorded during this playback is issued past the range sized up front.
+        if (static_cast<std::size_t>(slot) >= realized_.size())
+        {
+            realized_.resize(static_cast<std::size_t>(slot) + 1);
+        }
+
+        realized_[slot].first = real;
+    }
+
+    Entity CommandBuffer::remap(Entity entity, EntityIndex pending_base) const
+    {
+        // Ids issued by this buffer store origin_ as their generation. Another system's
+        // id can share the raw index; the generation check keeps it unresolved.
+        if (!is_pending(entity) || entity.generation != static_cast<EntityGeneration>(origin_))
         {
             return entity;
         }
 
-        for (const auto& pair : realized_)
+        const EntityIndex raw = entity.index & ~kPendingFlag;
+
+        if (raw < pending_base)
         {
-            if (pair.first == entity)
-            {
-                return pair.second;
-            }
+            return entity;
         }
 
-        return entity;
+        const EntityIndex slot = raw - pending_base;
+
+        if (static_cast<std::size_t>(slot) >= realized_.size())
+        {
+            return entity;
+        }
+
+        const Entity real = realized_[slot].first;
+
+        if (real.is_null())
+        {
+            return entity;
+        }
+
+        return real;
     }
+
+    static_assert(sizeof(CommandBuffer) ==
+                  ((4 * sizeof(std::vector<Entity>) + sizeof(SystemId) + 2 * sizeof(EntityIndex) +
+                    alignof(std::vector<Entity>) - 1) /
+                   alignof(std::vector<Entity>)) *
+                      alignof(std::vector<Entity>));
 
     void CommandBuffer::append_raw(std::vector<std::byte>& blob,
                                    const void* data,

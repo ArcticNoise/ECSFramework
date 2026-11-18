@@ -1446,6 +1446,16 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
+### Task 39: O(1) pending-id lookup at command playback
+
+**Files:** `src/command_buffer.hpp`, `src/command_buffer.cpp`, `tests/test_command_buffer.cpp`, `bench/main.cpp`, `docs/design.md`, `README.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `docs/design.md` command playback. Resolving a pending id at playback is one read of a dense index of the ids that buffer issued for the current recording, plus a generation check against the buffer origin. Command targets and declared entity fields use that index. The base is the buffer's next pending index minus its recorded-create count, so no command walk is needed and the index is bounded by `max_entities`. The index is filled as creates play. Its vector is reused, and `CommandBuffer` does not grow. A dropped create leaves an empty slot, so a later id in the same recording still resolves. An id this buffer did not realize, including one from another system, is unchanged for a command target and null in a declared field. `parallel_each` at 1, 2, and 8 threads still yields the same values. New bench cases stay behind `ECS_BENCH_FEATURES`.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
 ## Self-review
 
 | Spec section | Task |
@@ -1478,6 +1488,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Entity names | 36 |
 | Per-entity observers | 37 |
 | Playback entity-field remap | 38 |
+| Pending-id playback index | 39 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |
