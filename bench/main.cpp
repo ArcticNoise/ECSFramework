@@ -263,6 +263,70 @@ namespace
                 static_cast<void>(g_playback->remove<BenchVelocity>(entity));
             });
     }
+
+    ecs::World* g_pending = nullptr;
+    std::vector<ecs::Entity> g_pending_made;
+
+    void prepare_pending()
+    {
+        if (g_pending == nullptr)
+        {
+            static ecs::World world = []
+            {
+                ecs::World made = make_world();
+                static_cast<void>(made.register_component<BenchPosition>());
+                static_cast<void>(made.register_component<BenchVelocity>());
+                static_cast<void>(made.build());
+                const ecs::Entity seed = made.create();
+                static_cast<void>(made.add<BenchPosition>(seed, {1.f, 0.f, 0.f}));
+                return made;
+            }();
+            g_pending = &world;
+        }
+
+        for (ecs::Entity entity : g_pending_made)
+        {
+            static_cast<void>(g_pending->destroy(entity));
+        }
+
+        g_pending_made.clear();
+    }
+
+    void run_pending_targets(int count)
+    {
+        g_pending_made.clear();
+        g_pending_made.reserve(static_cast<std::size_t>(count));
+        g_pending->query<const BenchPosition>().each(
+            [&](ecs::Entity, const BenchPosition&)
+            {
+                for (int i = 0; i < count; ++i)
+                {
+                    const ecs::Entity entity = g_pending->create();
+                    g_pending_made.push_back(entity);
+                    static_cast<void>(g_pending->add<BenchVelocity>(entity, {1.f, 0.f, 0.f}));
+                }
+            });
+    }
+
+    void run_pending_10k()
+    {
+        run_pending_targets(10000);
+    }
+
+    void run_pending_20k()
+    {
+        run_pending_targets(20000);
+    }
+
+    void run_pending_40k()
+    {
+        run_pending_targets(40000);
+    }
+
+    void run_pending_80k()
+    {
+        run_pending_targets(80000);
+    }
 #endif
 
     void run_structural()
@@ -1059,6 +1123,10 @@ int main()
         {"bulk_singles_100k", &prepare_singles, &run_singles},
 #if defined(ECS_BENCH_FEATURES)
         {"command_playback_100k", &prepare_playback, &run_playback},
+        {"pending_target_10k", &prepare_pending, &run_pending_10k},
+        {"pending_target_20k", &prepare_pending, &run_pending_20k},
+        {"pending_target_40k", &prepare_pending, &run_pending_40k},
+        {"pending_target_80k", &prepare_pending, &run_pending_80k},
         {"relation_add_remove", &prepare_features, &run_relation},
         {"prefab_instantiate", &prepare_features, &run_prefab},
         {"save_roundtrip", &prepare_features, &run_save},

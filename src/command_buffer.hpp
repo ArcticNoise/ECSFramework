@@ -77,7 +77,7 @@ namespace ecs
             template <typename Sink>
             EStatus playback(Sink& sink)
             {
-                realized_.clear();
+                const EntityIndex pending_base = begin_playback();
                 statuses_.assign(commands_.size(), EStatus::Internal);
                 EStatus first = EStatus::Ok;
 
@@ -88,7 +88,7 @@ namespace ecs
 
                     if (cmd.pending_fields != 0)
                     {
-                        resolve_pending_fields(cmd);
+                        resolve_pending_fields(cmd, pending_base);
                     }
 
                     switch (cmd.kind)
@@ -103,7 +103,7 @@ namespace ecs
                         }
                         else
                         {
-                            realized_.push_back({cmd.entity, real});
+                            bind_pending(cmd.entity, real, pending_base);
                             sink.note_pending(cmd.entity, real);
                             s = EStatus::Ok;
                         }
@@ -111,10 +111,13 @@ namespace ecs
                         break;
                     }
                     case EKind::Destroy:
-                        s = sink.destroy(remap(cmd.entity));
+                        s = sink.destroy(remap(cmd.entity, pending_base));
                         break;
                     case EKind::Add:
-                        s = sink.add(remap(cmd.entity), cmd.type, payload(cmd), cmd.size);
+                        s = sink.add(remap(cmd.entity, pending_base),
+                                     cmd.type,
+                                     payload(cmd),
+                                     cmd.size);
                         break;
                     case EKind::AddSpan:
                     {
@@ -128,7 +131,7 @@ namespace ecs
                             break;
                         }
 
-                        s = sink.add_span(remap(cmd.entity),
+                        s = sink.add_span(remap(cmd.entity, pending_base),
                                           types.data(),
                                           bytes.data(),
                                           sizes.data(),
@@ -136,7 +139,7 @@ namespace ecs
                         break;
                     }
                     case EKind::Remove:
-                        s = sink.remove(remap(cmd.entity), cmd.type);
+                        s = sink.remove(remap(cmd.entity, pending_base), cmd.type);
                         break;
                     case EKind::RemoveSpan:
                     {
@@ -148,7 +151,7 @@ namespace ecs
                             break;
                         }
 
-                        s = sink.remove_span(remap(cmd.entity),
+                        s = sink.remove_span(remap(cmd.entity, pending_base),
                                              types.data(),
                                              static_cast<std::uint32_t>(types.size()));
                         break;
@@ -160,7 +163,7 @@ namespace ecs
                         s = sink.remove_singleton(cmd.type);
                         break;
                     case EKind::SetEnabled:
-                        s = sink.set_enabled(remap(cmd.entity), cmd.type != 0);
+                        s = sink.set_enabled(remap(cmd.entity, pending_base), cmd.type != 0);
                         break;
                     case EKind::AddRelation:
                     {
@@ -181,8 +184,8 @@ namespace ecs
                             const void* rel_payload =
                                 extra == 0 ? nullptr
                                            : static_cast<const std::byte*>(bytes) + sizeof(Entity);
-                            s = sink.add_relation(remap(cmd.entity),
-                                                  remap(target),
+                            s = sink.add_relation(remap(cmd.entity, pending_base),
+                                                  remap(target, pending_base),
                                                   cmd.type,
                                                   rel_payload,
                                                   extra);
@@ -202,7 +205,9 @@ namespace ecs
                         else
                         {
                             std::memcpy(&target, bytes, sizeof(Entity));
-                            s = sink.remove_relation(remap(cmd.entity), remap(target), cmd.type);
+                            s = sink.remove_relation(remap(cmd.entity, pending_base),
+                                                     remap(target, pending_base),
+                                                     cmd.type);
                         }
 
                         break;
@@ -220,11 +225,11 @@ namespace ecs
 
                         std::memcpy(&pending, bytes, sizeof(Entity));
                         Entity real{};
-                        s = sink.clone_entity(remap(cmd.entity), real);
+                        s = sink.clone_entity(remap(cmd.entity, pending_base), real);
 
                         if (s == EStatus::Ok && !real.is_null())
                         {
-                            realized_.push_back({pending, real});
+                            bind_pending(pending, real, pending_base);
                             sink.note_pending(pending, real);
                         }
                         else if (s == EStatus::Ok)
@@ -316,7 +321,7 @@ namespace ecs
                         {
                             for (std::uint32_t n = 0; n < header.count; ++n)
                             {
-                                realized_.push_back({pendings[n], real[n]});
+                                bind_pending(pendings[n], real[n], pending_base);
                                 sink.note_pending(pendings[n], real[n]);
                             }
                         }
@@ -334,7 +339,7 @@ namespace ecs
                             break;
                         }
 
-                        s = sink.array_resize(remap(cmd.entity), cmd.type, count);
+                        s = sink.array_resize(remap(cmd.entity, pending_base), cmd.type, count);
                         break;
                     }
                     case EKind::Instantiate:
@@ -385,7 +390,7 @@ namespace ecs
                                 break;
                             }
 
-                            realized_.push_back({pending, real});
+                            bind_pending(pending, real, pending_base);
                             sink.note_pending(pending, real);
                             s = EStatus::Ok;
                         }
@@ -403,7 +408,7 @@ namespace ecs
                             break;
                         }
 
-                        s = sink.watch_activate(remap(cmd.entity), id);
+                        s = sink.watch_activate(remap(cmd.entity, pending_base), id);
                         break;
                     }
                     case EKind::Unobserve:
@@ -421,7 +426,7 @@ namespace ecs
                         break;
                     }
                     case EKind::SetName:
-                        s = sink.set_name(remap(cmd.entity),
+                        s = sink.set_name(remap(cmd.entity, pending_base),
                                           cmd.size == 0 ? nullptr : payload(cmd),
                                           cmd.size);
                         break;
@@ -513,11 +518,13 @@ namespace ecs
                                                std::vector<const void*>& bytes) const;
             [[nodiscard]] bool decode_remove_span(const Command& cmd,
                                                   std::vector<ComponentTypeId>& types) const;
-            [[nodiscard]] Entity remap(Entity entity) const;
+            [[nodiscard]] EntityIndex begin_playback();
+            void bind_pending(Entity pending, Entity real, EntityIndex pending_base);
+            [[nodiscard]] Entity remap(Entity entity, EntityIndex pending_base) const;
             [[nodiscard]] bool last_value(std::uint32_t slot,
                                           std::uint32_t& at,
                                           std::uint32_t& size) const;
-            void resolve_pending_fields(const Command& cmd);
+            void resolve_pending_fields(const Command& cmd, EntityIndex pending_base);
             void renumber_pending_fields(const Command& cmd,
                                          EntityIndex base,
                                          EntityIndex src_next,
@@ -533,6 +540,9 @@ namespace ecs
             std::vector<Command> commands_;
             std::vector<std::byte> data_;
             std::vector<EStatus> statuses_;
+            // `first` is the realized entity at raw id minus the playback base, or null when
+            // that id was not realized. The element stays a pair so this member's type does
+            // not change.
             std::vector<std::pair<Entity, Entity>> realized_;
             SystemId origin_ = 0;
             EntityIndex next_pending_ = 1;
