@@ -121,8 +121,10 @@ namespace
     }
 
     // Copies every pair into a table of `cap` slots per region (a power of two, at least twice
-    // the live count). The forward walk starts after an empty slot so no cluster is split across
-    // the wrap, which keeps same-key pairs in their original order.
+    // the live count). Only growth rebuilds: like main's list, the table keeps its peak size, so a
+    // world that destroys and re-creates a batch every frame does not reallocate. The forward walk
+    // starts after an empty slot so no cluster is split across the wrap, which keeps same-key pairs
+    // in their original order.
     void rebuild(Table& table, std::size_t cap)
     {
         Table next(1 + 2 * cap);
@@ -152,19 +154,6 @@ namespace
 
         table.swap(next);
     }
-
-    // The smallest region size that holds `live` pairs at half load.
-    [[nodiscard]] std::size_t fit(std::size_t live)
-    {
-        std::size_t cap = kMinCap;
-
-        while (cap < live * 2)
-        {
-            cap *= 2;
-        }
-
-        return cap;
-    }
 } // namespace
 
 namespace ecs::detail
@@ -180,7 +169,7 @@ namespace ecs::detail
 
         if (live * 2 > cap_of(table))
         {
-            rebuild(table, fit(live));
+            rebuild(table, cap_of(table) == 0 ? kMinCap : cap_of(table) * 2);
         }
 
         forward(table).insert({pending, real});
@@ -208,13 +197,6 @@ namespace ecs::detail
         }
 
         set_live(table, live);
-
-        // Shrink below an eighth full so a long-running world gives memory back. Growing at half
-        // and shrinking at an eighth keeps a rebuild at least cap / 4 notes or forgets apart.
-        if (cap_of(table) > kMinCap && live * 8 < cap_of(table))
-        {
-            rebuild(table, fit(live));
-        }
     }
 
     Entity pending_resolve(const std::vector<std::pair<Entity, Entity>>& table, Entity entity)

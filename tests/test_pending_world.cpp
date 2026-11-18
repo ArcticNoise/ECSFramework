@@ -255,17 +255,6 @@ TEST(PendingMap, MatchesTheLinearTableOnRandomOperations)
                     << "seed " << seed << " op " << op;
             }
         }
-
-        // Forgetting everything gives the memory back down to the minimum table.
-        for (std::uint32_t real = 1; real <= reals; ++real)
-        {
-            for (ecs::EntityGeneration generation = 0; generation < 3; ++generation)
-            {
-                ecs::detail::pending_forget(table, ecs::Entity{real, generation});
-            }
-        }
-
-        EXPECT_LE(table.size(), 33u) << "seed " << seed;
     }
 }
 
