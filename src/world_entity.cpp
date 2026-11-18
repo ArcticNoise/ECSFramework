@@ -1,3 +1,4 @@
+#include "pending_map.hpp"
 #include "world_impl.hpp"
 
 #include <ecs/CommandSink.hpp>
@@ -57,19 +58,12 @@ namespace ecs
 
     void World::note_pending(Entity pending, Entity real)
     {
-        impl_->pending_realized_.push_back({pending, real});
+        detail::pending_note(impl_->pending_realized_, pending, real);
     }
 
     void World::forget_pending_for(Entity real)
     {
-        auto& table = impl_->pending_realized_;
-        table.erase(std::remove_if(table.begin(),
-                                   table.end(),
-                                   [&](const std::pair<Entity, Entity>& pair)
-                                   {
-                                       return pair.second == real;
-                                   }),
-                    table.end());
+        detail::pending_forget(impl_->pending_realized_, real);
     }
 
     Entity World::resolve_pending(Entity entity) const
@@ -79,15 +73,7 @@ namespace ecs
             return entity;
         }
 
-        for (const auto& pair : impl_->pending_realized_)
-        {
-            if (pair.first == entity)
-            {
-                return pair.second;
-            }
-        }
-
-        return entity;
+        return detail::pending_resolve(impl_->pending_realized_, entity);
     }
 
     EStatus World::context_add(Commands* commands,

@@ -1456,6 +1456,16 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 
 ---
 
+### Task 40: O(1) world pending-id table
+
+**Files:** `src/pending_map.hpp`, `src/pending_map.cpp`, `src/world_entity.cpp`, `tests/test_pending_world.cpp`, `bench/main.cpp`, `docs/design.md`, `.grok/skills/ecs-framework/SKILL.md`
+
+**Contract:** `docs/design.md` command playback. The world table that maps a realized pending id to its entity is an open-addressed index (pending id to its slot, real entity to the slots that name it) with expected O(1) lookup, insert, and erase. It lives in the existing `pending_realized_` storage, so `World::Impl` does not grow and a world that never issues a pending id allocates nothing. The table still spans buffers and frames and drops an id only when that entity is destroyed. The oldest mapping wins when the same pending id was recorded more than once. `load` leaves the table, `reset` clears it, and move keeps it. New bench cases stay behind `ECS_BENCH_FEATURES`.
+
+- [x] Failing tests, then implementation, then green.
+
+---
+
 ## Self-review
 
 | Spec section | Task |
@@ -1489,6 +1499,7 @@ Write the skill densely. Do not duplicate the Kahn algorithm.
 | Per-entity observers | 37 |
 | Playback entity-field remap | 38 |
 | Pending-id playback index | 39 |
+| World pending-id index | 40 |
 | Codegen | 16 |
 | Consume without internals | 17 |
 | Skill | 19 |
