@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -168,49 +169,103 @@ TEST(PendingMap, OldestMappingWinsAndForgetRevealsTheNext)
               (ecs::Entity{0x80000002u, 0}));
 }
 
-TEST(PendingMap, ManyKeysStayAddressableAcrossErase)
+namespace
 {
-    std::vector<std::pair<ecs::Entity, ecs::Entity>> table;
-    constexpr int kCount = 2000;
-
-    for (int i = 0; i < kCount; ++i)
+    // Main's world table: append on note, erase every pair naming the real on forget, first
+    // match on resolve.
+    struct LinearPending
     {
-        const ecs::Entity pending{0x80000000u | static_cast<ecs::EntityIndex>(i + 1), 3};
-        const ecs::Entity real{static_cast<ecs::EntityIndex>(i + 1), 5};
-        ecs::detail::pending_note(table, pending, real);
-    }
+        std::vector<std::pair<ecs::Entity, ecs::Entity>> pairs;
 
-    for (int i = 0; i < kCount; i += 2)
-    {
-        ecs::detail::pending_forget(table, ecs::Entity{static_cast<ecs::EntityIndex>(i + 1), 5});
-    }
-
-    for (int i = 0; i < kCount; ++i)
-    {
-        const ecs::Entity pending{0x80000000u | static_cast<ecs::EntityIndex>(i + 1), 3};
-        const ecs::Entity resolved = ecs::detail::pending_resolve(table, pending);
-
-        if ((i % 2) == 0)
+        void forget(ecs::Entity real)
         {
-            EXPECT_EQ(resolved, pending);
+            std::erase_if(pairs,
+                          [&](const std::pair<ecs::Entity, ecs::Entity>& pair)
+                          {
+                              return pair.second == real;
+                          });
         }
-        else
+
+        [[nodiscard]] ecs::Entity resolve(ecs::Entity entity) const
         {
-            EXPECT_EQ(resolved, (ecs::Entity{static_cast<ecs::EntityIndex>(i + 1), 5}));
+            for (const auto& pair : pairs)
+            {
+                if (pair.first == entity)
+                {
+                    return pair.second;
+                }
+            }
+
+            return entity;
         }
-    }
+    };
+} // namespace
 
-    for (int i = 1; i < kCount; i += 2)
+TEST(PendingMap, MatchesTheLinearTableOnRandomOperations)
+{
+    for (std::uint32_t seed = 1; seed <= 64; ++seed)
     {
-        ecs::detail::pending_forget(table, ecs::Entity{static_cast<ecs::EntityIndex>(i + 1), 5});
-    }
+        std::mt19937 rng(seed);
+        // Small key spaces force duplicate pending ids, a real named by several ids, and long
+        // probe clusters; the large ones force growth and shrinking.
+        const std::uint32_t keys = (seed % 4 == 0) ? 4u : 64u + seed * 37u;
+        const std::uint32_t reals = (seed % 3 == 0) ? 3u : 64u + seed * 53u;
+        auto pick = [&](std::uint32_t space, ecs::EntityIndex flag)
+        {
+            return ecs::Entity{flag | (1u + static_cast<ecs::EntityIndex>(rng() % space)),
+                               static_cast<ecs::EntityGeneration>(rng() % 3u)};
+        };
+        LinearPending model;
+        std::vector<std::pair<ecs::Entity, ecs::Entity>> table;
 
-    for (int i = 0; i < 64; ++i)
-    {
-        const ecs::Entity pending{0x80000000u | static_cast<ecs::EntityIndex>(i + 1), 1};
-        const ecs::Entity real{static_cast<ecs::EntityIndex>(i + 1), 8};
-        ecs::detail::pending_note(table, pending, real);
-        EXPECT_EQ(ecs::detail::pending_resolve(table, pending), real);
+        for (int op = 0; op < 4000; ++op)
+        {
+            // Alternate note-heavy and forget-heavy phases.
+            const std::uint32_t roll = rng() % 100u;
+            const std::uint32_t notes = ((op / 1000) % 2 == 0) ? 70u : 20u;
+
+            if (roll < notes)
+            {
+                const ecs::Entity pending = pick(keys, 0x80000000u);
+                const ecs::Entity real = pick(reals, 0);
+                model.pairs.push_back({pending, real});
+                ecs::detail::pending_note(table, pending, real);
+            }
+            else if (roll < 98u)
+            {
+                const ecs::Entity real = pick(reals, 0);
+                model.forget(real);
+                ecs::detail::pending_forget(table, real);
+            }
+            else if (roll < 99u)
+            {
+                auto moved = std::move(table);
+                table = std::move(moved);
+            }
+            else if (rng() % 8u == 0)
+            {
+                model.pairs.clear();
+                table.clear();
+            }
+
+            for (int q = 0; q < 4; ++q)
+            {
+                const ecs::Entity pending = pick(keys, 0x80000000u);
+                ASSERT_EQ(ecs::detail::pending_resolve(table, pending), model.resolve(pending))
+                    << "seed " << seed << " op " << op;
+            }
+        }
+
+        // Forgetting everything gives the memory back down to the minimum table.
+        for (std::uint32_t real = 1; real <= reals; ++real)
+        {
+            for (ecs::EntityGeneration generation = 0; generation < 3; ++generation)
+            {
+                ecs::detail::pending_forget(table, ecs::Entity{real, generation});
+            }
+        }
+
+        EXPECT_LE(table.size(), 33u) << "seed " << seed;
     }
 }
 
