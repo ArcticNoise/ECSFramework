@@ -10,8 +10,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
-#include <cstring>
 #include <iostream>
 #include <string>
 #include <utility>
@@ -172,18 +170,6 @@ namespace
         }
 
         return values[mid];
-    }
-
-    [[nodiscard]] bool selected(const char* name)
-    {
-        const char* filter = std::getenv("ECS_BENCH_FILTER");
-
-        if (filter == nullptr || filter[0] == '\0')
-        {
-            return true;
-        }
-
-        return std::strstr(name, filter) != nullptr;
     }
 
     [[nodiscard]] ecs::World make_world()
@@ -390,75 +376,25 @@ namespace
         run_pending_targets(80000);
     }
 
-    ecs::World* g_world_destroy = nullptr;
     std::vector<ecs::Entity> g_world_destroy_ids;
-    ecs::World* g_world_cross = nullptr;
 
-    void create_deferred(ecs::World& world, int count, std::vector<ecs::Entity>& out)
+    // One world kept across rounds; each prepare destroys the previous round's survivors.
+    ecs::World& destroy_world()
     {
-        out.clear();
-        out.reserve(static_cast<std::size_t>(count));
-
-        if (world.living_count() == 0)
+        static ecs::World world = []
         {
-            const ecs::Entity seed = world.create();
-            static_cast<void>(world.add<BenchPosition>(seed, {1.f, 0.f, 0.f}));
-        }
-
-        world.query<const BenchPosition>().each(
-            [&](ecs::Entity, const BenchPosition&)
-            {
-                for (int i = 0; i < count; ++i)
-                {
-                    out.push_back(world.create());
-                }
-            });
+            ecs::World made = make_world();
+            static_cast<void>(made.register_component<BenchPosition>());
+            static_cast<void>(made.build());
+            const ecs::Entity seed = made.create();
+            static_cast<void>(made.add<BenchPosition>(seed, {1.f, 0.f, 0.f}));
+            return made;
+        }();
+        return world;
     }
 
-    void prepare_world_destroy()
+    ecs::World& cross_world()
     {
-        if (g_world_destroy == nullptr)
-        {
-            static ecs::World world = []
-            {
-                ecs::World made = make_world();
-                static_cast<void>(made.register_component<BenchPosition>());
-                static_cast<void>(made.build());
-                return made;
-            }();
-            g_world_destroy = &world;
-        }
-    }
-
-    void prepare_world_destroy_n(int count)
-    {
-        prepare_world_destroy();
-
-        for (ecs::Entity entity : g_world_destroy_ids)
-        {
-            static_cast<void>(g_world_destroy->destroy(entity));
-        }
-
-        create_deferred(*g_world_destroy, count, g_world_destroy_ids);
-    }
-
-    void run_world_destroy()
-    {
-        for (ecs::Entity entity : g_world_destroy_ids)
-        {
-            static_cast<void>(g_world_destroy->destroy(entity));
-        }
-
-        g_world_destroy_ids.clear();
-    }
-
-    void prepare_world_cross()
-    {
-        if (g_world_cross != nullptr)
-        {
-            return;
-        }
-
         static ecs::World world = []
         {
             ecs::World made = make_world();
@@ -468,25 +404,58 @@ namespace
             static_cast<void>(made.build());
             return made;
         }();
-        g_world_cross = &world;
+        return world;
+    }
+
+    // Creates `count` entities through the iteration buffer, so each one is noted in the world
+    // pending table when the query ends.
+    void prepare_world_destroy_n(int count)
+    {
+        ecs::World& world = destroy_world();
+
+        for (ecs::Entity entity : g_world_destroy_ids)
+        {
+            static_cast<void>(world.destroy(entity));
+        }
+
+        g_world_destroy_ids.clear();
+        world.query<const BenchPosition>().each(
+            [&](ecs::Entity, const BenchPosition&)
+            {
+                for (int i = 0; i < count; ++i)
+                {
+                    g_world_destroy_ids.push_back(world.create());
+                }
+            });
+    }
+
+    // Destroys every entity by its pending id: one forget per destroy.
+    void run_world_destroy()
+    {
+        for (ecs::Entity entity : g_world_destroy_ids)
+        {
+            static_cast<void>(destroy_world().destroy(entity));
+        }
+
+        g_world_destroy_ids.clear();
     }
 
     void prepare_world_cross_n(int count)
     {
-        prepare_world_cross();
-
         for (ecs::Entity entity : g_cross_ids)
         {
-            static_cast<void>(g_world_cross->destroy(entity));
+            static_cast<void>(cross_world().destroy(entity));
         }
 
         g_cross_ids.clear();
         g_cross_n = count;
     }
 
+    // One frame: BenchPendSpawn creates the ids, BenchPendUse adds to them after the spawn
+    // buffer played back, so each add resolves through the world pending table.
     void run_world_cross()
     {
-        static_cast<void>(g_world_cross->update(0.016f));
+        static_cast<void>(cross_world().update(0.016f));
     }
 
     void prepare_destroy_10k()
@@ -1305,13 +1274,7 @@ namespace
 
 int main()
 {
-    const char* filter = std::getenv("ECS_BENCH_FILTER");
-
-    if (filter == nullptr || filter[0] == '\0')
-    {
-        setup();
-    }
-
+    setup();
     const Case cases[] = {
         {"query_1m", &prepare_query, &run_query},
         {"column_span_1m", &prepare_query, &run_column_span},
@@ -1369,11 +1332,6 @@ int main()
     {
         for (const Case& item : cases)
         {
-            if (!selected(item.name))
-            {
-                continue;
-            }
-
             item.prepare();
             item.run();
         }
@@ -1387,11 +1345,6 @@ int main()
     {
         for (std::size_t i = 0; i < std::size(cases); ++i)
         {
-            if (!selected(cases[i].name))
-            {
-                continue;
-            }
-
             cases[i].prepare();
             const auto t0 = std::chrono::steady_clock::now();
             cases[i].run();
@@ -1405,11 +1358,6 @@ int main()
     {
         for (const Case& item : tag_cases)
         {
-            if (!selected(item.name))
-            {
-                continue;
-            }
-
             item.prepare();
             item.run();
         }
@@ -1419,11 +1367,6 @@ int main()
     {
         for (std::size_t i = 0; i < std::size(tag_cases); ++i)
         {
-            if (!selected(tag_cases[i].name))
-            {
-                continue;
-            }
-
             tag_cases[i].prepare();
             const auto t0 = std::chrono::steady_clock::now();
             tag_cases[i].run();
@@ -1437,11 +1380,6 @@ int main()
     {
         for (const Case& item : parallel_cases)
         {
-            if (!selected(item.name))
-            {
-                continue;
-            }
-
             item.prepare();
             item.run();
         }
@@ -1451,11 +1389,6 @@ int main()
     {
         for (std::size_t i = 0; i < std::size(parallel_cases); ++i)
         {
-            if (!selected(parallel_cases[i].name))
-            {
-                continue;
-            }
-
             parallel_cases[i].prepare();
             const auto t0 = std::chrono::steady_clock::now();
             parallel_cases[i].run();
@@ -1469,11 +1402,6 @@ int main()
     {
         for (const Case& item : rel_cases)
         {
-            if (!selected(item.name))
-            {
-                continue;
-            }
-
             item.prepare();
             item.run();
         }
@@ -1483,11 +1411,6 @@ int main()
     {
         for (std::size_t i = 0; i < std::size(rel_cases); ++i)
         {
-            if (!selected(rel_cases[i].name))
-            {
-                continue;
-            }
-
             rel_cases[i].prepare();
             const auto t0 = std::chrono::steady_clock::now();
             rel_cases[i].run();
@@ -1500,11 +1423,6 @@ int main()
 
     for (const Case& item : disabled_cases)
     {
-        if (!selected(item.name))
-        {
-            continue;
-        }
-
         item.prepare();
         item.run();
     }
@@ -1513,11 +1431,6 @@ int main()
     {
         for (std::size_t i = 0; i < std::size(disabled_cases); ++i)
         {
-            if (!selected(disabled_cases[i].name))
-            {
-                continue;
-            }
-
             disabled_cases[i].prepare();
             const auto t0 = std::chrono::steady_clock::now();
             disabled_cases[i].run();
@@ -1533,11 +1446,6 @@ int main()
 
     for (std::size_t i = 0; i < std::size(cases); ++i)
     {
-        if (!selected(cases[i].name))
-        {
-            continue;
-        }
-
         const long long med = median_of(samples[i].ns);
         const auto [lo, hi] = std::minmax_element(samples[i].ns.begin(), samples[i].ns.end());
         std::cout << "case=" << cases[i].name << " median_ns=" << med << " min_ns=" << *lo
@@ -1546,11 +1454,6 @@ int main()
 
     for (std::size_t i = 0; i < std::size(tag_cases); ++i)
     {
-        if (!selected(tag_cases[i].name))
-        {
-            continue;
-        }
-
         const long long med = median_of(samples[std::size(cases) + i].ns);
         const auto [lo, hi] = std::minmax_element(samples[std::size(cases) + i].ns.begin(),
                                                   samples[std::size(cases) + i].ns.end());
@@ -1560,11 +1463,6 @@ int main()
 
     for (std::size_t i = 0; i < std::size(parallel_cases); ++i)
     {
-        if (!selected(parallel_cases[i].name))
-        {
-            continue;
-        }
-
         const std::size_t sample_i = std::size(cases) + std::size(tag_cases) + i;
         const long long med = median_of(samples[sample_i].ns);
         const auto [lo, hi] =
@@ -1575,11 +1473,6 @@ int main()
 
     for (std::size_t i = 0; i < std::size(rel_cases); ++i)
     {
-        if (!selected(rel_cases[i].name))
-        {
-            continue;
-        }
-
         const std::size_t sample_i =
             std::size(cases) + std::size(tag_cases) + std::size(parallel_cases) + i;
         const long long med = median_of(samples[sample_i].ns);
@@ -1591,11 +1484,6 @@ int main()
 
     for (std::size_t i = 0; i < std::size(disabled_cases); ++i)
     {
-        if (!selected(disabled_cases[i].name))
-        {
-            continue;
-        }
-
         const std::size_t sample_i = std::size(cases) + std::size(tag_cases) +
                                      std::size(parallel_cases) + std::size(rel_cases) + i;
         const long long med = median_of(samples[sample_i].ns);
@@ -1603,11 +1491,6 @@ int main()
             std::minmax_element(samples[sample_i].ns.begin(), samples[sample_i].ns.end());
         std::cout << "case=" << disabled_cases[i].name << " median_ns=" << med << " min_ns=" << *lo
                   << " max_ns=" << *hi << '\n';
-    }
-
-    if (filter != nullptr && filter[0] != '\0')
-    {
-        return 0;
     }
 
     const ecs::Entity first{1, 0};
