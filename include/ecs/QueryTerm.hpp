@@ -231,4 +231,14 @@ namespace ecs
         static constexpr bool is_or = false;
         static constexpr bool is_const = true;
     };
+
+    // Facts about a whole query pack. These are variable templates, not immediately invoked
+    // lambdas: MSVC 19.50 reports C2011 for a lambda in a constexpr initializer inside a
+    // function template. An empty || fold is false.
+    template <typename... Cs>
+    inline constexpr bool query_has_optional_v = (QueryTerm<Cs>::is_optional || ...);
+
+    template <typename... Cs>
+    inline constexpr bool query_has_row_filter_v =
+        ((QueryTerm<Cs>::is_changed || QueryTerm<Cs>::is_added) || ...);
 } // namespace ecs
