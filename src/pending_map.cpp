@@ -167,7 +167,9 @@ namespace ecs::detail
 
         const std::size_t live = live_of(table) + 1;
 
-        if (live * 2 > cap_of(table))
+        // Grow past three quarters full: the longer probes cost less than the cache misses of a
+        // table twice the size.
+        if (live * 4 > cap_of(table) * 3)
         {
             rebuild(table, cap_of(table) == 0 ? kMinCap : cap_of(table) * 2);
         }
