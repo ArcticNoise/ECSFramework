@@ -1206,7 +1206,7 @@ namespace ecs
         }
 
         template <typename D, typename C>
-        static void observer_invoke(void* fn, Entity e, const void* bytes)
+        static void observer_invoke(void* fn, Entity e, [[maybe_unused]] const void* bytes)
         {
             if constexpr (std::is_empty_v<C>)
             {
@@ -2933,12 +2933,13 @@ namespace ecs
     void World::query_each(Fn&& fn)
     {
         query_visit_runs<Cs...>(
-            [&](void* const* bases,
-                const ComponentTypeId* types,
+            // An empty pack reads only the entities.
+            [&]([[maybe_unused]] void* const* bases,
+                [[maybe_unused]] const ComponentTypeId* types,
                 const Entity* entities,
                 std::uint32_t begin,
                 std::uint32_t count,
-                bool track)
+                [[maybe_unused]] bool track)
             {
                 for (std::uint32_t local = begin; local < begin + count; ++local)
                 {
@@ -2964,12 +2965,13 @@ namespace ecs
     void World::query_each_chunk(Fn&& fn)
     {
         query_visit_runs<Cs...>(
-            [&](void* const* bases,
-                const ComponentTypeId* types,
+            // An empty pack reads only the entities.
+            [&]([[maybe_unused]] void* const* bases,
+                [[maybe_unused]] const ComponentTypeId* types,
                 const Entity* entities,
                 std::uint32_t begin,
                 std::uint32_t count,
-                bool track)
+                [[maybe_unused]] bool track)
             {
                 if constexpr (sizeof...(Cs) == 0)
                 {
@@ -2993,12 +2995,13 @@ namespace ecs
     void World::query_parallel_each(Fn&& fn)
     {
         query_parallel_visit<Cs...>(
-            [&](void* const* bases,
-                const ComponentTypeId* types,
+            // An empty pack reads only the entities.
+            [&]([[maybe_unused]] void* const* bases,
+                [[maybe_unused]] const ComponentTypeId* types,
                 const Entity* entities,
                 std::uint32_t begin,
                 std::uint32_t count,
-                bool track)
+                [[maybe_unused]] bool track)
             {
                 for (std::uint32_t local = begin; local < begin + count; ++local)
                 {
@@ -3024,12 +3027,13 @@ namespace ecs
     void World::query_parallel_each_chunk(Fn&& fn)
     {
         query_parallel_visit<Cs...>(
-            [&](void* const* bases,
-                const ComponentTypeId* types,
+            // An empty pack reads only the entities.
+            [&]([[maybe_unused]] void* const* bases,
+                [[maybe_unused]] const ComponentTypeId* types,
                 const Entity* entities,
                 std::uint32_t begin,
                 std::uint32_t count,
-                bool track)
+                [[maybe_unused]] bool track)
             {
                 if constexpr (sizeof...(Cs) == 0)
                 {
@@ -3052,9 +3056,9 @@ namespace ecs
     template <typename Term, typename... Rest, typename Fn, typename... Acc>
     void World::relation_apply_row(Fn&& fn,
                                    Entity source,
-                                   Entity relation_target,
-                                   ComponentTypeId relation,
-                                   const ComponentTypeId* types,
+                                   [[maybe_unused]] Entity relation_target,
+                                   [[maybe_unused]] ComponentTypeId relation,
+                                   [[maybe_unused]] const ComponentTypeId* types,
                                    Acc&&... acc)
     {
         using Traits = QueryTerm<Term>;

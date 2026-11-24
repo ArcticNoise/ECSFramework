@@ -88,7 +88,7 @@ TEST(ChunkEntities, PlainShapesStayUnchanged)
     std::size_t spans = 0;
     std::uint32_t rows = 0;
     world.query<const RunPos>().each_chunk(
-        [&](std::uint32_t count, auto&&... columns)
+        [&](std::uint32_t count, [[maybe_unused]] auto&&... columns)
         {
             spans = sizeof...(columns);
             rows += count;
