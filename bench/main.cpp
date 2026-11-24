@@ -1,6 +1,10 @@
 #include <ecs/Changed.hpp>
+#include <ecs/DependsOn.hpp>
+#include <ecs/EPhase.hpp>
 #include <ecs/Optional.hpp>
+#include <ecs/SystemContext.hpp>
 #include <ecs/World.hpp>
+#include <ecs/Writes.hpp>
 #include <ecs/macros.hpp>
 
 #include <algorithm>
@@ -95,6 +99,50 @@ struct BenchQueryChild
 {
 };
 ECS_RELATION(BenchQueryChild);
+
+#if defined(ECS_BENCH_FEATURES)
+struct BenchPendPos
+{
+    int value;
+};
+ECS_COMPONENT(BenchPendPos);
+
+int g_cross_n = 0;
+std::vector<ecs::Entity> g_cross_ids;
+
+struct BenchPendSpawn
+{
+    static constexpr const char* ecs_name = "BenchPendSpawn";
+    static constexpr ecs::EPhase phase = ecs::EPhase::Early;
+    using Writes = ecs::Writes<BenchPendPos>;
+
+    void update(ecs::SystemContext& ctx)
+    {
+        g_cross_ids.clear();
+
+        for (int i = 0; i < g_cross_n; ++i)
+        {
+            g_cross_ids.push_back(ctx.create());
+        }
+    }
+};
+
+struct BenchPendUse
+{
+    static constexpr const char* ecs_name = "BenchPendUse";
+    static constexpr ecs::EPhase phase = ecs::EPhase::Update;
+    using Writes = ecs::Writes<BenchPendPos>;
+    using DependsOn = ecs::DependsOn<BenchPendSpawn>;
+
+    void update(ecs::SystemContext& ctx)
+    {
+        for (ecs::Entity entity : g_cross_ids)
+        {
+            static_cast<void>(ctx.add(entity, BenchPendPos{1}));
+        }
+    }
+};
+#endif
 
 namespace
 {
@@ -326,6 +374,128 @@ namespace
     void run_pending_80k()
     {
         run_pending_targets(80000);
+    }
+
+    std::vector<ecs::Entity> g_world_destroy_ids;
+
+    // One world kept across rounds; each prepare destroys the previous round's survivors.
+    ecs::World& destroy_world()
+    {
+        static ecs::World world = []
+        {
+            ecs::World made = make_world();
+            static_cast<void>(made.register_component<BenchPosition>());
+            static_cast<void>(made.build());
+            const ecs::Entity seed = made.create();
+            static_cast<void>(made.add<BenchPosition>(seed, {1.f, 0.f, 0.f}));
+            return made;
+        }();
+        return world;
+    }
+
+    ecs::World& cross_world()
+    {
+        static ecs::World world = []
+        {
+            ecs::World made = make_world();
+            static_cast<void>(made.register_component<BenchPendPos>());
+            static_cast<void>(made.register_system<BenchPendSpawn>());
+            static_cast<void>(made.register_system<BenchPendUse>());
+            static_cast<void>(made.build());
+            return made;
+        }();
+        return world;
+    }
+
+    // Creates `count` entities through the iteration buffer, so each one is noted in the world
+    // pending table when the query ends.
+    void prepare_world_destroy_n(int count)
+    {
+        ecs::World& world = destroy_world();
+
+        for (ecs::Entity entity : g_world_destroy_ids)
+        {
+            static_cast<void>(world.destroy(entity));
+        }
+
+        g_world_destroy_ids.clear();
+        world.query<const BenchPosition>().each(
+            [&](ecs::Entity, const BenchPosition&)
+            {
+                for (int i = 0; i < count; ++i)
+                {
+                    g_world_destroy_ids.push_back(world.create());
+                }
+            });
+    }
+
+    // Destroys every entity by its pending id: one forget per destroy.
+    void run_world_destroy()
+    {
+        for (ecs::Entity entity : g_world_destroy_ids)
+        {
+            static_cast<void>(destroy_world().destroy(entity));
+        }
+
+        g_world_destroy_ids.clear();
+    }
+
+    void prepare_world_cross_n(int count)
+    {
+        for (ecs::Entity entity : g_cross_ids)
+        {
+            static_cast<void>(cross_world().destroy(entity));
+        }
+
+        g_cross_ids.clear();
+        g_cross_n = count;
+    }
+
+    // One frame: BenchPendSpawn creates the ids, BenchPendUse adds to them after the spawn
+    // buffer played back, so each add resolves through the world pending table.
+    void run_world_cross()
+    {
+        static_cast<void>(cross_world().update(0.016f));
+    }
+
+    void prepare_destroy_10k()
+    {
+        prepare_world_destroy_n(10000);
+    }
+
+    void prepare_destroy_20k()
+    {
+        prepare_world_destroy_n(20000);
+    }
+
+    void prepare_destroy_40k()
+    {
+        prepare_world_destroy_n(40000);
+    }
+
+    void prepare_destroy_80k()
+    {
+        prepare_world_destroy_n(80000);
+    }
+
+    void prepare_cross_10k()
+    {
+        prepare_world_cross_n(10000);
+    }
+
+    void prepare_cross_20k()
+    {
+        prepare_world_cross_n(20000);
+    }
+
+    void prepare_cross_40k()
+    {
+        prepare_world_cross_n(40000);
+    }
+
+    void prepare_cross_80k()
+    {
+        prepare_world_cross_n(80000);
     }
 #endif
 
@@ -1127,6 +1297,14 @@ int main()
         {"pending_target_20k", &prepare_pending, &run_pending_20k},
         {"pending_target_40k", &prepare_pending, &run_pending_40k},
         {"pending_target_80k", &prepare_pending, &run_pending_80k},
+        {"world_pending_destroy_10k", &prepare_destroy_10k, &run_world_destroy},
+        {"world_pending_destroy_20k", &prepare_destroy_20k, &run_world_destroy},
+        {"world_pending_destroy_40k", &prepare_destroy_40k, &run_world_destroy},
+        {"world_pending_destroy_80k", &prepare_destroy_80k, &run_world_destroy},
+        {"world_pending_cross_10k", &prepare_cross_10k, &run_world_cross},
+        {"world_pending_cross_20k", &prepare_cross_20k, &run_world_cross},
+        {"world_pending_cross_40k", &prepare_cross_40k, &run_world_cross},
+        {"world_pending_cross_80k", &prepare_cross_80k, &run_world_cross},
         {"relation_add_remove", &prepare_features, &run_relation},
         {"prefab_instantiate", &prepare_features, &run_prefab},
         {"save_roundtrip", &prepare_features, &run_save},

@@ -41,6 +41,7 @@ add_library(ECSFramework ${ECS_LIB_TYPE}
     src/world.cpp
     src/world_component.cpp
     src/world_entity.cpp
+    src/pending_map.cpp
     src/world_observer.cpp
     src/world_query.cpp
     src/world_registry.cpp

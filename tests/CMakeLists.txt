@@ -60,6 +60,7 @@ add_executable(ecs_tests
     test_arrays.cpp
     test_prefab_override.cpp
     test_names.cpp
+    test_pending_world.cpp
 )
 
 target_link_libraries(ecs_tests
