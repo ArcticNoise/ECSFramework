@@ -371,8 +371,10 @@ namespace ecs
             {
                 return &shared_empty<T>();
             }
-
-            return static_cast<const T*>(ptr);
+            else
+            {
+                return static_cast<const T*>(ptr);
+            }
         }
 
         template <typename T>
@@ -389,8 +391,10 @@ namespace ecs
             {
                 return &shared_empty<T>();
             }
-
-            return static_cast<T*>(ptr);
+            else
+            {
+                return static_cast<T*>(ptr);
+            }
         }
 
         template <typename T>
@@ -425,8 +429,10 @@ namespace ecs
             {
                 return &shared_empty<T>();
             }
-
-            return static_cast<const T*>(ptr);
+            else
+            {
+                return static_cast<const T*>(ptr);
+            }
         }
 
         template <typename T>
@@ -443,8 +449,10 @@ namespace ecs
             {
                 return &shared_empty<T>();
             }
-
-            return static_cast<T*>(ptr);
+            else
+            {
+                return static_cast<T*>(ptr);
+            }
         }
 
         template <typename... Cs>
@@ -620,8 +628,10 @@ namespace ecs
             {
                 return &shared_empty<R>();
             }
-
-            return static_cast<const R*>(ptr);
+            else
+            {
+                return static_cast<const R*>(ptr);
+            }
         }
 
         template <typename R>
@@ -1196,7 +1206,7 @@ namespace ecs
         }
 
         template <typename D, typename C>
-        static void observer_invoke(void* fn, Entity e, const void* bytes)
+        static void observer_invoke(void* fn, Entity e, [[maybe_unused]] const void* bytes)
         {
             if constexpr (std::is_empty_v<C>)
             {
@@ -1987,6 +1997,8 @@ namespace ecs
                     return;
                 }
 
+                // Each case is its own branch so no instantiation compiles a statement it can
+                // never reach (MSVC C4702 under /WX).
                 if constexpr (Traits::is_optional)
                 {
                     if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
@@ -1994,49 +2006,42 @@ namespace ecs
                     {
                         resolved = false;
                     }
-
-                    return;
                 }
-
-                if (resolved_status != EStatus::Ok)
+                else if (resolved_status != EStatus::Ok)
                 {
                     resolved = false;
-                    return;
                 }
-
-                if constexpr (!Traits::is_exclude)
-                {
-                    if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
-                        EStatus::Ok)
-                    {
-                        resolved = false;
-                        return;
-                    }
-                }
-
-                if constexpr (Traits::is_exclude)
+                else if constexpr (Traits::is_exclude)
                 {
                     excludes[exclude_count++] = id;
                 }
-                else if constexpr (Traits::is_const)
+                else if (check_declared_access(component_type_key<C>(), !Traits::is_const) !=
+                         EStatus::Ok)
                 {
-                    reads[read_count++] = id;
+                    resolved = false;
                 }
                 else
                 {
-                    writes[write_count++] = id;
-                }
+                    if constexpr (Traits::is_const)
+                    {
+                        reads[read_count++] = id;
+                    }
+                    else
+                    {
+                        writes[write_count++] = id;
+                    }
 
-                if constexpr (Traits::is_changed)
-                {
-                    changed[changed_count++] = id;
-                    note_resolved_changed(id);
-                }
+                    if constexpr (Traits::is_changed)
+                    {
+                        changed[changed_count++] = id;
+                        note_resolved_changed(id);
+                    }
 
-                if constexpr (Traits::is_added)
-                {
-                    added[added_count++] = id;
-                    note_resolved_added(id);
+                    if constexpr (Traits::is_added)
+                    {
+                        added[added_count++] = id;
+                        note_resolved_added(id);
+                    }
                 }
             }
         };
@@ -2395,28 +2400,8 @@ namespace ecs
         }
 
         const bool track = query_tracks_modified();
-        constexpr bool kHasOptional = []()
-        {
-            if constexpr (sizeof...(Cs) == 0)
-            {
-                return false;
-            }
-            else
-            {
-                return (QueryTerm<Cs>::is_optional || ...);
-            }
-        }();
-        constexpr bool kRowFilter = []()
-        {
-            if constexpr (sizeof...(Cs) == 0)
-            {
-                return false;
-            }
-            else
-            {
-                return ((QueryTerm<Cs>::is_changed || QueryTerm<Cs>::is_added) || ...);
-            }
-        }();
+        constexpr bool kHasOptional = query_has_optional_v<Cs...>;
+        constexpr bool kRowFilter = query_has_row_filter_v<Cs...>;
         constexpr int kEnableMode = query_enable_mode<Cs...>();
         const bool filter_enable = kEnableMode == 2 || (kEnableMode == 0 && query_any_disabled());
 
@@ -2762,42 +2747,13 @@ namespace ecs
         }
 
         const bool track = query_tracks_modified();
-        constexpr bool kHasOptional = []()
-        {
-            if constexpr (sizeof...(Cs) == 0)
-            {
-                return false;
-            }
-            else
-            {
-                return (QueryTerm<Cs>::is_optional || ...);
-            }
-        }();
-        constexpr bool kRowFilter = []()
-        {
-            if constexpr (sizeof...(Cs) == 0)
-            {
-                return false;
-            }
-            else
-            {
-                return ((QueryTerm<Cs>::is_changed || QueryTerm<Cs>::is_added) || ...);
-            }
-        }();
-        constexpr bool kSharedWrite = []()
-        {
-            if constexpr (sizeof...(Cs) == 0)
-            {
-                return false;
-            }
-            else
-            {
-                return ((!QueryTerm<Cs>::is_const && !QueryTerm<Cs>::is_exclude &&
-                         !QueryTerm<Cs>::is_or &&
-                         std::is_empty_v<typename QueryTerm<Cs>::component>) ||
-                        ...);
-            }
-        }();
+        constexpr bool kHasOptional = query_has_optional_v<Cs...>;
+        constexpr bool kRowFilter = query_has_row_filter_v<Cs...>;
+        // A mutable term on an empty component: every row shares one address.
+        constexpr bool kSharedWrite =
+            ((!QueryTerm<Cs>::is_const && !QueryTerm<Cs>::is_exclude && !QueryTerm<Cs>::is_or &&
+              std::is_empty_v<typename QueryTerm<Cs>::component>) ||
+             ...);
         constexpr int kEnableMode = query_enable_mode<Cs...>();
         const bool filter_enable = kEnableMode == 2 || (kEnableMode == 0 && query_any_disabled());
 
@@ -2921,40 +2877,41 @@ namespace ecs
                                              nrows,
                                              track,
                                              filter_enable);
-                return;
             }
-
-            std::uint32_t changed_cols[kPack + 1]{};
-            std::uint32_t added_cols[kPack + 1]{};
-            query_bind_columns(archetype, changed, nullptr, nchanged, changed_cols);
-            query_bind_columns(archetype, added, nullptr, nadded, added_cols);
-
-            if (!query_chunk_has_marks(archetype, chunk, changed_cols, nchanged, false) ||
-                !query_chunk_has_marks(archetype, chunk, added_cols, nadded, true))
+            else
             {
-                return;
+                std::uint32_t changed_cols[kPack + 1]{};
+                std::uint32_t added_cols[kPack + 1]{};
+                query_bind_columns(archetype, changed, nullptr, nchanged, changed_cols);
+                query_bind_columns(archetype, added, nullptr, nadded, added_cols);
+
+                if (!query_chunk_has_marks(archetype, chunk, changed_cols, nchanged, false) ||
+                    !query_chunk_has_marks(archetype, chunk, added_cols, nadded, true))
+                {
+                    return;
+                }
+
+                void* bases[kPack + 1]{};
+                const Entity* entities = nullptr;
+                std::uint32_t nrows = 0;
+
+                if (!bind_chunk(archetype, chunk, columns, bases, &entities, &nrows))
+                {
+                    return;
+                }
+
+                query_emit_marked<kEnableMode>(on_run,
+                                               archetype,
+                                               chunk,
+                                               bases,
+                                               term_types,
+                                               entities,
+                                               nrows,
+                                               changed_cols,
+                                               nchanged,
+                                               added_cols,
+                                               nadded);
             }
-
-            void* bases[kPack + 1]{};
-            const Entity* entities = nullptr;
-            std::uint32_t nrows = 0;
-
-            if (!bind_chunk(archetype, chunk, columns, bases, &entities, &nrows))
-            {
-                return;
-            }
-
-            query_emit_marked<kEnableMode>(on_run,
-                                           archetype,
-                                           chunk,
-                                           bases,
-                                           term_types,
-                                           entities,
-                                           nrows,
-                                           changed_cols,
-                                           nchanged,
-                                           added_cols,
-                                           nadded);
         };
         parallel_run(work.data(),
                      static_cast<std::uint32_t>(work.size()),
@@ -2976,12 +2933,13 @@ namespace ecs
     void World::query_each(Fn&& fn)
     {
         query_visit_runs<Cs...>(
-            [&](void* const* bases,
-                const ComponentTypeId* types,
+            // An empty pack reads only the entities.
+            [&]([[maybe_unused]] void* const* bases,
+                [[maybe_unused]] const ComponentTypeId* types,
                 const Entity* entities,
                 std::uint32_t begin,
                 std::uint32_t count,
-                bool track)
+                [[maybe_unused]] bool track)
             {
                 for (std::uint32_t local = begin; local < begin + count; ++local)
                 {
@@ -3007,12 +2965,13 @@ namespace ecs
     void World::query_each_chunk(Fn&& fn)
     {
         query_visit_runs<Cs...>(
-            [&](void* const* bases,
-                const ComponentTypeId* types,
+            // An empty pack reads only the entities.
+            [&]([[maybe_unused]] void* const* bases,
+                [[maybe_unused]] const ComponentTypeId* types,
                 const Entity* entities,
                 std::uint32_t begin,
                 std::uint32_t count,
-                bool track)
+                [[maybe_unused]] bool track)
             {
                 if constexpr (sizeof...(Cs) == 0)
                 {
@@ -3036,12 +2995,13 @@ namespace ecs
     void World::query_parallel_each(Fn&& fn)
     {
         query_parallel_visit<Cs...>(
-            [&](void* const* bases,
-                const ComponentTypeId* types,
+            // An empty pack reads only the entities.
+            [&]([[maybe_unused]] void* const* bases,
+                [[maybe_unused]] const ComponentTypeId* types,
                 const Entity* entities,
                 std::uint32_t begin,
                 std::uint32_t count,
-                bool track)
+                [[maybe_unused]] bool track)
             {
                 for (std::uint32_t local = begin; local < begin + count; ++local)
                 {
@@ -3067,12 +3027,13 @@ namespace ecs
     void World::query_parallel_each_chunk(Fn&& fn)
     {
         query_parallel_visit<Cs...>(
-            [&](void* const* bases,
-                const ComponentTypeId* types,
+            // An empty pack reads only the entities.
+            [&]([[maybe_unused]] void* const* bases,
+                [[maybe_unused]] const ComponentTypeId* types,
                 const Entity* entities,
                 std::uint32_t begin,
                 std::uint32_t count,
-                bool track)
+                [[maybe_unused]] bool track)
             {
                 if constexpr (sizeof...(Cs) == 0)
                 {
@@ -3095,9 +3056,9 @@ namespace ecs
     template <typename Term, typename... Rest, typename Fn, typename... Acc>
     void World::relation_apply_row(Fn&& fn,
                                    Entity source,
-                                   Entity relation_target,
-                                   ComponentTypeId relation,
-                                   const ComponentTypeId* types,
+                                   [[maybe_unused]] Entity relation_target,
+                                   [[maybe_unused]] ComponentTypeId relation,
+                                   [[maybe_unused]] const ComponentTypeId* types,
                                    Acc&&... acc)
     {
         using Traits = QueryTerm<Term>;

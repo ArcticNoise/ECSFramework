@@ -10,9 +10,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <malloc.h>
 #include <random>
 #include <vector>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 struct ScalePos
 {
@@ -265,6 +268,7 @@ TEST(RelationScale, CachedPageDoesNotReviveARemovedPair)
 
 TEST(RelationScale, EmptyPagesAreReleased)
 {
+#if defined(__GLIBC__)
     constexpr int stride = 64;
     constexpr int pages = 4096;
     constexpr int count = stride * pages;
@@ -305,6 +309,10 @@ TEST(RelationScale, EmptyPagesAreReleased)
         EXPECT_LT(kept, grew / 10);
         EXPECT_LT(kept, 200000L);
     }
+
+#else
+    GTEST_SKIP() << "measures heap use with mallinfo2, which is glibc-only";
+#endif
 }
 
 TEST(RelationScale, SlotTableGrowsWithLiveDegree)
